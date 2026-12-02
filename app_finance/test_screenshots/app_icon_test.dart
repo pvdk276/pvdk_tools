@@ -91,7 +91,13 @@ class _HousePainter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: '₫',
-        style: TextStyle(fontFamily: 'Roboto', fontSize: r * 1.25, fontWeight: FontWeight.w900, color: _navy, height: 1),
+        style: TextStyle(
+          fontFamily: 'Roboto',
+          fontSize: r * 1.25,
+          fontWeight: FontWeight.w900,
+          color: _navy,
+          height: 1,
+        ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
@@ -135,7 +141,11 @@ void main() {
     tester.view.physicalSize = const Size(1024, 1024);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(RepaintBoundary(child: Directionality(textDirection: TextDirection.ltr, child: child)));
+    await tester.pumpWidget(
+      RepaintBoundary(
+        child: Directionality(textDirection: TextDirection.ltr, child: child),
+      ),
+    );
     await expectLater(find.byType(RepaintBoundary).first, matchesGoldenFile('../assets/icon/$file'));
   }
 

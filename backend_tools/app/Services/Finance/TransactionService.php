@@ -5,6 +5,7 @@ namespace App\Services\Finance;
 use App\Models\Finance\Category;
 use App\Models\Finance\CreditCard;
 use App\Models\Finance\CreditCardEntry;
+use App\Models\Finance\ExpenseGroup;
 use App\Models\Finance\Family;
 use App\Models\Finance\FinancialAccount;
 use App\Models\Finance\Transaction;
@@ -51,9 +52,12 @@ class TransactionService
 
         if ($tx->status === 'confirmed') {
             // Giao dịch đã xác nhận chỉ cho sửa thông tin mô tả; thay đổi tiền/tài khoản phải hủy và tạo lại.
-            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'reference_no']));
+            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'reference_no', 'expense_group_id']));
             if (isset($allowed['category_id'])) {
                 $this->assertCategory($tx->family, $tx->kind, $allowed['category_id']);
+            }
+            if (array_key_exists('expense_group_id', $allowed)) {
+                $allowed['expense_group_id'] = $tx->kind === 'expense' ? $this->assertGroup($tx->family, $allowed['expense_group_id']) : null;
             }
             $tx->update($allowed);
 
@@ -63,6 +67,7 @@ class TransactionService
         $merged = array_merge($tx->only([
             'kind', 'expense_nature', 'category_id', 'transaction_date', 'description', 'amount', 'currency',
             'payment_method', 'financial_account_id', 'to_account_id', 'credit_card_id', 'reference_no', 'note',
+            'expense_group_id',
         ]), $data, ['status' => 'draft']);
         $merged['transaction_date'] = (string) ($data['transaction_date'] ?? $tx->transaction_date->toDateString());
         $tx->update($this->normalize($tx->family, $merged));
@@ -146,6 +151,12 @@ class TransactionService
         $data['status'] ??= 'confirmed';
         $data['confirmed_at'] = $data['status'] === 'confirmed' ? now() : null;
 
+        if ($kind !== 'expense') {
+            $data['expense_group_id'] = null;
+            $data['recurring_expense_id'] = null;
+            $data['recurring_period'] = null;
+        }
+
         if ($kind === 'transfer') {
             $data['category_id'] = null;
             $data['payment_method'] = 'bank';
@@ -174,6 +185,7 @@ class TransactionService
 
         // expense
         $data['expense_nature'] ??= 'consumption';
+        $data['expense_group_id'] = $this->assertGroup($family, $data['expense_group_id'] ?? null);
         if (($data['payment_method'] ?? null) === 'credit_card') {
             $data['financial_account_id'] = null;
             if (empty($data['credit_card_id']) || ! CreditCard::where('family_id', $family->id)->whereKey($data['credit_card_id'])->exists()) {
@@ -189,6 +201,19 @@ class TransactionService
         }
 
         return $data;
+    }
+
+    /** Khoản chi có chi tiết phải thuộc cùng gia đình. */
+    private function assertGroup(Family $family, $id): ?int
+    {
+        if (empty($id)) {
+            return null;
+        }
+        if (! ExpenseGroup::where('family_id', $family->id)->whereKey($id)->exists()) {
+            throw ValidationException::withMessages(['expense_group_id' => 'Khoản chi không hợp lệ.']);
+        }
+
+        return (int) $id;
     }
 
     private function assertAccount(Family $family, $id, string $field): void

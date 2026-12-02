@@ -154,6 +154,21 @@ final transactions = {
   'data': [
     _tx(1, '2026-12-02', 'expense', 185000, 1, 'Phở sáng cả nhà', method: 'cash', acc: 1),
     _tx(2, '2026-12-02', 'expense', 2350000, 11, 'Siêu thị Co.op', method: 'credit_card'),
+    {
+      ..._tx(10, '2026-12-02', 'expense', 1800000, 7, 'Vé xe khách'),
+      'group': {'id': 1, 'name': 'Đi về Tết'},
+      'expense_group_id': 1,
+    },
+    {
+      ..._tx(11, '2026-12-01', 'expense', 4200000, 11, 'Quà biếu ông bà'),
+      'group': {'id': 1, 'name': 'Đi về Tết'},
+      'expense_group_id': 1,
+    },
+    {
+      ..._tx(12, '2026-12-01', 'expense', 950000, 1, 'Ăn dọc đường'),
+      'group': {'id': 1, 'name': 'Đi về Tết'},
+      'expense_group_id': 1,
+    },
     _tx(3, '2026-12-02', 'expense', 520000, 7, null, method: 'ewallet', acc: 3, status: 'draft'),
     _tx(4, '2026-12-01', 'income', 32000000, 50, 'Lương tháng 11'),
     _tx(5, '2026-12-01', 'transfer', 3000000, null, null),
@@ -164,7 +179,7 @@ final transactions = {
   ],
 };
 
-Map<String, dynamic> _line(int catId, int planned, int actual, [String? note]) {
+Map<String, dynamic> _line(int catId, int planned, int actual, [String? note, int recurring = 0]) {
   final c = categories.firstWhere((c) => c['id'] == catId);
   return {
     'category_id': catId,
@@ -173,14 +188,16 @@ Map<String, dynamic> _line(int catId, int planned, int actual, [String? note]) {
     'actual_amount': actual,
     'difference': actual - planned,
     'note': note,
+    'recurring_amount': recurring,
+    'extra_planned': planned - recurring,
   };
 }
 
 final expenseBudgets = [
   _line(1, 6000000, 4850000),
   _line(2, 1500000, 1250000),
-  _line(4, 300000, 300000),
-  _line(5, 6500000, 6500000),
+  _line(4, 300000, 300000, null, 300000),
+  _line(5, 6500000, 6500000, null, 6500000),
   _line(7, 1200000, 1450000),
   _line(11, 3000000, 4350000, 'Mua sắm Tết'),
   _line(9, 1000000, 0),
@@ -250,7 +267,73 @@ final dashboard = {
   ],
 };
 
+Map<String, dynamic> _rec(int id, String name, int catId, int amount, int day, bool paid, {String method = 'bank'}) => {
+  'id': id,
+  'name': name,
+  'category_id': catId,
+  'amount': '$amount.00',
+  'day_of_month': day,
+  'payment_method': method,
+  'category': categories.firstWhere((c) => c['id'] == catId),
+  'account': accounts[1],
+  'credit_card': null,
+  'due_date': '2026-12-${day.toString().padLeft(2, '0')}',
+  'paid': paid,
+  'end_period': null,
+  'transaction': paid ? {'amount': '$amount.00'} : null,
+};
+
+final recurring = {
+  'items': [
+    _rec(1, 'Học phí bé Na', 5, 6500000, 1, true),
+    _rec(2, 'Internet FPT', 4, 300000, 5, true),
+    _rec(3, 'Tiền điện', 2, 1500000, 10, false),
+    _rec(4, 'Bảo hiểm nhân thọ', 8, 1200000, 15, false),
+  ],
+  'planned_total': 9500000,
+  'paid_total': 6800000,
+  'paid_count': 2,
+};
+
+final groupSummary = {
+  'id': 1,
+  'name': 'Đi về Tết',
+  'planned_amount': '15000000.00',
+  'actual_amount': 6950000,
+  'items_count': 3,
+  'first_date': '2026-12-01',
+  'last_date': '2026-12-02',
+  'status': 'open',
+  'note': 'Về quê ăn Tết 5 ngày',
+};
+
 final fixtures = <String, dynamic>{
+  'recurring-expenses': recurring,
+  'recurring-expenses/all': recurring['items'],
+  'expense-groups': [
+    groupSummary,
+    {
+      'id': 2,
+      'name': 'Sửa nhà bếp',
+      'planned_amount': '30000000.00',
+      'actual_amount': 32500000,
+      'items_count': 6,
+      'first_date': '2026-10-05',
+      'status': 'closed',
+    },
+  ],
+  'expense-groups/1': {
+    ...groupSummary,
+    'transactions': [
+      for (final t in transactions['data']!)
+        if (t['expense_group_id'] == 1) t,
+    ],
+    'by_category': [
+      {'name': 'Mua sắm', 'total': 4200000},
+      {'name': 'Xăng xe', 'total': 1800000},
+      {'name': 'Ăn uống', 'total': 950000},
+    ],
+  },
   '': family,
   'dashboard': dashboard,
   'categories': categories,

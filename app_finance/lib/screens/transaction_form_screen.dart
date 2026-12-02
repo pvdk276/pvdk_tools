@@ -7,13 +7,17 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import 'expense_group_screens.dart';
 
 /// Form thêm/sửa giao dịch Thu / Chi / Chuyển khoản nội bộ.
 class TransactionFormScreen extends StatefulWidget {
-  const TransactionFormScreen({super.key, this.existing, this.initialKind = 'expense'});
+  const TransactionFormScreen({super.key, this.existing, this.initialKind = 'expense', this.initialGroupId});
 
   final dynamic existing;
   final String initialKind;
+
+  /// Mở từ màn "Khoản chi có chi tiết": chi tiết mới tự thuộc khoản chi này.
+  final int? initialGroupId;
 
   @override
   State<TransactionFormScreen> createState() => _TransactionFormScreenState();
@@ -35,6 +39,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   int? _toAccountId;
   int? _cardId;
   bool _draft = false;
+  bool _recurring = false;
+  int? _groupId;
+  List _groups = [];
   bool _busy = false;
 
   List _categories = [];
@@ -70,6 +77,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _ref.text = e['reference_no'] ?? '';
       _note.text = e['note'] ?? '';
       _draft = e['status'] == 'draft';
+      _groupId = e['expense_group_id'];
     }
     _load();
   }
@@ -81,11 +89,21 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         api.get(api.f('categories')),
         api.get(api.f('accounts')),
         api.get(api.f('credit-cards')),
+        api.get(api.f('expense-groups'), query: {'status': 'open'}),
       ]);
       setState(() {
         _categories = r[0] as List;
         _accounts = r[1] as List;
         _cards = r[2] as List;
+        _groups = r[3] as List;
+        _groupId ??= widget.initialGroupId;
+        // Khoản chi đã đóng nhưng giao dịch đang thuộc về nó vẫn phải hiển thị được.
+        if (_groupId != null && !_groups.any((g) => g['id'] == _groupId)) {
+          _groups = [
+            ..._groups,
+            {'id': _groupId, 'name': widget.existing?['group']?['name'] ?? 'Khoản chi #$_groupId'},
+          ];
+        }
         _loaded = true;
         if (!_isEdit) {
           _accountId = _accounts.isNotEmpty ? _accounts.first['id'] : null;
@@ -121,6 +139,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       if (_kind == 'transfer') 'to_account_id': _toAccountId,
       if (card) 'credit_card_id': _cardId,
       if (!_isEdit) 'status': _draft ? 'draft' : 'confirmed',
+      if (_kind == 'expense') 'expense_group_id': _groupId,
+      if (!_isEdit && _kind == 'expense' && _recurring) 'make_recurring': true,
     };
     setState(() => _busy = true);
     try {
@@ -262,6 +282,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       ],
                     ),
                   ),
+                  if (_kind == 'expense') _planSection(),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                     child: Card(
@@ -294,6 +315,71 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                 ],
               ),
             ),
+    );
+  }
+
+  /// Chi cố định hàng tháng + thuộc khoản chi có chi tiết.
+  Widget _planSection() {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Card(
+        child: Column(
+          children: [
+            if (!_isEdit)
+              CheckboxListTile(
+                secondary: IconBubble(Icons.repeat_rounded, color: _recurring ? cs.primary : cs.outline, size: 36),
+                title: const Text('Chi cố định hàng tháng', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('Tự đưa vào dự kiến các tháng sau', style: TextStyle(fontSize: 12)),
+                value: _recurring,
+                onChanged: (v) => setState(() {
+                  _recurring = v ?? false;
+                  if (_recurring) _draft = false;
+                }),
+              ),
+            if (!_isEdit) const Divider(indent: 68),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: DropdownButtonFormField<int>(
+                initialValue: _groupId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Thuộc khoản chi (có chi tiết)',
+                  prefixIcon: Icon(Icons.folder_open_rounded, color: groupColor),
+                ),
+                items: [
+                  const DropdownMenuItem<int>(value: null, child: Text('— Không —')),
+                  for (final g in _groups) DropdownMenuItem<int>(value: g['id'] as int, child: Text(g['name'])),
+                  const DropdownMenuItem<int>(
+                    value: -1,
+                    child: Row(
+                      children: [
+                        Icon(Icons.create_new_folder_rounded, size: 18, color: groupColor),
+                        SizedBox(width: 8),
+                        Text('Tạo khoản chi mới…'),
+                      ],
+                    ),
+                  ),
+                ],
+                onChanged: (v) async {
+                  if (v != -1) {
+                    setState(() => _groupId = v);
+                    return;
+                  }
+                  final g = await showGroupForm(context);
+                  if (!mounted) return;
+                  setState(() {
+                    if (g != null) {
+                      _groups = [..._groups, g];
+                      _groupId = g['id'];
+                    }
+                  });
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

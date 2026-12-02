@@ -6,8 +6,10 @@ use App\Http\Controllers\Finance\AssetController;
 use App\Http\Controllers\Finance\BudgetController;
 use App\Http\Controllers\Finance\CategoryController;
 use App\Http\Controllers\Finance\CreditCardController;
+use App\Http\Controllers\Finance\ExpenseGroupController;
 use App\Http\Controllers\Finance\FamilyController;
 use App\Http\Controllers\Finance\LoanController;
+use App\Http\Controllers\Finance\RecurringExpenseController;
 use App\Http\Controllers\Finance\RemainingController;
 use App\Http\Controllers\Finance\ReportController;
 use App\Http\Controllers\Finance\TransactionController;
@@ -56,6 +58,20 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::put('remaining', [RemainingController::class, 'upsert']);
         Route::post('remaining-items', [RemainingController::class, 'storeItem']);
         Route::put('remaining-items/{remainingItem}', [RemainingController::class, 'updateItem']);
+
+        Route::get('recurring-expenses', [RecurringExpenseController::class, 'index']);
+        Route::get('recurring-expenses/all', [RecurringExpenseController::class, 'all']);
+        Route::post('recurring-expenses', [RecurringExpenseController::class, 'store']);
+        Route::put('recurring-expenses/{recurringExpense}', [RecurringExpenseController::class, 'update']);
+        Route::post('recurring-expenses/{recurringExpense}/stop', [RecurringExpenseController::class, 'stop']);
+        Route::post('recurring-expenses/{recurringExpense}/pay', [RecurringExpenseController::class, 'pay']);
+        Route::post('recurring-expenses/{recurringExpense}/unpay', [RecurringExpenseController::class, 'unpay']);
+
+        Route::get('expense-groups', [ExpenseGroupController::class, 'index']);
+        Route::post('expense-groups', [ExpenseGroupController::class, 'store']);
+        Route::get('expense-groups/{expenseGroup}', [ExpenseGroupController::class, 'show']);
+        Route::put('expense-groups/{expenseGroup}', [ExpenseGroupController::class, 'update']);
+        Route::delete('expense-groups/{expenseGroup}', [ExpenseGroupController::class, 'destroy']);
 
         Route::get('accounts', [AccountController::class, 'index']);
         Route::post('accounts', [AccountController::class, 'store']);

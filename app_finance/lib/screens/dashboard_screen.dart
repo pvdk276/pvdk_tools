@@ -82,7 +82,7 @@ class DashboardScreen extends StatelessWidget {
       color: AppColors.income,
       progress: p > 0 ? a / p : null,
       hint: d['income']['scope'],
-      footer: IconText(Icons.flag_rounded, p > 0 ? moneyShort(p) : '—'),
+      footer: IconText(Icons.flag_rounded, 'Dự kiến ${p > 0 ? moneyShort(p) : '—'}'),
     );
   }
 
@@ -100,7 +100,7 @@ class DashboardScreen extends StatelessWidget {
         spacing: 10,
         runSpacing: 4,
         children: [
-          IconText(Icons.flag_rounded, p > 0 ? moneyShort(p) : '—'),
+          IconText(Icons.flag_rounded, 'Dự kiến ${p > 0 ? moneyShort(p) : '—'}'),
           IconText(Icons.shopping_cart_rounded, moneyShort(d['expense']['consumption'])),
           IconText(Icons.percent_rounded, moneyShort(d['expense']['financial'])),
         ],
@@ -122,7 +122,7 @@ class DashboardScreen extends StatelessWidget {
       footer: Wrap(
         spacing: 10,
         children: [
-          IconText(Icons.flag_rounded, p > 0 ? moneyShort(p) : '—'),
+          IconText(Icons.flag_rounded, 'Dự kiến ${p > 0 ? moneyShort(p) : '—'}'),
           IconText(Icons.calculate_rounded, moneyShort(r['reference_income_minus_expense'])),
         ],
       ),

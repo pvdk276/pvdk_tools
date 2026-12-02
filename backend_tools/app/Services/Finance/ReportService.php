@@ -19,7 +19,7 @@ class ReportService
         $period = $family->period($year, $month);
 
         $income = $this->incomeExpense($family, $start, $end);
-        $budgets = $this->budgetSummary($family, $period->id);
+        $budgets = $this->budgetSummary($family, $period->id, $year, $month);
 
         $remaining = $family->remainingRecords()->where('finance_period_id', $period->id);
         $netWorth = $this->netWorth($family);
@@ -83,21 +83,25 @@ class ReportService
         ];
     }
 
-    private function budgetSummary(Family $family, int $periodId): array
+    /** Tổng dự kiến: nhập tay theo danh mục + khoản chi cố định hàng tháng. */
+    private function budgetSummary(Family $family, int $periodId, int $year, int $month): array
     {
         $rows = $family->budgets()->where('finance_period_id', $periodId)
             ->join('categories', 'categories.id', '=', 'budgets.category_id')
             ->selectRaw('categories.type as type, SUM(budgets.planned_amount) as total')
             ->groupBy('categories.type')->pluck('total', 'type');
+        $recurring = (float) $family->recurringExpenses()->activeIn($year, $month)->sum('amount');
 
         return [
             'income' => round((float) ($rows['income'] ?? 0), 2),
-            'expense' => round((float) ($rows['expense'] ?? 0), 2),
+            'expense' => round((float) ($rows['expense'] ?? 0) + $recurring, 2),
         ];
     }
 
     /**
-     * Ngân sách theo danh mục: dự kiến (nhập tay) và thực tế (tổng giao dịch đã xác nhận).
+     * Ngân sách theo danh mục:
+     *  - planned_amount  = recurring_amount (chi cố định hàng tháng) + extra_planned (dự kiến nhập thêm)
+     *  - actual_amount   = tổng giao dịch đã xác nhận trong tháng
      */
     public function budgetLines(Family $family, string $type, int $year, int $month): array
     {
@@ -108,17 +112,26 @@ class ReportService
         $actual = $family->transactions()->where('status', 'confirmed')->where('kind', $type)
             ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
             ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id');
+        $recurring = $type === 'expense'
+            ? $family->recurringExpenses()->activeIn($year, $month)
+                ->selectRaw('category_id, SUM(amount) as total, COUNT(*) as cnt')->groupBy('category_id')->get()->keyBy('category_id')
+            : collect();
 
         return $family->categories()->where('type', $type)->orderBy('sort_order')->get()
-            ->filter(fn ($c) => ! $c->is_hidden || isset($planned[$c->id]) || isset($actual[$c->id]))
-            ->map(function ($c) use ($planned, $actual) {
-                $p = (float) ($planned[$c->id]->planned_amount ?? 0);
+            ->filter(fn ($c) => ! $c->is_hidden || isset($planned[$c->id]) || isset($actual[$c->id]) || isset($recurring[$c->id]))
+            ->map(function ($c) use ($planned, $actual, $recurring) {
+                $extra = (float) ($planned[$c->id]->planned_amount ?? 0);
+                $rec = round((float) ($recurring[$c->id]->total ?? 0), 2);
+                $p = round($extra + $rec, 2);
                 $a = round((float) ($actual[$c->id] ?? 0), 2);
 
                 return [
                     'category_id' => $c->id,
                     'category_name' => $c->name,
                     'is_hidden' => $c->is_hidden,
+                    'recurring_amount' => $rec,
+                    'recurring_count' => (int) ($recurring[$c->id]->cnt ?? 0),
+                    'extra_planned' => $extra,
                     'planned_amount' => $p,
                     'actual_amount' => $a,
                     'difference' => round($a - $p, 2),

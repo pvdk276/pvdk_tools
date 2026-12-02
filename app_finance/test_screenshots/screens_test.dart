@@ -85,8 +85,25 @@ void main() {
     await tester.tap(find.byIcon(Icons.receipt_long_outlined));
     await shot(tester, '2_transactions');
 
+    await tester.tap(find.byIcon(Icons.folder_copy_rounded));
+    await shot(tester, '2b_expense_groups');
+    await tester.tap(find.text('Đi về Tết'));
+    await shot(tester, '2c_expense_group_detail');
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await tester.pumpAndSettle();
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await tester.pumpAndSettle();
+
     await tester.tap(find.byIcon(Icons.donut_large_outlined));
     await shot(tester, '3_budget');
+    await tester.drag(find.byType(ListView).last, const Offset(0, -700));
+    await shot(tester, '3b_budget_scrolled');
+    await tester.drag(find.byType(ListView).last, const Offset(0, 700));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lập kế hoạch'));
+    await shot(tester, '3c_plan');
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byIcon(Icons.account_balance_wallet_outlined));
     await tester.pumpAndSettle();
@@ -102,5 +119,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(FloatingActionButton));
     await shot(tester, '7_add_transaction');
+    await tester.drag(find.byType(ListView).last, const Offset(0, -1400));
+    await shot(tester, '7b_add_transaction_plan');
   });
 }

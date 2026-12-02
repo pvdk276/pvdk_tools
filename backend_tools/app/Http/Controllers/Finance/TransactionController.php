@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Finance;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\Transaction;
+use App\Services\Finance\RecurringExpenseService;
 use App\Services\Finance\TransactionService;
 use Illuminate\Http\Request;
 
@@ -14,9 +15,11 @@ class TransactionController extends Controller
 
     public function index(Request $request, Family $family)
     {
-        $q = $family->transactions()->with(['category:id,name', 'account:id,name', 'toAccount:id,name', 'creditCard:id,card_name']);
+        $q = $family->transactions()->with([
+            'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name', 'group:id,name',
+        ]);
 
-        foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method'] as $f) {
+        foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method', 'expense_group_id'] as $f) {
             $q->when($request->query($f), fn ($q, $v) => $q->where($f, $v));
         }
         if ($request->filled('year') && $request->filled('month')) {
@@ -30,9 +33,16 @@ class TransactionController extends Controller
         return $q->orderByDesc('transaction_date')->orderByDesc('id')->paginate($request->integer('per_page', 50));
     }
 
-    public function store(Request $request, Family $family)
+    public function store(Request $request, Family $family, RecurringExpenseService $recurring)
     {
-        [$tx, $warnings] = $this->service->create($family, $this->validated($request));
+        $data = $this->validated($request);
+        $makeRecurring = (bool) ($data['make_recurring'] ?? false) && $data['kind'] === 'expense';
+        unset($data['make_recurring']);
+
+        // Ô "Chi cố định hàng tháng": tạo khoản cố định và gắn giao dịch này là khoản đã chi của tháng.
+        [$tx, $warnings] = $makeRecurring
+            ? $recurring->createWithTransaction($family, $data)
+            : $this->service->create($family, $data);
 
         return response()->json(['data' => $tx, 'warnings' => $warnings], 201);
     }
@@ -53,7 +63,10 @@ class TransactionController extends Controller
 
     public function show(Family $family, Transaction $transaction)
     {
-        return $transaction->load(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name', 'creator:id,name', 'accountEntries', 'cardEntries']);
+        return $transaction->load([
+            'category', 'account', 'toAccount', 'creditCard', 'performer:id,name', 'creator:id,name', 'accountEntries',
+            'cardEntries', 'group:id,name', 'recurringExpense:id,name',
+        ]);
     }
 
     public function update(Request $request, Family $family, Transaction $transaction)
@@ -95,6 +108,8 @@ class TransactionController extends Controller
             'reference_no' => 'nullable|string|max:100',
             'status' => 'nullable|in:draft,confirmed',
             'note' => 'nullable|string|max:1000',
+            'expense_group_id' => 'nullable|integer',
+            'make_recurring' => 'nullable|boolean',
         ];
     }
 }

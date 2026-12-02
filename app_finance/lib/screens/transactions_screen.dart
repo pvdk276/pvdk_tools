@@ -7,6 +7,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import 'expense_group_screens.dart';
 import 'transaction_form_screen.dart';
 
 Color kindColor(BuildContext context, String? kind) => switch (kind) {
@@ -35,6 +36,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       appBar: AppBar(
         title: const Text('Giao dịch'),
         actions: [
+          IconButton(
+            tooltip: 'Khoản chi có chi tiết',
+            icon: const Icon(Icons.folder_copy_rounded),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseGroupsScreen())),
+          ),
           PopupMenuButton<String?>(
             tooltip: 'Phương thức',
             icon: Icon(
@@ -153,8 +159,28 @@ class _GroupedList extends StatelessWidget {
     final income = confirmed.where((t) => t['kind'] == 'income').fold<double>(0, (a, t) => a + toNum(t['amount']));
     final expense = confirmed.where((t) => t['kind'] == 'expense').fold<double>(0, (a, t) => a + toNum(t['amount']));
 
+    // Nhóm theo ngày; các chi tiết của cùng một "khoản chi có chi tiết" gộp thành 1 dòng
+    // (đặt ở ngày gần nhất của khoản đó).
     final groups = <String, List>{};
+    final parents = <int, Map<String, dynamic>>{};
     for (final t in list) {
+      final g = t['group'];
+      if (g != null) {
+        final agg = parents[g['id']];
+        if (agg == null) {
+          final a = <String, dynamic>{
+            '_group': true,
+            'id': g['id'],
+            'name': g['name'],
+            'items': [t],
+          };
+          parents[g['id']] = a;
+          groups.putIfAbsent(t['transaction_date'], () => []).add(a);
+        } else {
+          (agg['items'] as List).add(t);
+        }
+        continue;
+      }
       groups.putIfAbsent(t['transaction_date'], () => []).add(t);
     }
 
@@ -186,7 +212,7 @@ class _GroupedList extends StatelessWidget {
                 children: [
                   for (var i = 0; i < e.value.length; i++) ...[
                     if (i > 0) const Divider(indent: 68),
-                    TransactionTile(e.value[i]),
+                    e.value[i]['_group'] == true ? _GroupRow(e.value[i]) : TransactionTile(e.value[i]),
                   ],
                 ],
               ),
@@ -221,7 +247,7 @@ class _GroupedList extends StatelessWidget {
 
   String _daySum(List items) {
     var net = 0.0;
-    for (final t in items) {
+    for (final t in items.expand((t) => t['_group'] == true ? t['items'] as List : [t])) {
       if (t['status'] != 'confirmed') continue;
       if (t['kind'] == 'income') net += toNum(t['amount']);
       if (t['kind'] == 'expense') net -= toNum(t['amount']);
@@ -240,10 +266,54 @@ class _GroupedList extends StatelessWidget {
   }
 }
 
+/// Một dòng đại diện cho khoản chi có chi tiết trong danh sách giao dịch.
+class _GroupRow extends StatelessWidget {
+  const _GroupRow(this.g);
+
+  final Map<String, dynamic> g;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = (g['items'] as List).where((t) => t['status'] != 'cancelled').toList();
+    final total = items.where((t) => t['status'] == 'confirmed').fold<double>(0, (a, t) => a + toNum(t['amount']));
+    final cats = <String>{
+      for (final t in items)
+        if (t['category'] != null) t['category']['name'],
+    };
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+      leading: const IconBubble(Icons.folder_open_rounded, color: groupColor, size: 42),
+      title: Text(
+        g['name'],
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      subtitle: Row(
+        children: [
+          IconText(Icons.list_alt_rounded, '${items.length}', size: 12),
+          const SizedBox(width: 6),
+          for (final c in cats.take(5))
+            Padding(
+              padding: const EdgeInsets.only(right: 3),
+              child: Icon(categoryIcon(c), size: 15, color: colorFor(c)),
+            ),
+        ],
+      ),
+      trailing: Text(
+        '−${money(total, symbol: false)}',
+        style: const TextStyle(color: AppColors.expense, fontWeight: FontWeight.w800, fontSize: 15),
+      ),
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ExpenseGroupDetailScreen(id: g['id']))),
+    );
+  }
+}
+
 class TransactionTile extends StatelessWidget {
-  const TransactionTile(this.tx, {super.key});
+  const TransactionTile(this.tx, {super.key, this.showDate = false});
 
   final dynamic tx;
+  final bool showDate;
 
   @override
   Widget build(BuildContext context) {
@@ -309,6 +379,7 @@ class TransactionTile extends StatelessWidget {
           Expanded(
             child: Text(
               [
+                if (showDate) dateVn(tx['transaction_date']).substring(0, 5),
                 if (tx['description'] != null && catName != null) catName,
                 source,
               ].where((e) => e.toString().isNotEmpty).join(' · '),
@@ -393,6 +464,10 @@ class TransactionDetailScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     KV('Ngày', dateVn(tx['transaction_date']), icon: Icons.event_rounded),
+                    if (tx['group'] != null)
+                      KV('Thuộc khoản chi', tx['group']['name'], icon: Icons.folder_open_rounded),
+                    if (tx['recurring_expense'] != null)
+                      KV('Chi cố định', tx['recurring_expense']['name'], icon: Icons.repeat_rounded),
                     if (cat != null) KV('Danh mục', cat, icon: categoryIcon(cat, type: kind)),
                     if (kind == 'expense')
                       KV(

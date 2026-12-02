@@ -37,6 +37,8 @@ class Family extends FinanceModel
     public function creditCardStatements(): HasMany { return $this->hasMany(CreditCardStatement::class); }
     public function creditCardPayments(): HasMany { return $this->hasMany(CreditCardPayment::class); }
     public function assets(): HasMany { return $this->hasMany(Asset::class); }
+    public function recurringExpenses(): HasMany { return $this->hasMany(RecurringExpense::class); }
+    public function expenseGroups(): HasMany { return $this->hasMany(ExpenseGroup::class); }
     public function liabilities(): HasMany { return $this->hasMany(Liability::class); }
     public function liabilityPayments(): HasMany { return $this->hasMany(LiabilityPayment::class); }
 

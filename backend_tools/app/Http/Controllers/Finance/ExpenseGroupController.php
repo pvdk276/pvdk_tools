@@ -1,0 +1,68 @@
+<?php
+
+namespace App\Http\Controllers\Finance;
+
+use App\Http\Controllers\Controller;
+use App\Models\Finance\ExpenseGroup;
+use App\Models\Finance\Family;
+use Illuminate\Http\Request;
+
+/** Khoản chi có chi tiết (vd: "Đi về Tết" gồm vé xe, quà, ăn uống...). */
+class ExpenseGroupController extends Controller
+{
+    public function index(Request $request, Family $family)
+    {
+        return $family->expenseGroups()
+            ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))
+            ->orderBy('status')->orderByDesc('id')->get()
+            ->map(fn (ExpenseGroup $g) => $g->summary());
+    }
+
+    public function store(Request $request, Family $family)
+    {
+        $group = $family->expenseGroups()->create($request->validate($this->rules()));
+
+        return response()->json($group->summary(), 201);
+    }
+
+    public function show(Family $family, ExpenseGroup $expenseGroup)
+    {
+        return $expenseGroup->summary() + [
+            'transactions' => $expenseGroup->transactions()
+                ->with(['category:id,name', 'account:id,name,type', 'creditCard:id,card_name'])
+                ->orderByDesc('transaction_date')->orderByDesc('id')->get(),
+            'by_category' => $expenseGroup->transactions()->where('transactions.status', 'confirmed')
+                ->join('categories', 'categories.id', '=', 'transactions.category_id')
+                ->selectRaw('categories.name as name, SUM(transactions.amount) as total')
+                ->groupBy('categories.name')->orderByDesc('total')->get(),
+        ];
+    }
+
+    public function update(Request $request, Family $family, ExpenseGroup $expenseGroup)
+    {
+        $rules = collect($this->rules())->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
+        $rules['status'] = 'sometimes|in:open,closed';
+        $expenseGroup->update($request->validate($rules));
+
+        return $expenseGroup->summary();
+    }
+
+    public function destroy(Family $family, ExpenseGroup $expenseGroup)
+    {
+        abort_if($expenseGroup->transactions()->where('status', '!=', 'cancelled')->exists(), 422,
+            'Khoản chi còn chi tiết; hãy hủy hoặc chuyển các chi tiết trước.');
+        $expenseGroup->delete();
+
+        return response()->noContent();
+    }
+
+    private function rules(): array
+    {
+        return [
+            'name' => 'required|string|max:150',
+            'planned_amount' => 'nullable|numeric|min:0',
+            'start_date' => 'nullable|date',
+            'note' => 'nullable|string|max:1000',
+        ];
+    }
+}
