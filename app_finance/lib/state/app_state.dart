@@ -4,15 +4,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/api_client.dart';
 
 class AppState extends ChangeNotifier {
-  AppState(this._prefs)
-    : api = ApiClient(baseUrl: _prefs.getString('base_url') ?? defaultBaseUrl, token: _prefs.getString('token')) {
-    api.familyId = _prefs.getInt('family_id');
-    api.onUnauthorized = () => logout();
+  AppState(this._prefs, {ApiClient? api})
+    : api =
+          api ?? ApiClient(baseUrl: _prefs.getString('base_url') ?? defaultBaseUrl, token: _prefs.getString('token')) {
+    this.api.familyId ??= _prefs.getInt('family_id');
+    this.api.onUnauthorized = () => logout();
   }
 
-  static String get defaultBaseUrl => (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-      ? 'http://10.0.2.2:8000/api'
-      : 'http://localhost:8000/api';
+  /// Có thể ghi đè khi build: flutter run --dart-define=API_URL=http://host:port/api
+  static const defaultBaseUrl = String.fromEnvironment('API_URL', defaultValue: 'http://163.223.211.117:8010/api');
 
   final SharedPreferences _prefs;
   final ApiClient api;

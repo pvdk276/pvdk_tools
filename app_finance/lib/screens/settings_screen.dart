@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 
@@ -11,59 +12,108 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    final cs = Theme.of(context).colorScheme;
     void open(Widget w) => Navigator.push(context, MaterialPageRoute(builder: (_) => w));
+    final roles = {'owner': 'Chủ hộ', 'admin': 'Quản trị', 'member': 'Thành viên'};
     return Scaffold(
       appBar: AppBar(title: const Text('Khác')),
       body: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
         children: [
-          ListTile(
-            leading: const Icon(Icons.home),
-            title: Text(s.family?['name'] ?? ''),
-            subtitle: const Text('Gia đình hiện tại'),
-            trailing: TextButton(onPressed: s.clearFamily, child: const Text('Đổi')),
-          ),
-          ListTile(
-            leading: const Icon(Icons.event_repeat),
-            title: const Text('Ngày bắt đầu tháng tài chính'),
-            subtitle: Text(
-              s.monthStartDay == 1
-                  ? 'Ngày 1 (theo tháng dương lịch)'
-                  : s.monthStartDay <= 29
-                  ? 'Ngày ${s.monthStartDay} · VD tháng 1 = ${s.monthStartDay}/01 → ${s.monthStartDay - 1}/02'
-                  : 'Ngày ${s.monthStartDay} (tháng ngắn hơn bắt đầu từ ngày cuối tháng)',
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Card(
+              color: cs.primaryContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    const IconBubble(Icons.home_rounded, size: 52, filled: true),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            s.family?['name'] ?? '',
+                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: cs.onPrimaryContainer),
+                          ),
+                          const SizedBox(height: 2),
+                          IconText(
+                            Icons.verified_user_rounded,
+                            roles[s.family?['role']] ?? '',
+                            color: cs.onPrimaryContainer,
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton.filledTonal(
+                      tooltip: 'Đổi gia đình',
+                      onPressed: s.clearFamily,
+                      icon: const Icon(Icons.swap_horiz_rounded),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _editStartDay(context, s),
           ),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.bar_chart),
-            title: const Text('Báo cáo tháng/năm'),
-            onTap: () => open(const ReportScreen()),
-          ),
-          ListTile(
-            leading: const Icon(Icons.category),
-            title: const Text('Danh mục thu/chi'),
-            onTap: () => open(const CategoriesScreen()),
-          ),
-          ListTile(
-            leading: const Icon(Icons.group),
-            title: const Text('Thành viên gia đình'),
-            onTap: () => open(const MembersScreen()),
-          ),
-          const Divider(),
-          ListTile(leading: const Icon(Icons.dns), title: const Text('Máy chủ API'), subtitle: Text(s.api.baseUrl)),
-          ListTile(
-            leading: const Icon(Icons.logout),
-            title: const Text('Đăng xuất'),
-            onTap: () async {
+          _group(context, [
+            _tile(Icons.bar_chart_rounded, const Color(0xFF3B82F6), 'Báo cáo', null, () => open(const ReportScreen())),
+            _tile(
+              Icons.category_rounded,
+              const Color(0xFFF59E0B),
+              'Danh mục',
+              null,
+              () => open(const CategoriesScreen()),
+            ),
+            _tile(Icons.group_rounded, const Color(0xFF10B981), 'Thành viên', null, () => open(const MembersScreen())),
+            _tile(
+              Icons.event_repeat_rounded,
+              const Color(0xFF8B5CF6),
+              'Ngày bắt đầu tháng',
+              'Ngày ${s.monthStartDay}',
+              () => _editStartDay(context, s),
+            ),
+          ]),
+          _group(context, [
+            _tile(Icons.dns_rounded, cs.outline, 'Máy chủ', s.api.baseUrl, null),
+            _tile(Icons.logout_rounded, AppColors.expense, 'Đăng xuất', null, () async {
               if (await confirm(context, 'Đăng xuất?', 'Bạn sẽ cần đăng nhập lại.')) s.logout();
-            },
-          ),
+            }),
+          ]),
         ],
       ),
     );
   }
+
+  Widget _group(BuildContext context, List<Widget> tiles) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+    child: Card(
+      child: Column(
+        children: [
+          for (var i = 0; i < tiles.length; i++) ...[if (i > 0) const Divider(indent: 64), tiles[i]],
+        ],
+      ),
+    ),
+  );
+
+  Widget _tile(IconData icon, Color color, String title, String? value, VoidCallback? onTap) => ListTile(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+    leading: IconBubble(icon, color: color, size: 38),
+    title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (value != null)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 160),
+            child: Text(value, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+          ),
+        if (onTap != null) const Icon(Icons.chevron_right_rounded),
+      ],
+    ),
+    onTap: onTap,
+  );
 }
 
 Future<void> _editStartDay(BuildContext context, AppState s) async {
@@ -91,9 +141,9 @@ Future<void> _editStartDay(BuildContext context, AppState s) async {
             const SizedBox(height: 8),
             Text(
               day == 1
-                  ? 'Tháng 1 = 01/01 → 31/01 (theo tháng dương lịch).'
+                  ? 'Tháng 1 = 01/01 – 31/01 (theo tháng dương lịch).'
                   : day <= 29
-                  ? 'Tháng 1 = $day/01 → ${day - 1}/02. Tháng được đặt tên theo tháng bắt đầu.'
+                  ? 'Tháng 1 = $day/01 – ${day - 1}/02. Tháng được đặt tên theo tháng bắt đầu.'
                   : 'Tháng 1 bắt đầu $day/01, kết thúc trước ngày bắt đầu tháng 2. Tháng được đặt tên theo tháng bắt đầu.',
             ),
             const InfoNote(

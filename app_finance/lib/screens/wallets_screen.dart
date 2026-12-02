@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/icons.dart';
+import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 import 'account_detail_screen.dart';
@@ -22,17 +24,77 @@ class WalletsScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Ví & Nợ'),
-          bottom: const TabBar(
-            isScrollable: true,
-            tabs: [
-              Tab(text: 'Tài khoản'),
-              Tab(text: 'Thẻ tín dụng'),
-              Tab(text: 'Khoản vay'),
-              Tab(text: 'Tài sản'),
-            ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(52),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Container(
+                height: 44,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardTheme.color,
+                  borderRadius: BorderRadius.circular(30),
+                ),
+                padding: const EdgeInsets.all(4),
+                child: const TabBar(
+                  tabs: [
+                    Tab(icon: Icon(Icons.account_balance_wallet_rounded, size: 20), height: 36),
+                    Tab(icon: Icon(Icons.credit_card_rounded, size: 20), height: 36),
+                    Tab(icon: Icon(Icons.house_rounded, size: 20), height: 36),
+                    Tab(icon: Icon(Icons.diamond_rounded, size: 20), height: 36),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
         body: TabBarView(children: [_AccountsTab(s), _CardsTab(s), _LoansTab(s), const AssetsTab()]),
+      ),
+    );
+  }
+}
+
+/// Thẻ tổng màu nhấn ở đầu mỗi tab.
+class _TotalHeader extends StatelessWidget {
+  const _TotalHeader({required this.icon, required this.label, required this.value, required this.color});
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Card(
+        color: color.withValues(alpha: .1),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              IconBubble(icon, color: color, size: 48, filled: true),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 13),
+                    ),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        value,
+                        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -54,34 +116,50 @@ class _AccountsTab extends StatelessWidget {
             .where((a) => a['status'] == 'active')
             .fold<double>(0, (t, a) => t + toNum(a['current_balance']));
         return ListView(
+          padding: const EdgeInsets.only(bottom: 24),
           children: [
-            SectionCard(child: KV('Tổng số dư', money(total), bold: true)),
-            for (final a in list)
-              ListTile(
-                leading: Icon(
-                  a['type'] == 'cash'
-                      ? Icons.payments
-                      : a['type'] == 'bank'
-                      ? Icons.account_balance
-                      : Icons.phone_iphone,
-                ),
-                title: Text(a['name']),
-                subtitle: Text('${accountTypeLabels[a['type']]}${a['status'] != 'active' ? ' · Ngừng sử dụng' : ''}'),
-                trailing: Text(money(a['current_balance']), style: const TextStyle(fontWeight: FontWeight.w600)),
-                onTap: () =>
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => AccountDetailScreen(id: a['id']))),
-              ),
+            _TotalHeader(
+              icon: Icons.account_balance_wallet_rounded,
+              label: 'Tổng số dư',
+              value: money(total),
+              color: Theme.of(context).colorScheme.primary,
+            ),
             Padding(
-              padding: const EdgeInsets.all(12),
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.add),
-                label: const Text('Thêm tài khoản tiền'),
-                onPressed: () => showAccountForm(context),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Card(
+                child: Column(
+                  children: [
+                    for (var i = 0; i < list.length; i++) ...[
+                      if (i > 0) const Divider(indent: 68),
+                      _accountTile(context, list[i]),
+                    ],
+                  ],
+                ),
               ),
             ),
+            AddButton('Tài khoản', onPressed: () => showAccountForm(context)),
           ],
         );
       },
+    );
+  }
+
+  Widget _accountTile(BuildContext context, dynamic a) {
+    final inactive = a['status'] != 'active';
+    final color = inactive ? Theme.of(context).colorScheme.outline : colorFor(a['name']);
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      leading: IconBubble(accountTypeIcons[a['type']] ?? Icons.wallet, color: color, size: 42),
+      title: Text(a['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: inactive ? const IconText(Icons.pause_circle_rounded, 'Ngừng dùng') : null,
+      trailing: Text(
+        money(a['current_balance']),
+        style: TextStyle(
+          fontWeight: FontWeight.w800,
+          color: toNum(a['current_balance']) < 0 ? AppColors.expense : null,
+        ),
+      ),
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AccountDetailScreen(id: a['id']))),
     );
   }
 }
@@ -98,66 +176,160 @@ class _CardsTab extends StatelessWidget {
       load: () => s.api.get(s.api.f('credit-cards'), query: {'include_inactive': 1}),
       builder: (context, data, reload) {
         final list = List.from(data);
+        final debt = list.fold<double>(0, (t, c) => t + toNum(c['current_debt']));
         return ListView(
+          padding: const EdgeInsets.only(bottom: 24),
           children: [
-            for (final c in list)
-              Card(
-                margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-                child: InkWell(
-                  onTap: () =>
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => CardDetailScreen(id: c['id']))),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.credit_card),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                '${c['card_name']} · ${c['bank_name']}',
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                            ),
-                            if (c['last_four_digits'] != null) Text('•••• ${c['last_four_digits']}'),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        LinearProgressIndicator(
-                          value: toNum(c['credit_limit']) > 0
-                              ? (toNum(c['current_debt']) / toNum(c['credit_limit'])).clamp(0, 1).toDouble()
-                              : 0,
-                          minHeight: 6,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                        const SizedBox(height: 6),
-                        KV('Dư nợ hiện tại', money(c['current_debt']), bold: true),
-                        KV('Hạn mức còn lại', money(c['available_limit'])),
-                        if (c['latest_statement'] != null && toNum(c['latest_statement']['remaining_amount']) > 0)
-                          KV(
-                            'Sao kê cần trả (hạn ${dateVn(c['latest_statement']['due_date'])})',
-                            money(c['latest_statement']['remaining_amount']),
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
+            if (list.isNotEmpty)
+              _TotalHeader(
+                icon: Icons.credit_score_rounded,
+                label: 'Tổng dư nợ thẻ',
+                value: money(debt),
+                color: AppColors.expense,
               ),
-            if (list.isEmpty) const EmptyState('Chưa có thẻ tín dụng.', icon: Icons.credit_card_off),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.add),
-                label: const Text('Thêm thẻ tín dụng'),
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CardFormScreen())),
-              ),
+            for (final c in list) CreditCardVisual(c),
+            if (list.isEmpty) const EmptyState('Chưa có thẻ', icon: Icons.credit_card_off_rounded),
+            AddButton(
+              'Thẻ tín dụng',
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CardFormScreen())),
             ),
           ],
         );
       },
+    );
+  }
+}
+
+/// Thẻ tín dụng hiển thị như thẻ thật.
+class CreditCardVisual extends StatelessWidget {
+  const CreditCardVisual(this.c, {super.key});
+
+  final dynamic c;
+
+  static const _gradients = {
+    'visa': [Color(0xFF1E3A8A), Color(0xFF3B82F6)],
+    'mastercard': [Color(0xFF7C2D12), Color(0xFFF97316)],
+    'jcb': [Color(0xFF065F46), Color(0xFF10B981)],
+    'amex': [Color(0xFF374151), Color(0xFF9CA3AF)],
+    'napas': [Color(0xFF831843), Color(0xFFEC4899)],
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final inactive = c['status'] != 'active';
+    final colors = inactive
+        ? [Colors.grey.shade700, Colors.grey.shade500]
+        : (_gradients[c['network']] ?? [const Color(0xFF4C1D95), const Color(0xFF8B5CF6)]);
+    final limit = toNum(c['credit_limit']);
+    final debt = toNum(c['current_debt']);
+    final latest = c['latest_statement'];
+    final due = latest != null && toNum(latest['remaining_amount']) > 0;
+    const w70 = Color(0xB3FFFFFF);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Material(
+        borderRadius: BorderRadius.circular(22),
+        clipBehavior: Clip.antiAlias,
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+          ),
+          child: InkWell(
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CardDetailScreen(id: c['id']))),
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          c['bank_name'],
+                          style: const TextStyle(color: w70, fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
+                      ),
+                      Text(
+                        (c['network'] ?? '').toString().toUpperCase(),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    c['card_name'],
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            money(debt),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 26,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (c['last_four_digits'] != null)
+                        Text(
+                          '•••• ${c['last_four_digits']}',
+                          style: const TextStyle(color: w70, fontWeight: FontWeight.w700, letterSpacing: 1.5),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: limit > 0 ? (debt / limit).clamp(0, 1).toDouble() : 0,
+                      color: Colors.white,
+                      backgroundColor: Colors.white24,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      IconText(Icons.speed_rounded, moneyShort(c['available_limit']), color: Colors.white, size: 12),
+                      const Spacer(),
+                      if (due)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                          child: IconText(
+                            Icons.schedule_rounded,
+                            '${moneyShort(latest['remaining_amount'])} · ${dateVn(latest['due_date']).substring(0, 5)}',
+                            color: AppColors.expense,
+                            size: 11,
+                          ),
+                        )
+                      else
+                        IconText(
+                          Icons.event_repeat_rounded,
+                          dateVn(c['next_statement_date']).substring(0, 5),
+                          color: w70,
+                          size: 12,
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -174,53 +346,90 @@ class _LoansTab extends StatelessWidget {
       load: () => s.api.get(s.api.f('loans')),
       builder: (context, data, reload) {
         final list = List.from(data);
+        final total = list.fold<double>(0, (t, l) => t + toNum(l['outstanding_principal']));
         return ListView(
+          padding: const EdgeInsets.only(bottom: 24),
           children: [
-            for (final l in list)
-              Card(
-                margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-                child: InkWell(
-                  onTap: () =>
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => LoanDetailScreen(id: l['id']))),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.house),
-                            const SizedBox(width: 8),
-                            Expanded(child: Text(l['name'], style: Theme.of(context).textTheme.titleMedium)),
-                            Chip(
-                              label: Text(loanStatusLabels[l['status']] ?? l['status']),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                          ],
-                        ),
-                        KV('Ngân hàng', l['lender']),
-                        KV('Dư nợ gốc', money(l['outstanding_principal']), bold: true),
-                        KV('Lãi suất', '${toNum(l['annual_interest_rate'])}%/năm'),
-                        if (l['next_due'] != null)
-                          KV('Kỳ tới (${dateVn(l['next_due']['due_date'])})', money(l['next_due']['remaining_due'])),
-                        if (l['projected_end_date'] != null) KV('Kết thúc dự kiến', dateVn(l['projected_end_date'])),
-                      ],
-                    ),
-                  ),
-                ),
+            if (list.isNotEmpty)
+              _TotalHeader(
+                icon: Icons.house_rounded,
+                label: 'Tổng dư nợ vay',
+                value: money(total),
+                color: const Color(0xFF7C3AED),
               ),
-            if (list.isEmpty) const EmptyState('Chưa có khoản vay.', icon: Icons.house_outlined),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.add),
-                label: const Text('Thêm khoản vay'),
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoanFormScreen())),
-              ),
+            for (final l in list) _loanCard(context, l),
+            if (list.isEmpty) const EmptyState('Chưa có khoản vay', icon: Icons.house_outlined),
+            AddButton(
+              'Khoản vay',
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoanFormScreen())),
             ),
           ],
         );
       },
+    );
+  }
+
+  Widget _loanCard(BuildContext context, dynamic l) {
+    final original = toNum(l['tracking_principal'] ?? l['original_principal']);
+    final out = toNum(l['outstanding_principal']);
+    final paid = original > 0 ? 1 - out / original : 0.0;
+    final active = l['status'] == 'active';
+    final color = active ? const Color(0xFF7C3AED) : Theme.of(context).colorScheme.outline;
+    final next = l['next_due'];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Card(
+        child: InkWell(
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LoanDetailScreen(id: l['id']))),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    IconBubble(active ? loanIcon(l['name']) : Icons.check_circle_rounded, color: color, size: 42),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(l['name'], style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                          IconText(Icons.account_balance_rounded, l['lender']),
+                        ],
+                      ),
+                    ),
+                    Chip(
+                      label: Text('${toNum(l['current_rate'] ?? l['annual_interest_rate'])}%'.replaceAll('.', ',')),
+                      avatar: const Icon(Icons.percent_rounded, size: 14),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(money(out), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -.4)),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(value: paid.clamp(0, 1).toDouble(), color: color),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    IconText(Icons.done_all_rounded, '${(paid * 100).toStringAsFixed(0)}%'),
+                    const SizedBox(width: 12),
+                    if (l['projected_end_date'] != null) IconText(Icons.flag_rounded, monthVn(l['projected_end_date'])),
+                    const Spacer(),
+                    if (next != null)
+                      IconText(
+                        Icons.schedule_rounded,
+                        '${moneyShort(next['remaining_due'])} · ${dateVn(next['due_date']).substring(0, 5)}',
+                        color: AppColors.warning,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

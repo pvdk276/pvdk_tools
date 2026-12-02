@@ -60,7 +60,21 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(Icons.account_balance_wallet, size: 64, color: cs.primary),
+                    Center(
+                      child: Container(
+                        width: 88,
+                        height: 88,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(28),
+                          gradient: LinearGradient(
+                            colors: [cs.primary, Color.lerp(cs.primary, const Color(0xFF1E3A8A), .55)!],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                        ),
+                        child: const Icon(Icons.account_balance_wallet_rounded, size: 46, color: Colors.white),
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     Text(
                       'Family Finance',
@@ -76,26 +90,32 @@ class _LoginScreenState extends State<LoginScreen> {
                     if (_register)
                       TextFormField(
                         controller: _name,
-                        decoration: const InputDecoration(labelText: 'Họ tên', prefixIcon: Icon(Icons.person)),
+                        decoration: const InputDecoration(labelText: 'Họ tên', prefixIcon: Icon(Icons.person_rounded)),
                         validator: (v) => (v ?? '').trim().isEmpty ? 'Bắt buộc' : null,
                       ),
                     TextFormField(
                       controller: _email,
                       keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(labelText: 'Email', prefixIcon: Icon(Icons.email)),
+                      decoration: const InputDecoration(
+                        labelText: 'Email',
+                        prefixIcon: Icon(Icons.alternate_email_rounded),
+                      ),
                       validator: (v) => (v ?? '').contains('@') ? null : 'Email không hợp lệ',
                     ),
                     TextFormField(
                       controller: _password,
                       obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Mật khẩu', prefixIcon: Icon(Icons.lock)),
+                      decoration: const InputDecoration(labelText: 'Mật khẩu', prefixIcon: Icon(Icons.lock_rounded)),
                       validator: (v) => (v ?? '').length < 8 ? 'Tối thiểu 8 ký tự' : null,
                       onFieldSubmitted: (_) => _submit(),
                     ),
                     if (_showServer)
                       TextFormField(
                         controller: _server,
-                        decoration: const InputDecoration(labelText: 'Địa chỉ API', prefixIcon: Icon(Icons.dns)),
+                        decoration: const InputDecoration(
+                          labelText: 'Địa chỉ API',
+                          prefixIcon: Icon(Icons.dns_rounded),
+                        ),
                       ),
                     const SizedBox(height: 24),
                     FilledButton(

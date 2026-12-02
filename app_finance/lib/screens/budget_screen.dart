@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/icons.dart';
+import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 
@@ -17,30 +19,40 @@ class BudgetScreen extends StatelessWidget {
         appBar: AppBar(
           title: const Text('Ngân sách'),
           actions: [
-            PopupMenuButton<String>(
-              onSelected: (v) async {
-                if (v == 'copy') {
-                  final r = await runAction(
-                    context,
-                    () => s.api.post(s.api.f('budgets/copy-previous'), {'year': s.year, 'month': s.monthNo}),
-                  );
-                  if (r != null && context.mounted) showOk(context, 'Đã sao chép ${r['copied']} dòng dự kiến');
-                }
+            IconButton(
+              tooltip: 'Sao chép dự kiến từ tháng trước',
+              icon: const Icon(Icons.content_copy_rounded),
+              onPressed: () async {
+                final r = await runAction(
+                  context,
+                  () => s.api.post(s.api.f('budgets/copy-previous'), {'year': s.year, 'month': s.monthNo}),
+                );
+                if (r != null && context.mounted) showOk(context, 'Đã sao chép ${r['copied']} dòng');
               },
-              itemBuilder: (_) => const [PopupMenuItem(value: 'copy', child: Text('Sao chép dự kiến từ tháng trước'))],
             ),
           ],
-          bottom: const PreferredSize(
-            preferredSize: Size.fromHeight(92),
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(104),
             child: Column(
               children: [
-                MonthSelector(),
-                TabBar(
-                  tabs: [
-                    Tab(text: 'Chi'),
-                    Tab(text: 'Thu'),
-                    Tab(text: 'Còn lại'),
-                  ],
+                const MonthSelector(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Container(
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).cardTheme.color,
+                      borderRadius: BorderRadius.circular(30),
+                    ),
+                    padding: const EdgeInsets.all(4),
+                    child: const TabBar(
+                      tabs: [
+                        _IconTab(Icons.north_east_rounded, 'Chi'),
+                        _IconTab(Icons.south_west_rounded, 'Thu'),
+                        _IconTab(Icons.savings_rounded, 'Còn lại'),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -52,6 +64,19 @@ class BudgetScreen extends StatelessWidget {
   }
 }
 
+class _IconTab extends StatelessWidget {
+  const _IconTab(this.icon, this.text);
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Tab(
+    height: 34,
+    child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 16), const SizedBox(width: 6), Text(text)]),
+  );
+}
+
 class _BudgetTab extends StatelessWidget {
   const _BudgetTab(this.type);
 
@@ -60,34 +85,98 @@ class _BudgetTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
+    final color = type == 'expense' ? AppColors.expense : AppColors.income;
     return AsyncView(
       load: () => s.api.get(s.api.f('budgets'), query: {'type': type, 'year': s.year, 'month': s.monthNo}),
       builder: (context, data, reload) {
         final lines = List.from(data);
         final planned = lines.fold<double>(0, (a, l) => a + toNum(l['planned_amount']));
         final actual = lines.fold<double>(0, (a, l) => a + toNum(l['actual_amount']));
+        final ratio = planned > 0 ? actual / planned : 0.0;
+        final over = type == 'expense' && planned > 0 && actual > planned;
         return ListView(
-          padding: const EdgeInsets.only(bottom: 88),
+          padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
-            SectionCard(
-              child: Column(
-                children: [
-                  KV('Tổng dự kiến', money(planned)),
-                  KV('Tổng thực tế', money(actual), bold: true),
-                  KV(
-                    'Chênh lệch',
-                    money(actual - planned),
-                    color: type == 'expense' && actual > planned ? Theme.of(context).colorScheme.error : null,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 92,
+                        height: 92,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            CircularProgressIndicator(
+                              value: ratio.clamp(0, 1).toDouble(),
+                              strokeWidth: 10,
+                              strokeCap: StrokeCap.round,
+                              color: over ? AppColors.expense : color,
+                              backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+                            ),
+                            Center(
+                              child: Text(
+                                planned > 0 ? '${(ratio * 100).round()}%' : '—',
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  color: over ? AppColors.expense : null,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 20),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                money(actual),
+                                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            IconText(Icons.flag_rounded, money(planned), size: 13),
+                            const SizedBox(height: 4),
+                            IconText(
+                              actual - planned > 0 ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                              money(actual - planned),
+                              size: 13,
+                              color: over ? AppColors.expense : null,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const HintButton(
+                        'Ngân sách',
+                        'Dự kiến do bạn nhập. Thực tế tổng hợp từ giao dịch đã xác nhận. Chạm vào từng dòng để nhập dự kiến.',
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Thực tế tổng hợp từ giao dịch đã xác nhận. Chạm vào dòng để nhập dự kiến.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
+                ),
               ),
             ),
-            for (final l in lines) _line(context, l),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Card(
+                child: Column(
+                  children: [
+                    for (var i = 0; i < lines.length; i++) ...[
+                      if (i > 0) const Divider(indent: 68),
+                      _line(context, lines[i]),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ],
         );
       },
@@ -98,29 +187,59 @@ class _BudgetTab extends StatelessWidget {
     final p = toNum(l['planned_amount']);
     final a = toNum(l['actual_amount']);
     final over = type == 'expense' && p > 0 && a > p;
-    final cs = Theme.of(context).colorScheme;
-    return ListTile(
-      title: Text(l['category_name']),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 4),
-          if (p > 0)
-            LinearProgressIndicator(
-              value: (a / p).clamp(0, 1).toDouble(),
-              color: over ? cs.error : (type == 'income' ? const Color(0xFF2E7D32) : cs.primary),
-              minHeight: 5,
-              borderRadius: BorderRadius.circular(3),
-            ),
-          const SizedBox(height: 4),
-          Text('Dự kiến ${money(p)}${l['note'] != null ? ' · ${l['note']}' : ''}'),
-        ],
-      ),
-      trailing: Text(
-        money(a),
-        style: TextStyle(fontWeight: FontWeight.w600, color: over ? cs.error : null),
-      ),
+    final name = l['category_name'] as String;
+    final c = colorFor(name);
+    return InkWell(
       onTap: () => _edit(context, l),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            IconBubble(categoryIcon(name, type: type), color: c, size: 42),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (over) const Icon(Icons.warning_amber_rounded, size: 16, color: AppColors.expense),
+                      const SizedBox(width: 4),
+                      Text(
+                        money(a, symbol: false),
+                        style: TextStyle(fontWeight: FontWeight.w800, color: over ? AppColors.expense : null),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(
+                    value: p > 0 ? (a / p).clamp(0, 1).toDouble() : 0,
+                    color: over ? AppColors.expense : c,
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      IconText(Icons.flag_rounded, p > 0 ? moneyShort(p) : '—', size: 11),
+                      if (l['note'] != null) ...[
+                        const SizedBox(width: 8),
+                        Expanded(child: IconText(Icons.notes_rounded, l['note'], size: 11)),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -129,19 +248,21 @@ class _BudgetTab extends StatelessWidget {
     final amount = TextEditingController(text: moneyInput(l['planned_amount']));
     final note = TextEditingController(text: l['note'] ?? '');
     final key = GlobalKey<FormState>();
+    final name = l['category_name'] as String;
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Dự kiến: ${l['category_name']}'),
+        icon: IconBubble(categoryIcon(name, type: type), color: colorFor(name), size: 48),
+        title: Text(name),
         content: Form(
           key: key,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              MoneyField(controller: amount, label: 'Số tiền dự kiến', allowZero: true),
+              MoneyField(controller: amount, label: 'Dự kiến', allowZero: true, icon: Icons.flag_rounded),
               TextFormField(
                 controller: note,
-                decoration: const InputDecoration(labelText: 'Ghi chú'),
+                decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
               ),
             ],
           ),
@@ -185,57 +306,81 @@ class _RemainingTab extends StatelessWidget {
       builder: (context, data, reload) {
         final items = List.from(data);
         return ListView(
-          padding: const EdgeInsets.only(bottom: 88),
+          padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
             const Padding(
-              padding: EdgeInsets.fromLTRB(12, 8, 12, 0),
-              child: InfoNote(
-                'Các mục "Còn lại" do bạn tự nhập, hệ thống không tự tính bằng Thu − Chi. '
-                'Số tham khảo Thu − Chi xem ở Tổng quan.',
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: InfoNote('Do bạn tự nhập — không tự tính bằng Thu − Chi.'),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                children: [
+                  for (final i in items) ...[_item(context, i), const SizedBox(height: 10)],
+                ],
               ),
             ),
-            for (final i in items)
-              ListTile(
-                title: Text(i['name']),
-                subtitle: Text(
-                  'Dự kiến: ${i['planned_amount'] == null ? '—' : money(i['planned_amount'])}'
-                  '${i['note'] != null ? ' · ${i['note']}' : ''}',
-                ),
-                trailing: Text(
-                  i['actual_amount'] == null ? '—' : money(i['actual_amount']),
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                onTap: () => _edit(context, i),
-              ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.add),
-                label: const Text('Thêm mục còn lại'),
-                onPressed: () async {
-                  final ctrl = TextEditingController();
-                  final name = await showDialog<String>(
-                    context: context,
-                    builder: (c) => AlertDialog(
-                      title: const Text('Mục mới'),
-                      content: TextField(
-                        controller: ctrl,
-                        autofocus: true,
-                        decoration: const InputDecoration(labelText: 'Tên mục'),
-                      ),
-                      actions: [
-                        FilledButton(onPressed: () => Navigator.pop(c, ctrl.text.trim()), child: const Text('Thêm')),
-                      ],
+            AddButton(
+              'Thêm mục',
+              onPressed: () async {
+                final ctrl = TextEditingController();
+                final name = await showDialog<String>(
+                  context: context,
+                  builder: (c) => AlertDialog(
+                    icon: const Icon(Icons.savings_rounded),
+                    title: const Text('Mục mới'),
+                    content: TextField(
+                      controller: ctrl,
+                      autofocus: true,
+                      decoration: const InputDecoration(labelText: 'Tên'),
                     ),
-                  );
-                  if (name == null || name.isEmpty || !context.mounted) return;
-                  await runAction(context, () => s.api.post(s.api.f('remaining-items'), {'name': name}));
-                },
-              ),
+                    actions: [
+                      FilledButton(onPressed: () => Navigator.pop(c, ctrl.text.trim()), child: const Text('Thêm')),
+                    ],
+                  ),
+                );
+                if (name == null || name.isEmpty || !context.mounted) return;
+                await runAction(context, () => s.api.post(s.api.f('remaining-items'), {'name': name}));
+              },
             ),
           ],
         );
       },
+    );
+  }
+
+  Widget _item(BuildContext context, dynamic i) {
+    final p = i['planned_amount'];
+    final a = i['actual_amount'];
+    final color = colorFor(i['name']);
+    return Card(
+      child: InkWell(
+        onTap: () => _edit(context, i),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              IconBubble(Icons.savings_rounded, color: color, size: 44),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(i['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    IconText(Icons.flag_rounded, p == null ? '—' : money(p), size: 12),
+                    if (i['note'] != null) IconText(Icons.notes_rounded, i['note'], size: 12),
+                  ],
+                ),
+              ),
+              Text(
+                a == null ? '—' : money(a),
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: a == null ? null : color),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -247,15 +392,16 @@ class _RemainingTab extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
+        icon: IconBubble(Icons.savings_rounded, color: colorFor(i['name']), size: 48),
         title: Text(i['name']),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            MoneyField(controller: planned, label: 'Dự kiến', required: false),
-            MoneyField(controller: actual, label: 'Thực tế', required: false),
+            MoneyField(controller: planned, label: 'Dự kiến', required: false, icon: Icons.flag_rounded),
+            MoneyField(controller: actual, label: 'Thực tế', required: false, icon: Icons.check_circle_outline_rounded),
             TextField(
               controller: note,
-              decoration: const InputDecoration(labelText: 'Ghi chú'),
+              decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
             ),
           ],
         ),

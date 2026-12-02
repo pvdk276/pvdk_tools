@@ -4,6 +4,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/theme.dart';
 import 'screens/family_select_screen.dart';
 import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
@@ -21,7 +22,6 @@ class FamilyFinanceApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final seed = const Color(0xFF00796B);
     return MaterialApp(
       title: 'Family Finance',
       debugShowCheckedModeBanner: false,
@@ -32,8 +32,8 @@ class FamilyFinanceApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: ThemeData(colorSchemeSeed: seed, useMaterial3: true),
-      darkTheme: ThemeData(colorSchemeSeed: seed, useMaterial3: true, brightness: Brightness.dark),
+      theme: buildTheme(Brightness.light),
+      darkTheme: buildTheme(Brightness.dark),
       home: const _Root(),
     );
   }

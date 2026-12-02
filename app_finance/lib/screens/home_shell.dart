@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
-
 import 'budget_screen.dart';
 import 'dashboard_screen.dart';
 import 'settings_screen.dart';
@@ -41,7 +40,7 @@ class _HomeShellState extends State<HomeShell> {
               tooltip: 'Thêm giao dịch',
               onPressed: () =>
                   Navigator.push(context, MaterialPageRoute(builder: (_) => const TransactionFormScreen())),
-              child: const Icon(Icons.add),
+              child: const Icon(Icons.add_rounded, size: 30),
             )
           : null,
       bottomNavigationBar: NavigationBar(
@@ -49,26 +48,30 @@ class _HomeShellState extends State<HomeShell> {
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard),
+            icon: Icon(Icons.space_dashboard_outlined),
+            selectedIcon: Icon(Icons.space_dashboard_rounded),
             label: 'Tổng quan',
           ),
           NavigationDestination(
             icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long),
+            selectedIcon: Icon(Icons.receipt_long_rounded),
             label: 'Giao dịch',
           ),
           NavigationDestination(
-            icon: Icon(Icons.pie_chart_outline),
-            selectedIcon: Icon(Icons.pie_chart),
+            icon: Icon(Icons.donut_large_outlined),
+            selectedIcon: Icon(Icons.donut_large_rounded),
             label: 'Ngân sách',
           ),
           NavigationDestination(
             icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet),
+            selectedIcon: Icon(Icons.account_balance_wallet_rounded),
             label: 'Ví & Nợ',
           ),
-          NavigationDestination(icon: Icon(Icons.more_horiz), label: 'Khác'),
+          NavigationDestination(
+            icon: Icon(Icons.grid_view_outlined),
+            selectedIcon: Icon(Icons.grid_view_rounded),
+            label: 'Khác',
+          ),
         ],
       ),
     );

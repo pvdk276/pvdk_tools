@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/theme.dart';
 import '../state/app_state.dart';
 
 /// Tải dữ liệu bất đồng bộ, tự tải lại khi dữ liệu (revision) hoặc tháng đang chọn thay đổi.
@@ -60,15 +61,19 @@ class _AsyncViewState extends State<AsyncView> {
     if (_error != null && _data == null) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(32),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.cloud_off, size: 48, color: Theme.of(context).colorScheme.error),
-              const SizedBox(height: 12),
+              IconBubble(Icons.cloud_off_rounded, color: Theme.of(context).colorScheme.error, size: 64),
+              const SizedBox(height: 16),
               Text(_error.toString(), textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              FilledButton.tonal(onPressed: _reload, child: const Text('Thử lại')),
+              const SizedBox(height: 16),
+              FilledButton.tonalIcon(
+                onPressed: _reload,
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Thử lại'),
+              ),
             ],
           ),
         ),
@@ -78,33 +83,92 @@ class _AsyncViewState extends State<AsyncView> {
   }
 }
 
+/// Icon trong nền bo tròn nhạt cùng màu.
+class IconBubble extends StatelessWidget {
+  const IconBubble(this.icon, {super.key, this.color, this.size = 40, this.filled = false});
+
+  final IconData icon;
+  final Color? color;
+  final double size;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? Theme.of(context).colorScheme.primary;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: filled ? c : c.withValues(alpha: .13),
+        borderRadius: BorderRadius.circular(size * .34),
+      ),
+      child: Icon(icon, size: size * .52, color: filled ? Colors.white : c),
+    );
+  }
+}
+
+/// Chọn tháng tài chính dạng viên: ‹ 📅 01/2027 ›
 class MonthSelector extends StatelessWidget {
   const MonthSelector({super.key});
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(icon: const Icon(Icons.chevron_left), onPressed: () => s.setMonth(DateTime(s.year, s.monthNo - 1))),
-        InkWell(
-          // Chạm để quay về tháng tài chính hiện tại
-          onTap: () => s.setMonth(s.currentPeriod),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Tháng ${s.monthNo}/${s.year}', style: Theme.of(context).textTheme.titleMedium),
-              if (s.monthStartDay != 1)
-                Text(
-                  '${dateVn(s.periodRange.$1).substring(0, 5)} – ${dateVn(s.periodRange.$2)}',
-                  style: Theme.of(context).textTheme.bodySmall,
+    final cs = Theme.of(context).colorScheme;
+    final (start, end) = s.periodRange;
+    final isCurrent = s.month == s.currentPeriod;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        decoration: BoxDecoration(color: Theme.of(context).cardTheme.color, borderRadius: BorderRadius.circular(30)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.chevron_left_rounded),
+              onPressed: () => s.setMonth(DateTime(s.year, s.monthNo - 1)),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => s.setMonth(s.currentPeriod), // quay về tháng hiện tại
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.calendar_month_rounded,
+                          size: 16,
+                          color: isCurrent ? cs.primary : cs.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${s.monthNo.toString().padLeft(2, '0')}/${s.year}',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                    if (s.monthStartDay != 1)
+                      Text(
+                        '${dateVn(start).substring(0, 5)} – ${dateVn(end).substring(0, 5)}',
+                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                      ),
+                  ],
                 ),
-            ],
-          ),
+              ),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.chevron_right_rounded),
+              onPressed: () => s.setMonth(DateTime(s.year, s.monthNo + 1)),
+            ),
+          ],
         ),
-        IconButton(icon: const Icon(Icons.chevron_right), onPressed: () => s.setMonth(DateTime(s.year, s.monthNo + 1))),
-      ],
+      ),
     );
   }
 }
@@ -117,6 +181,7 @@ class MoneyField extends StatelessWidget {
     this.required = true,
     this.helper,
     this.allowZero = false,
+    this.icon,
   });
 
   final TextEditingController controller;
@@ -124,6 +189,7 @@ class MoneyField extends StatelessWidget {
   final bool required;
   final bool allowZero;
   final String? helper;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -131,7 +197,13 @@ class MoneyField extends StatelessWidget {
       controller: controller,
       keyboardType: TextInputType.number,
       inputFormatters: [FilteringTextInputFormatter.digitsOnly, ThousandsFormatter()],
-      decoration: InputDecoration(labelText: label, suffixText: '₫', helperText: helper, helperMaxLines: 3),
+      decoration: InputDecoration(
+        labelText: label,
+        suffixText: '₫',
+        helperText: helper,
+        helperMaxLines: 3,
+        prefixIcon: icon != null ? Icon(icon) : null,
+      ),
       validator: (v) {
         final n = parseMoney(v ?? '');
         if (n == null) return required ? 'Bắt buộc' : null;
@@ -162,69 +234,87 @@ class DateField extends StatelessWidget {
         if (d != null) onChanged(d);
       },
       child: InputDecorator(
-        decoration: InputDecoration(labelText: label, suffixIcon: const Icon(Icons.calendar_today, size: 18)),
+        decoration: InputDecoration(labelText: label, prefixIcon: const Icon(Icons.event_rounded)),
         child: Text(dateVn(value)),
       ),
     );
   }
 }
 
+/// Thẻ nội dung bo góc, tiêu đề có icon.
 class SectionCard extends StatelessWidget {
-  const SectionCard({super.key, this.title, required this.child, this.trailing, this.padding});
+  const SectionCard({super.key, this.title, required this.child, this.trailing, this.padding, this.icon, this.color});
 
   final String? title;
+  final IconData? icon;
   final Widget child;
   final Widget? trailing;
   final EdgeInsetsGeometry? padding;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-      child: Padding(
-        padding: padding ?? const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (title != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  children: [
-                    Expanded(child: Text(title!, style: Theme.of(context).textTheme.titleMedium)),
-                    ?trailing,
-                  ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Card(
+        color: color,
+        child: Padding(
+          padding: padding ?? const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (title != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(
+                    children: [
+                      if (icon != null) ...[
+                        Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(child: Text(title!, style: Theme.of(context).textTheme.titleMedium)),
+                      ?trailing,
+                    ],
+                  ),
                 ),
-              ),
-            child,
-          ],
+              child,
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Dòng nhãn – giá trị.
+/// Dòng nhãn – giá trị, có thể kèm icon.
 class KV extends StatelessWidget {
-  const KV(this.label, this.value, {super.key, this.color, this.bold = false});
+  const KV(this.label, this.value, {super.key, this.color, this.bold = false, this.icon});
 
   final String label;
   final String value;
   final Color? color;
   final bool bold;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
+          if (icon != null) ...[Icon(icon, size: 18, color: muted), const SizedBox(width: 10)],
           Expanded(
-            child: Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            child: Text(label, style: TextStyle(color: muted, fontSize: 13.5)),
           ),
+          const SizedBox(width: 8),
           Text(
             value,
-            style: TextStyle(color: color, fontWeight: bold ? FontWeight.w600 : null),
+            style: TextStyle(
+              color: color,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+              fontSize: bold ? 15 : 14,
+            ),
           ),
         ],
       ),
@@ -232,54 +322,274 @@ class KV extends StatelessWidget {
   }
 }
 
-/// Hộp giải thích nghiệp vụ (vd: "Chi tiêu được ghi nhận ngay; tiền tài khoản chưa bị trừ").
-class InfoNote extends StatelessWidget {
+/// Ghi chú nghiệp vụ thu gọn: 1 dòng có icon, chạm để xem đầy đủ.
+class InfoNote extends StatefulWidget {
   const InfoNote(this.text, {super.key, this.warning = false});
 
   final String text;
   final bool warning;
 
   @override
+  State<InfoNote> createState() => _InfoNoteState();
+}
+
+class _InfoNoteState extends State<InfoNote> {
+  bool _open = false;
+
+  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final bg = warning ? cs.errorContainer : cs.secondaryContainer;
-    final fg = warning ? cs.onErrorContainer : cs.onSecondaryContainer;
-    return Container(
-      padding: const EdgeInsets.all(10),
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(warning ? Icons.warning_amber : Icons.info_outline, size: 18, color: fg),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(text, style: TextStyle(color: fg, fontSize: 13)),
+    final fg = widget.warning ? const Color(0xFFB45309) : cs.primary;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Material(
+        color: fg.withValues(alpha: .08),
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => setState(() => _open = !_open),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  widget.warning ? Icons.warning_amber_rounded : Icons.lightbulb_outline_rounded,
+                  size: 18,
+                  color: fg,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: AnimatedSize(
+                    duration: const Duration(milliseconds: 180),
+                    alignment: Alignment.topLeft,
+                    child: Text(
+                      widget.text,
+                      maxLines: _open ? null : 1,
+                      overflow: _open ? null : TextOverflow.ellipsis,
+                      style: TextStyle(color: cs.onSurface, fontSize: 13),
+                    ),
+                  ),
+                ),
+                Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: fg),
+              ],
+            ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Nút ⓘ nhỏ: chạm để xem giải thích (thay cho đoạn văn dài trên màn hình).
+class HintButton extends StatelessWidget {
+  const HintButton(this.title, this.text, {super.key, this.color});
+
+  final String title;
+  final String text;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkResponse(
+      radius: 18,
+      onTap: () => showModalBottomSheet(
+        context: context,
+        builder: (c) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.info_rounded, color: Theme.of(c).colorScheme.primary),
+                    const SizedBox(width: 10),
+                    Text(title, style: Theme.of(c).textTheme.titleMedium),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(text),
+              ],
+            ),
+          ),
+        ),
+      ),
+      child: Icon(Icons.info_outline_rounded, size: 18, color: color ?? Theme.of(context).colorScheme.outline),
+    );
+  }
+}
+
+/// Ô thống kê: icon + nhãn ngắn + giá trị lớn (+ tiến độ / chân trang).
+class StatTile extends StatelessWidget {
+  const StatTile({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+    this.progress,
+    this.footer,
+    this.hint,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+  final double? progress;
+  final Widget? footer;
+  final String? hint;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  IconBubble(icon, color: color, size: 34),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600, fontSize: 13),
+                    ),
+                  ),
+                  if (hint != null) HintButton(label, hint!),
+                ],
+              ),
+              const SizedBox(height: 12),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  value,
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: -.3),
+                ),
+              ),
+              if (progress != null) ...[
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: progress!.clamp(0, 1).toDouble(),
+                  color: progress! > 1 ? AppColors.expense : color,
+                ),
+              ],
+              if (footer != null) ...[const SizedBox(height: 8), footer!],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Mẩu nhỏ icon + chữ (vd: ↗ 1,2 tr).
+class IconText extends StatelessWidget {
+  const IconText(this.icon, this.text, {super.key, this.color, this.size = 12});
+
+  final IconData icon;
+  final String text;
+  final Color? color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? Theme.of(context).colorScheme.onSurfaceVariant;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: size + 3, color: c),
+        const SizedBox(width: 3),
+        Flexible(
+          child: Text(
+            text,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: size, color: c, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Tiêu đề nhóm nhỏ (vd: ngày trong danh sách giao dịch).
+class GroupHeader extends StatelessWidget {
+  const GroupHeader(this.text, {super.key, this.trailing});
+
+  final String text;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          ?trailing,
         ],
       ),
     );
   }
 }
 
+/// Nút thêm ở cuối danh sách.
+class AddButton extends StatelessWidget {
+  const AddButton(this.label, {super.key, required this.onPressed, this.icon = Icons.add_rounded});
+
+  final String label;
+  final VoidCallback onPressed;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: OutlinedButton.icon(onPressed: onPressed, icon: Icon(icon), label: Text(label)),
+    );
+  }
+}
+
 class EmptyState extends StatelessWidget {
-  const EmptyState(this.text, {super.key, this.icon = Icons.inbox_outlined});
+  const EmptyState(this.text, {super.key, this.icon = Icons.inbox_rounded});
 
   final String text;
   final IconData icon;
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.all(40),
       child: Column(
         children: [
-          Icon(icon, size: 40, color: Theme.of(context).colorScheme.outline),
-          const SizedBox(height: 8),
+          IconBubble(icon, color: cs.outline, size: 64),
+          const SizedBox(height: 12),
           Text(
             text,
             textAlign: TextAlign.center,
-            style: TextStyle(color: Theme.of(context).colorScheme.outline),
+            style: TextStyle(color: cs.onSurfaceVariant),
           ),
         ],
       ),
@@ -291,19 +601,41 @@ void showError(BuildContext context, Object e) {
   final msg = e is ApiException ? e.detail : e.toString();
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(msg), backgroundColor: Theme.of(context).colorScheme.error));
+    ..showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            const Icon(Icons.error_outline_rounded, color: Colors.white),
+            const SizedBox(width: 10),
+            Expanded(child: Text(msg)),
+          ],
+        ),
+        backgroundColor: Theme.of(context).colorScheme.error,
+      ),
+    );
 }
 
 void showOk(BuildContext context, String msg) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(msg)));
+    ..showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            const Icon(Icons.check_circle_rounded, color: Colors.white),
+            const SizedBox(width: 10),
+            Expanded(child: Text(msg)),
+          ],
+        ),
+      ),
+    );
 }
 
 Future<bool> confirm(BuildContext context, String title, String message, {String ok = 'Đồng ý'}) async {
   final r = await showDialog<bool>(
     context: context,
     builder: (c) => AlertDialog(
+      icon: const Icon(Icons.help_outline_rounded),
       title: Text(title),
       content: Text(message),
       actions: [
@@ -330,5 +662,4 @@ Future<T?> runAction<T>(BuildContext context, Future<T> Function() action, {Stri
   }
 }
 
-Color moneyColor(BuildContext context, double v) =>
-    v < 0 ? Theme.of(context).colorScheme.error : const Color(0xFF2E7D32);
+Color moneyColor(BuildContext context, double v) => v < 0 ? AppColors.expense : AppColors.income;

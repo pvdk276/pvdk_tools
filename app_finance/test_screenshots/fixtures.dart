@@ -1,0 +1,266 @@
+// Dữ liệu mẫu cho ảnh chụp giao diện.
+final family = <String, dynamic>{'id': 1, 'name': 'Nhà Minh An', 'role': 'owner', 'month_start_day': 1};
+
+Map<String, dynamic> _cat(int id, String name, String type) => {
+  'id': id,
+  'name': name,
+  'type': type,
+  'is_hidden': false,
+};
+
+final categories = [
+  for (final (i, n) in [
+    'Ăn uống',
+    'Điện',
+    'Nước',
+    'Internet',
+    'Học phí',
+    'Nhà cửa',
+    'Xăng xe',
+    'Bảo hiểm',
+    'Y tế',
+    'Giải trí',
+    'Mua sắm',
+    'Phí & lãi tài chính',
+    'Khác',
+  ].indexed)
+    _cat(i + 1, n, 'expense'),
+  for (final (i, n) in ['Lương chính', 'Lương phụ/Freelance', 'Kinh doanh', 'Lãi tiền gửi/Đầu tư', 'Thu khác'].indexed)
+    _cat(i + 50, n, 'income'),
+];
+
+final accounts = [
+  {
+    'id': 1,
+    'name': 'Tiền mặt',
+    'type': 'cash',
+    'status': 'active',
+    'current_balance': '3250000.00',
+    'opening_balance': '0',
+  },
+  {
+    'id': 2,
+    'name': 'Vietcombank',
+    'type': 'bank',
+    'status': 'active',
+    'current_balance': '48620000.00',
+    'opening_balance': '0',
+  },
+  {
+    'id': 3,
+    'name': 'MoMo',
+    'type': 'ewallet',
+    'status': 'active',
+    'current_balance': '850000.00',
+    'opening_balance': '0',
+  },
+];
+
+final cards = [
+  {
+    'id': 1,
+    'card_name': 'Visa Platinum',
+    'bank_name': 'ACB',
+    'network': 'visa',
+    'last_four_digits': '4821',
+    'credit_limit': '80000000.00',
+    'current_debt': 12450000,
+    'available_limit': 67550000,
+    'status': 'active',
+    'next_statement_date': '2026-12-20',
+    'unbilled_amount': 3450000,
+    'latest_statement': {
+      'statement_date': '2026-11-20',
+      'due_date': '2026-12-05',
+      'statement_amount': '9000000.00',
+      'remaining_amount': '9000000.00',
+    },
+  },
+  {
+    'id': 2,
+    'card_name': 'World Mastercard',
+    'bank_name': 'Techcombank',
+    'network': 'mastercard',
+    'last_four_digits': '1290',
+    'credit_limit': '50000000.00',
+    'current_debt': 2300000,
+    'available_limit': 47700000,
+    'status': 'active',
+    'next_statement_date': '2026-12-25',
+    'unbilled_amount': 2300000,
+    'latest_statement': null,
+  },
+];
+
+final loans = [
+  {
+    'id': 1,
+    'name': 'Vay mua nhà',
+    'lender': 'BIDV',
+    'status': 'active',
+    'original_principal': '1200000000.00',
+    'tracking_principal': '1200000000.00',
+    'outstanding_principal': 1020000000,
+    'annual_interest_rate': '9.0000',
+    'current_rate': 8.5,
+    'projected_end_date': '2036-12-16',
+    'next_due': {'due_date': '2026-12-16', 'remaining_due': 17650000},
+  },
+  {
+    'id': 2,
+    'name': 'Vay mua xe',
+    'lender': 'VPBank',
+    'status': 'active',
+    'original_principal': '400000000.00',
+    'tracking_principal': '400000000.00',
+    'outstanding_principal': 150000000,
+    'annual_interest_rate': '10.5000',
+    'current_rate': 10.5,
+    'projected_end_date': '2028-06-10',
+    'next_due': {'due_date': '2027-01-10', 'remaining_due': 9800000},
+  },
+];
+
+Map<String, dynamic> _tx(
+  int id,
+  String date,
+  String kind,
+  int amount,
+  int? catId,
+  String? desc, {
+  String method = 'bank',
+  int acc = 2,
+  String status = 'confirmed',
+  String nature = 'consumption',
+}) {
+  final cat = catId == null ? null : categories.firstWhere((c) => c['id'] == catId);
+  return {
+    'id': id,
+    'transaction_date': date,
+    'kind': kind,
+    'amount': '$amount.00',
+    'description': desc,
+    'status': status,
+    'payment_method': method,
+    'expense_nature': kind == 'expense' ? nature : null,
+    'category': cat,
+    'account': method == 'credit_card' ? null : accounts.firstWhere((a) => a['id'] == acc),
+    'to_account': kind == 'transfer' ? accounts[0] : null,
+    'credit_card': method == 'credit_card' ? cards[0] : null,
+  };
+}
+
+final transactions = {
+  'data': [
+    _tx(1, '2026-12-02', 'expense', 185000, 1, 'Phở sáng cả nhà', method: 'cash', acc: 1),
+    _tx(2, '2026-12-02', 'expense', 2350000, 11, 'Siêu thị Co.op', method: 'credit_card'),
+    _tx(3, '2026-12-02', 'expense', 520000, 7, null, method: 'ewallet', acc: 3, status: 'draft'),
+    _tx(4, '2026-12-01', 'income', 32000000, 50, 'Lương tháng 11'),
+    _tx(5, '2026-12-01', 'transfer', 3000000, null, null),
+    _tx(6, '2026-12-01', 'expense', 1250000, 2, 'Tiền điện T11'),
+    _tx(7, '2026-11-30', 'expense', 6500000, 5, 'Học phí bé Na'),
+    _tx(8, '2026-11-30', 'expense', 350000, 12, 'Phí thường niên thẻ', method: 'credit_card', nature: 'financial'),
+    _tx(9, '2026-11-29', 'income', 4500000, 51, 'Dự án freelance'),
+  ],
+};
+
+Map<String, dynamic> _line(int catId, int planned, int actual, [String? note]) {
+  final c = categories.firstWhere((c) => c['id'] == catId);
+  return {
+    'category_id': catId,
+    'category_name': c['name'],
+    'planned_amount': planned,
+    'actual_amount': actual,
+    'difference': actual - planned,
+    'note': note,
+  };
+}
+
+final expenseBudgets = [
+  _line(1, 6000000, 4850000),
+  _line(2, 1500000, 1250000),
+  _line(4, 300000, 300000),
+  _line(5, 6500000, 6500000),
+  _line(7, 1200000, 1450000),
+  _line(11, 3000000, 4350000, 'Mua sắm Tết'),
+  _line(9, 1000000, 0),
+  _line(13, 500000, 120000),
+];
+final incomeBudgets = [_line(50, 32000000, 32000000), _line(51, 5000000, 4500000), _line(53, 200000, 0)];
+
+final dashboard = {
+  'period': {'year': 2026, 'month': 12, 'start': '2026-12-01', 'end': '2026-12-31'},
+  'income': {'planned': 37200000, 'actual': 36500000, 'scope': 'Tổng giao dịch thu đã xác nhận trong tháng'},
+  'expense': {
+    'planned': 20000000,
+    'actual': 18820000,
+    'consumption': 16470000,
+    'financial': 2350000,
+    'scope': 'Chi tiêu theo ngày giao dịch (gồm mua bằng thẻ), không gồm trả nợ gốc và thanh toán thẻ',
+  },
+  'remaining': {
+    'planned': 15000000,
+    'actual': 12500000,
+    'scope': 'Do người dùng tự nhập',
+    'reference_income_minus_expense': 17680000,
+  },
+  'cash_flow': {
+    'inflow': 36500000,
+    'outflow': 29400000,
+    'net': 7100000,
+    'by_type': {},
+    'scope': 'Tiền thực vào/ra tài khoản',
+  },
+  'net_worth': {
+    'cash_accounts': 52720000,
+    'assets': 685000000,
+    'total_assets': 737720000,
+    'card_debt': 14750000,
+    'loan_debt': 1170000000,
+    'total_debt': 1184750000,
+    'net_worth': -447030000,
+  },
+  'due_soon': {
+    'total': 26650000,
+    'items': [
+      {
+        'type': 'credit_card',
+        'id': 1,
+        'parent_id': 1,
+        'name': 'Visa Platinum',
+        'due_date': '2026-12-05',
+        'amount': 9000000,
+        'overdue': false,
+      },
+      {
+        'type': 'loan',
+        'id': 1,
+        'parent_id': 1,
+        'name': 'Vay mua nhà',
+        'due_date': '2026-12-16',
+        'amount': 17650000,
+        'overdue': false,
+      },
+    ],
+  },
+  'over_budget': [_line(7, 1200000, 1450000), _line(11, 3000000, 4350000)],
+  'trend': [
+    for (final (m, i, e) in [(7, 34, 22), (8, 34.5, 26), (9, 36, 21), (10, 34, 24.5), (11, 38, 29), (12, 36.5, 18.8)])
+      {'year': 2026, 'month': m, 'income': i * 1e6, 'expense': e * 1e6},
+  ],
+};
+
+final fixtures = <String, dynamic>{
+  '': family,
+  'dashboard': dashboard,
+  'categories': categories,
+  'accounts': accounts,
+  'credit-cards': cards,
+  'loans': loans,
+  'transactions': transactions,
+  'remaining': [],
+  'assets': {
+    'data': [],
+    'totals': {'original_value': 0, 'current_value': 0, 'profit': 0},
+  },
+};

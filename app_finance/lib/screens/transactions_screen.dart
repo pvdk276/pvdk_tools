@@ -1,10 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/icons.dart';
+import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 import 'transaction_form_screen.dart';
+
+Color kindColor(BuildContext context, String? kind) => switch (kind) {
+  'income' => AppColors.income,
+  'expense' => AppColors.expense,
+  _ => Theme.of(context).colorScheme.primary,
+};
 
 class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({super.key});
@@ -21,74 +30,213 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
+    final filtered = _status != null || _method != null;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Giao dịch'),
-        bottom: const PreferredSize(preferredSize: Size.fromHeight(44), child: MonthSelector()),
-      ),
-      body: Column(
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: Row(
-              children: [
-                _filter('Loại', _kind, {
-                  'expense': 'Chi',
-                  'income': 'Thu',
-                  'transfer': 'Chuyển khoản',
-                }, (v) => setState(() => _kind = v)),
-                _filter('Phương thức', _method, paymentMethodLabels, (v) => setState(() => _method = v)),
-                _filter('Trạng thái', _status, txStatusLabels, (v) => setState(() => _status = v)),
-              ],
+        actions: [
+          PopupMenuButton<String?>(
+            tooltip: 'Phương thức',
+            icon: Icon(
+              _method != null ? paymentMethodIcons[_method]! : Icons.wallet_rounded,
+              color: _method != null ? Theme.of(context).colorScheme.primary : null,
             ),
-          ),
-          Expanded(
-            child: AsyncView(
-              key: ValueKey('$_kind$_status$_method'),
-              load: () => s.api.get(
-                s.api.f('transactions'),
-                query: {
-                  'year': s.year,
-                  'month': s.monthNo,
-                  'kind': _kind,
-                  'status': _status,
-                  'payment_method': _method,
-                  'per_page': 200,
-                },
+            onSelected: (v) => setState(() => _method = v),
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: null,
+                child: ListTile(leading: Icon(Icons.all_inclusive), title: Text('Tất cả')),
               ),
-              builder: (context, data, reload) {
-                final list = List.from(data['data']);
-                if (list.isEmpty) return ListView(children: const [EmptyState('Chưa có giao dịch trong tháng.')]);
-                return ListView.separated(
-                  padding: const EdgeInsets.only(bottom: 88),
-                  itemCount: list.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (context, i) => TransactionTile(list[i]),
-                );
-              },
-            ),
+              for (final e in paymentMethodLabels.entries)
+                PopupMenuItem(
+                  value: e.key,
+                  child: ListTile(leading: Icon(paymentMethodIcons[e.key]), title: Text(e.value)),
+                ),
+            ],
           ),
+          PopupMenuButton<String?>(
+            tooltip: 'Trạng thái',
+            icon: Badge(isLabelVisible: filtered, smallSize: 8, child: const Icon(Icons.tune_rounded)),
+            onSelected: (v) => setState(() => _status = v),
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: null,
+                child: ListTile(leading: Icon(Icons.all_inclusive), title: Text('Tất cả')),
+              ),
+              const PopupMenuItem(
+                value: 'confirmed',
+                child: ListTile(leading: Icon(Icons.check_circle_rounded), title: Text('Đã xác nhận')),
+              ),
+              const PopupMenuItem(
+                value: 'draft',
+                child: ListTile(leading: Icon(Icons.edit_note_rounded), title: Text('Nháp')),
+              ),
+              const PopupMenuItem(
+                value: 'cancelled',
+                child: ListTile(leading: Icon(Icons.block_rounded), title: Text('Đã hủy')),
+              ),
+            ],
+          ),
+          const SizedBox(width: 4),
         ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(104),
+          child: Column(
+            children: [
+              const MonthSelector(),
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    _kindChip(null, Icons.all_inclusive_rounded, 'Tất cả'),
+                    _kindChip('expense', kindIcons['expense']!, 'Chi'),
+                    _kindChip('income', kindIcons['income']!, 'Thu'),
+                    _kindChip('transfer', kindIcons['transfer']!, 'Chuyển'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      body: AsyncView(
+        key: ValueKey('$_kind$_status$_method'),
+        load: () => s.api.get(
+          s.api.f('transactions'),
+          query: {
+            'year': s.year,
+            'month': s.monthNo,
+            'kind': _kind,
+            'status': _status,
+            'payment_method': _method,
+            'per_page': 500,
+          },
+        ),
+        builder: (context, data, reload) {
+          final list = List.from(data['data']);
+          if (list.isEmpty) {
+            return ListView(children: const [EmptyState('Chưa có giao dịch', icon: Icons.receipt_long_rounded)]);
+          }
+          return _GroupedList(list);
+        },
       ),
     );
   }
 
-  Widget _filter(String label, String? value, Map<String, String> options, ValueChanged<String?> onChanged) {
+  Widget _kindChip(String? kind, IconData icon, String label) {
+    final selected = _kind == kind;
+    final color = kindColor(context, kind);
     return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: PopupMenuButton<String?>(
-        onSelected: onChanged,
-        itemBuilder: (_) => [
-          const PopupMenuItem(value: null, child: Text('Tất cả')),
-          for (final e in options.entries) PopupMenuItem(value: e.key, child: Text(e.value)),
-        ],
-        child: Chip(
-          avatar: value != null ? const Icon(Icons.filter_alt, size: 16) : null,
-          label: Text(value == null ? label : options[value]!),
-        ),
+      padding: const EdgeInsets.only(right: 8, bottom: 6),
+      child: ChoiceChip(
+        avatar: Icon(icon, size: 18, color: selected ? Colors.white : color),
+        label: Text(label),
+        selected: selected,
+        selectedColor: kind == null ? Theme.of(context).colorScheme.primary : color,
+        labelStyle: TextStyle(color: selected ? Colors.white : null, fontWeight: FontWeight.w600),
+        onSelected: (_) => setState(() => _kind = kind),
       ),
     );
+  }
+}
+
+class _GroupedList extends StatelessWidget {
+  const _GroupedList(this.list);
+
+  final List list;
+
+  @override
+  Widget build(BuildContext context) {
+    final confirmed = list.where((t) => t['status'] == 'confirmed');
+    final income = confirmed.where((t) => t['kind'] == 'income').fold<double>(0, (a, t) => a + toNum(t['amount']));
+    final expense = confirmed.where((t) => t['kind'] == 'expense').fold<double>(0, (a, t) => a + toNum(t['amount']));
+
+    final groups = <String, List>{};
+    for (final t in list) {
+      groups.putIfAbsent(t['transaction_date'], () => []).add(t);
+    }
+
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 96),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Row(
+            children: [
+              Expanded(child: _sum(context, Icons.south_west_rounded, income, AppColors.income)),
+              const SizedBox(width: 10),
+              Expanded(child: _sum(context, Icons.north_east_rounded, expense, AppColors.expense)),
+            ],
+          ),
+        ),
+        for (final e in groups.entries) ...[
+          GroupHeader(
+            _dayLabel(e.key),
+            trailing: Text(
+              _daySum(e.value),
+              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Card(
+              child: Column(
+                children: [
+                  for (var i = 0; i < e.value.length; i++) ...[
+                    if (i > 0) const Divider(indent: 68),
+                    TransactionTile(e.value[i]),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _sum(BuildContext context, IconData icon, double v, Color color) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          IconBubble(icon, color: color, size: 32),
+          const SizedBox(width: 10),
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                money(v),
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: color),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  String _daySum(List items) {
+    var net = 0.0;
+    for (final t in items) {
+      if (t['status'] != 'confirmed') continue;
+      if (t['kind'] == 'income') net += toNum(t['amount']);
+      if (t['kind'] == 'expense') net -= toNum(t['amount']);
+    }
+    return net == 0 ? '' : '${net > 0 ? '+' : ''}${moneyShort(net)}';
+  }
+
+  static String _dayLabel(String iso) {
+    final d = DateTime.parse(iso);
+    final today = DateUtils.dateOnly(DateTime.now());
+    final diff = today.difference(d).inDays;
+    if (diff == 0) return 'Hôm nay';
+    if (diff == 1) return 'Hôm qua';
+    final s = DateFormat('EEEE, dd/MM', 'vi_VN').format(d);
+    return s[0].toUpperCase() + s.substring(1);
   }
 }
 
@@ -100,46 +248,85 @@ class TransactionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final kind = tx['kind'];
+    final kind = tx['kind'] as String;
     final cancelled = tx['status'] == 'cancelled';
-    final color = cancelled
-        ? cs.outline
-        : kind == 'income'
-        ? const Color(0xFF2E7D32)
-        : kind == 'expense'
-        ? cs.error
-        : cs.primary;
+    final draft = tx['status'] == 'draft';
+    final catName = tx['category']?['name'];
+    final color = cancelled ? cs.outline : kindColor(context, kind);
+    final icon = kind == 'transfer' ? Icons.swap_horiz_rounded : categoryIcon(catName, type: kind);
+    final bubbleColor = cancelled ? cs.outline : (kind == 'transfer' ? cs.primary : colorFor(catName));
     final sign = kind == 'income' ? '+' : (kind == 'expense' ? '−' : '');
-    final title = tx['description']?.toString().isNotEmpty == true
+    final title = (tx['description']?.toString().isNotEmpty == true)
         ? tx['description']
-        : (tx['category']?['name'] ?? (kind == 'transfer' ? 'Chuyển khoản nội bộ' : ''));
+        : (catName ?? (kind == 'transfer' ? 'Chuyển khoản' : ''));
+    final method = tx['payment_method'] as String?;
     final source = kind == 'transfer'
-        ? '${tx['account']?['name']} → ${tx['to_account']?['name']}'
-        : tx['payment_method'] == 'credit_card'
-        ? '💳 ${tx['credit_card']?['card_name'] ?? ''}'
-        : (tx['account']?['name'] ?? paymentMethodLabels[tx['payment_method']] ?? '');
+        ? '${tx['account']?['name']} › ${tx['to_account']?['name']}'
+        : method == 'credit_card'
+        ? (tx['credit_card']?['card_name'] ?? '')
+        : (tx['account']?['name'] ?? '');
+
     return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: color.withValues(alpha: .12),
-        child: Icon(
-          kind == 'income' ? Icons.south_west : (kind == 'expense' ? Icons.north_east : Icons.swap_horiz),
-          color: color,
-          size: 20,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+      leading: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          IconBubble(icon, color: bubbleColor, size: 42),
+          if (draft || tx['expense_nature'] == 'financial')
+            Positioned(
+              right: -4,
+              bottom: -4,
+              child: CircleAvatar(
+                radius: 9,
+                backgroundColor: cs.surface,
+                child: Icon(
+                  draft ? Icons.edit_note_rounded : Icons.percent_rounded,
+                  size: 13,
+                  color: draft ? AppColors.warning : cs.primary,
+                ),
+              ),
+            ),
+        ],
+      ),
+      title: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          decoration: cancelled ? TextDecoration.lineThrough : null,
+          color: cancelled ? cs.outline : null,
         ),
       ),
-      title: Text(title, style: cancelled ? const TextStyle(decoration: TextDecoration.lineThrough) : null),
-      subtitle: Text(
-        [
-          dateVn(tx['transaction_date']),
-          if (tx['category'] != null && tx['description'] != null) tx['category']['name'],
-          source,
-          if (tx['status'] != 'confirmed') txStatusLabels[tx['status']],
-          if (tx['expense_nature'] == 'financial') 'CP tài chính',
-        ].where((e) => e != null && e.toString().isNotEmpty).join(' · '),
+      subtitle: Row(
+        children: [
+          Icon(
+            kind == 'transfer' ? Icons.swap_horiz_rounded : paymentMethodIcons[method] ?? Icons.wallet,
+            size: 14,
+            color: cs.outline,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              [
+                if (tx['description'] != null && catName != null) catName,
+                source,
+              ].where((e) => e.toString().isNotEmpty).join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+            ),
+          ),
+        ],
       ),
       trailing: Text(
-        '$sign${money(tx['amount'])}',
-        style: TextStyle(color: color, fontWeight: FontWeight.w600),
+        '$sign${money(tx['amount'], symbol: false)}',
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.w800,
+          fontSize: 15,
+          decoration: cancelled ? TextDecoration.lineThrough : null,
+        ),
       ),
       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TransactionDetailScreen(id: tx['id']))),
     );
@@ -155,112 +342,154 @@ class TransactionDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Chi tiết giao dịch')),
+      appBar: AppBar(),
       body: AsyncView(
         watchMonth: false,
         load: () => s.api.get(s.api.f('transactions/$id')),
-        builder: (context, tx, reload) => ListView(
-          children: [
-            SectionCard(
-              child: Column(
+        builder: (context, tx, reload) {
+          final kind = tx['kind'] as String;
+          final color = kindColor(context, kind);
+          final cat = tx['category']?['name'];
+          final status = tx['status'] as String;
+          const statusIcons = {
+            'draft': Icons.edit_note_rounded,
+            'confirmed': Icons.check_circle_rounded,
+            'cancelled': Icons.block_rounded,
+          };
+          return ListView(
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
+              // Hero: icon + số tiền
+              Column(
                 children: [
-                  KV('Loại', {'expense': 'Chi', 'income': 'Thu', 'transfer': 'Chuyển khoản nội bộ'}[tx['kind']]!),
-                  KV('Số tiền', money(tx['amount']), bold: true),
-                  KV('Ngày', dateVn(tx['transaction_date'])),
-                  if (tx['category'] != null) KV('Danh mục', tx['category']['name']),
-                  if (tx['description'] != null) KV('Nội dung', tx['description']),
-                  if (tx['kind'] == 'expense')
-                    KV('Tính chất', tx['expense_nature'] == 'financial' ? 'Chi phí tài chính' : 'Chi tiêu tiêu dùng'),
-                  if (tx['payment_method'] != null && tx['kind'] == 'expense')
-                    KV('Phương thức', paymentMethodLabels[tx['payment_method']] ?? ''),
-                  if (tx['account'] != null)
-                    KV(tx['kind'] == 'transfer' ? 'Từ tài khoản' : 'Tài khoản', tx['account']['name']),
-                  if (tx['to_account'] != null) KV('Đến tài khoản', tx['to_account']['name']),
-                  if (tx['credit_card'] != null) KV('Thẻ', tx['credit_card']['card_name']),
-                  if (tx['reference_no'] != null) KV('Mã giao dịch', tx['reference_no']),
-                  KV('Trạng thái', txStatusLabels[tx['status']] ?? tx['status']),
-                  if (tx['cancel_reason'] != null) KV('Lý do hủy', tx['cancel_reason']),
-                  if (tx['creator'] != null) KV('Người tạo', tx['creator']['name']),
-                  if (tx['note'] != null) KV('Ghi chú', tx['note']),
+                  IconBubble(
+                    kind == 'transfer' ? Icons.swap_horiz_rounded : categoryIcon(cat, type: kind),
+                    color: kind == 'transfer' ? color : colorFor(cat),
+                    size: 72,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '${kind == 'income'
+                        ? '+'
+                        : kind == 'expense'
+                        ? '−'
+                        : ''}${money(tx['amount'])}',
+                    style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: color, letterSpacing: -.5),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    tx['description'] ?? cat ?? 'Chuyển khoản nội bộ',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Chip(
+                    avatar: Icon(statusIcons[status], size: 16),
+                    label: Text(txStatusLabels[status] ?? status),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ],
               ),
-            ),
-            if (tx['payment_method'] == 'credit_card' && tx['kind'] == 'expense')
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-                child: InfoNote(
-                  'Chi tiêu được ghi nhận ngay; dư nợ thẻ tăng; tiền tài khoản chưa bị trừ cho đến khi thanh toán thẻ.',
+              SectionCard(
+                child: Column(
+                  children: [
+                    KV('Ngày', dateVn(tx['transaction_date']), icon: Icons.event_rounded),
+                    if (cat != null) KV('Danh mục', cat, icon: categoryIcon(cat, type: kind)),
+                    if (kind == 'expense')
+                      KV(
+                        'Tính chất',
+                        tx['expense_nature'] == 'financial' ? 'Chi phí tài chính' : 'Tiêu dùng',
+                        icon: tx['expense_nature'] == 'financial' ? Icons.percent_rounded : Icons.shopping_cart_rounded,
+                      ),
+                    if (tx['payment_method'] != null && kind == 'expense')
+                      KV(
+                        'Phương thức',
+                        paymentMethodLabels[tx['payment_method']] ?? '',
+                        icon: paymentMethodIcons[tx['payment_method']],
+                      ),
+                    if (tx['account'] != null)
+                      KV(
+                        kind == 'transfer' ? 'Từ' : 'Tài khoản',
+                        tx['account']['name'],
+                        icon: accountTypeIcons[tx['account']['type']] ?? Icons.account_balance_wallet_rounded,
+                      ),
+                    if (tx['to_account'] != null) KV('Đến', tx['to_account']['name'], icon: Icons.login_rounded),
+                    if (tx['credit_card'] != null)
+                      KV('Thẻ', tx['credit_card']['card_name'], icon: Icons.credit_card_rounded),
+                    if (tx['reference_no'] != null) KV('Mã GD', tx['reference_no'], icon: Icons.tag_rounded),
+                    if (tx['creator'] != null) KV('Người tạo', tx['creator']['name'], icon: Icons.person_rounded),
+                    if (tx['note'] != null) KV('Ghi chú', tx['note'], icon: Icons.notes_rounded),
+                    if (tx['cancel_reason'] != null) KV('Lý do hủy', tx['cancel_reason'], icon: Icons.block_rounded),
+                  ],
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (tx['status'] == 'draft') ...[
-                    FilledButton.icon(
-                      icon: const Icon(Icons.check),
-                      label: const Text('Xác nhận'),
-                      onPressed: () async {
-                        await runAction(
-                          context,
-                          () => s.api.post(s.api.f('transactions/$id/confirm')),
-                          success: 'Đã xác nhận',
-                        );
-                        reload();
-                      },
-                    ),
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.edit),
-                      label: const Text('Sửa'),
-                      onPressed: () async {
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => TransactionFormScreen(existing: tx)),
-                        );
-                        reload();
-                      },
-                    ),
+              if (tx['payment_method'] == 'credit_card' && kind == 'expense')
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: InfoNote(
+                    'Chi tiêu được ghi nhận ngay; dư nợ thẻ tăng; tiền tài khoản chưa bị trừ cho đến khi thanh toán thẻ.',
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Row(
+                  children: [
+                    if (status == 'draft') ...[
+                      Expanded(
+                        child: FilledButton.icon(
+                          icon: const Icon(Icons.check_rounded),
+                          label: const Text('Xác nhận'),
+                          onPressed: () async {
+                            await runAction(
+                              context,
+                              () => s.api.post(s.api.f('transactions/$id/confirm')),
+                              success: 'Đã xác nhận',
+                            );
+                            reload();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    if (status != 'cancelled') ...[
+                      IconButton.filledTonal(
+                        tooltip: 'Sửa',
+                        icon: const Icon(Icons.edit_rounded),
+                        onPressed: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => TransactionFormScreen(existing: tx)),
+                          );
+                          reload();
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filledTonal(
+                        tooltip: 'Hủy giao dịch',
+                        style: IconButton.styleFrom(foregroundColor: AppColors.expense),
+                        icon: const Icon(Icons.block_rounded),
+                        onPressed: () async {
+                          final ok = await confirm(
+                            context,
+                            'Hủy giao dịch?',
+                            'Đảo lại số dư/dư nợ. Lịch sử vẫn được giữ.',
+                            ok: 'Hủy giao dịch',
+                          );
+                          if (!ok || !context.mounted) return;
+                          await runAction(
+                            context,
+                            () => s.api.post(s.api.f('transactions/$id/cancel')),
+                            success: 'Đã hủy',
+                          );
+                          reload();
+                        },
+                      ),
+                    ],
                   ],
-                  if (tx['status'] == 'confirmed')
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.edit_note),
-                      label: const Text('Sửa mô tả'),
-                      onPressed: () async {
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => TransactionFormScreen(existing: tx)),
-                        );
-                        reload();
-                      },
-                    ),
-                  if (tx['status'] != 'cancelled')
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.block),
-                      label: const Text('Hủy giao dịch'),
-                      style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-                      onPressed: () async {
-                        final ok = await confirm(
-                          context,
-                          'Hủy giao dịch?',
-                          'Giao dịch sẽ được đánh dấu hủy và đảo các bút toán số dư/dư nợ. Lịch sử vẫn được giữ lại.',
-                          ok: 'Hủy giao dịch',
-                        );
-                        if (!ok || !context.mounted) return;
-                        await runAction(
-                          context,
-                          () => s.api.post(s.api.f('transactions/$id/cancel')),
-                          success: 'Đã hủy',
-                        );
-                        reload();
-                      },
-                    ),
-                ],
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          );
+        },
       ),
     );
   }

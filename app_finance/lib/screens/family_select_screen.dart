@@ -25,14 +25,24 @@ class FamilySelectScreen extends StatelessWidget {
               if (list.isEmpty)
                 const EmptyState('Bạn chưa thuộc gia đình nào. Hãy tạo mới.', icon: Icons.family_restroom),
               for (final f in list)
-                ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.home)),
-                  title: Text(f['name']),
-                  subtitle: Text(
-                    '${f['memberships_count']} thành viên · ${f['role'] == 'owner' ? 'Chủ hộ' : 'Thành viên'}',
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                  child: Card(
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.all(12),
+                      leading: const IconBubble(Icons.home_rounded, size: 48),
+                      title: Text(f['name'], style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Row(
+                        children: [
+                          IconText(Icons.group_rounded, '${f['memberships_count']}'),
+                          const SizedBox(width: 12),
+                          if (f['role'] == 'owner') const IconText(Icons.verified_user_rounded, 'Chủ hộ'),
+                        ],
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => s.selectFamily(f),
+                    ),
                   ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => s.selectFamily(f),
                 ),
             ],
           );

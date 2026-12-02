@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/icons.dart';
+import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 
@@ -17,57 +19,110 @@ class AssetsTab extends StatelessWidget {
       builder: (context, d, reload) {
         final list = List.from(d['data']);
         final t = d['totals'];
+        final profit = toNum(t['profit']);
+        final cs = Theme.of(context).colorScheme;
         return ListView(
+          padding: const EdgeInsets.only(bottom: 24),
           children: [
-            SectionCard(
-              child: Column(
-                children: [
-                  KV('Giá trị gốc', money(t['original_value'])),
-                  KV('Giá trị hiện tại', money(t['current_value']), bold: true),
-                  KV('Lãi/lỗ', money(t['profit']), color: moneyColor(context, toNum(t['profit']))),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Tài khoản thanh toán quản lý ở tab Tài khoản; tiền gửi có kỳ hạn nhập ở đây để tránh cộng trùng.',
-                    style: Theme.of(context).textTheme.bodySmall,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Card(
+                color: const Color(0xFFF59E0B).withValues(alpha: .1),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      const IconBubble(Icons.diamond_rounded, color: Color(0xFFF59E0B), size: 48, filled: true),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                money(t['current_value']),
+                                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -.5),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 12,
+                              children: [
+                                IconText(Icons.shopping_basket_rounded, moneyShort(t['original_value'])),
+                                IconText(
+                                  profit >= 0 ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                                  '${profit >= 0 ? '+' : ''}${moneyShort(profit)}',
+                                  color: moneyColor(context, profit),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const HintButton(
+                        'Tài sản',
+                        'Tài khoản thanh toán quản lý ở tab Tài khoản; tiền gửi có kỳ hạn nhập ở đây để tránh cộng trùng.',
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
-            for (final a in list)
-              ListTile(
-                leading: const Icon(Icons.savings),
-                title: Text(
-                  a['name'],
-                  style: a['status'] == 'sold' ? const TextStyle(decoration: TextDecoration.lineThrough) : null,
+            if (list.isEmpty) const EmptyState('Chưa có tài sản', icon: Icons.diamond_outlined),
+            if (list.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Card(
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < list.length; i++) ...[
+                        if (i > 0) const Divider(indent: 68),
+                        _tile(context, list[i], cs),
+                      ],
+                    ],
+                  ),
                 ),
-                subtitle: Text(
-                  '${assetTypeLabels[a['asset_type']]} · ${_qty(a['quantity'])} ${a['unit'] ?? ''}'
-                  ' · ${a['profit_rate'] != null ? '${toNum(a['profit_rate']).toStringAsFixed(2)}%' : ''}',
-                ),
-                trailing: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(money(a['current_value']), style: const TextStyle(fontWeight: FontWeight.w600)),
-                    Text(
-                      money(a['profit']),
-                      style: TextStyle(fontSize: 12, color: moneyColor(context, toNum(a['profit']))),
-                    ),
-                  ],
-                ),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AssetDetailScreen(id: a['id']))),
               ),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.add),
-                label: const Text('Thêm tài sản'),
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AssetFormScreen())),
-              ),
+            AddButton(
+              'Tài sản',
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AssetFormScreen())),
             ),
           ],
         );
       },
+    );
+  }
+
+  Widget _tile(BuildContext context, dynamic a, ColorScheme cs) {
+    final sold = a['status'] == 'sold';
+    final profit = toNum(a['profit']);
+    final rate = a['profit_rate'];
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      leading: IconBubble(
+        assetTypeIcons[a['asset_type']] ?? Icons.category_rounded,
+        color: sold ? cs.outline : colorFor(a['asset_type']),
+        size: 42,
+      ),
+      title: Text(
+        a['name'],
+        style: TextStyle(fontWeight: FontWeight.w600, decoration: sold ? TextDecoration.lineThrough : null),
+      ),
+      subtitle: Text('${_qty(a['quantity'])} ${a['unit'] ?? ''}', style: const TextStyle(fontSize: 12)),
+      trailing: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(money(a['current_value']), style: const TextStyle(fontWeight: FontWeight.w800)),
+          IconText(
+            profit >= 0 ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
+            rate != null ? '${toNum(rate).toStringAsFixed(1)}%' : moneyShort(profit),
+            color: profit == 0 ? cs.outline : (profit > 0 ? AppColors.income : AppColors.expense),
+          ),
+        ],
+      ),
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AssetDetailScreen(id: a['id']))),
     );
   }
 }
