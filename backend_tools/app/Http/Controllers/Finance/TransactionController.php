@@ -1,0 +1,100 @@
+<?php
+
+namespace App\Http\Controllers\Finance;
+
+use App\Http\Controllers\Controller;
+use App\Models\Finance\Family;
+use App\Models\Finance\Transaction;
+use App\Services\Finance\TransactionService;
+use Illuminate\Http\Request;
+
+class TransactionController extends Controller
+{
+    public function __construct(private TransactionService $service) {}
+
+    public function index(Request $request, Family $family)
+    {
+        $q = $family->transactions()->with(['category:id,name', 'account:id,name', 'toAccount:id,name', 'creditCard:id,card_name']);
+
+        foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method'] as $f) {
+            $q->when($request->query($f), fn ($q, $v) => $q->where($f, $v));
+        }
+        if ($request->filled('year') && $request->filled('month')) {
+            [$start, $end] = $family->periodRange($request->integer('year'), $request->integer('month'));
+            $q->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()]);
+        }
+        $q->when($request->query('from'), fn ($q, $d) => $q->whereDate('transaction_date', '>=', $d))
+            ->when($request->query('to'), fn ($q, $d) => $q->whereDate('transaction_date', '<=', $d))
+            ->when($request->query('search'), fn ($q, $s) => $q->where('description', 'like', "%{$s}%"));
+
+        return $q->orderByDesc('transaction_date')->orderByDesc('id')->paginate($request->integer('per_page', 50));
+    }
+
+    public function store(Request $request, Family $family)
+    {
+        [$tx, $warnings] = $this->service->create($family, $this->validated($request));
+
+        return response()->json(['data' => $tx, 'warnings' => $warnings], 201);
+    }
+
+    /** Nhập nhiều dòng một lần. */
+    public function bulkStore(Request $request, Family $family)
+    {
+        $request->validate(['items' => 'required|array|min:1|max:100']);
+        $results = [];
+        foreach ($request->input('items') as $i => $item) {
+            $data = validator($item, $this->rules())->validate();
+            [$tx, $warnings] = $this->service->create($family, $data);
+            $results[] = ['index' => $i, 'data' => $tx, 'warnings' => $warnings];
+        }
+
+        return response()->json($results, 201);
+    }
+
+    public function show(Family $family, Transaction $transaction)
+    {
+        return $transaction->load(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name', 'creator:id,name', 'accountEntries', 'cardEntries']);
+    }
+
+    public function update(Request $request, Family $family, Transaction $transaction)
+    {
+        $rules = collect($this->rules())->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
+
+        return $this->service->update($transaction, $request->validate($rules));
+    }
+
+    public function confirm(Family $family, Transaction $transaction)
+    {
+        return $this->service->confirm($transaction);
+    }
+
+    public function cancel(Request $request, Family $family, Transaction $transaction)
+    {
+        return $this->service->cancel($transaction, $request->input('reason'));
+    }
+
+    private function validated(Request $request): array
+    {
+        return $request->validate($this->rules());
+    }
+
+    private function rules(): array
+    {
+        return [
+            'kind' => 'required|in:expense,income,transfer',
+            'expense_nature' => 'nullable|in:consumption,financial',
+            'category_id' => 'nullable|integer',
+            'transaction_date' => 'required|date',
+            'description' => 'nullable|string|max:255',
+            'amount' => 'required|numeric|gt:0|max:9999999999999999',
+            'currency' => 'nullable|string|size:3',
+            'payment_method' => 'nullable|in:cash,bank,ewallet,credit_card,other',
+            'financial_account_id' => 'nullable|integer',
+            'to_account_id' => 'nullable|integer',
+            'credit_card_id' => 'nullable|integer',
+            'reference_no' => 'nullable|string|max:100',
+            'status' => 'nullable|in:draft,confirmed',
+            'note' => 'nullable|string|max:1000',
+        ];
+    }
+}

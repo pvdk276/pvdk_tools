@@ -1,0 +1,141 @@
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/api_client.dart';
+
+class AppState extends ChangeNotifier {
+  AppState(this._prefs)
+    : api = ApiClient(baseUrl: _prefs.getString('base_url') ?? defaultBaseUrl, token: _prefs.getString('token')) {
+    api.familyId = _prefs.getInt('family_id');
+    api.onUnauthorized = () => logout();
+  }
+
+  static String get defaultBaseUrl => (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+      ? 'http://10.0.2.2:8000/api'
+      : 'http://localhost:8000/api';
+
+  final SharedPreferences _prefs;
+  final ApiClient api;
+
+  Map<String, dynamic>? user;
+  Map<String, dynamic>? family;
+  DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
+
+  /// Tăng mỗi khi dữ liệu tài chính thay đổi để các màn hình tự tải lại.
+  int revision = 0;
+
+  bool get loggedIn => api.token != null;
+  bool get hasFamily => api.familyId != null;
+  int get year => month.year;
+  int get monthNo => month.month;
+
+  /// Ngày bắt đầu tháng tài chính của gia đình (VD 15: tháng 1 = 15/01 → 14/02).
+  int get monthStartDay => (family?['month_start_day'] as int?) ?? 1;
+
+  DateTime periodStart(int y, int m) {
+    final first = DateTime(y, m);
+    final days = DateTime(first.year, first.month + 1, 0).day;
+    return DateTime(first.year, first.month, monthStartDay.clamp(1, days));
+  }
+
+  /// Khoảng ngày của tháng tài chính đang chọn.
+  (DateTime, DateTime) get periodRange {
+    final next = DateTime(year, monthNo + 1);
+    return (periodStart(year, monthNo), periodStart(next.year, next.month).subtract(const Duration(days: 1)));
+  }
+
+  /// Tháng tài chính chứa ngày hôm nay.
+  DateTime get currentPeriod {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return today.isBefore(periodStart(now.year, now.month))
+        ? DateTime(now.year, now.month - 1)
+        : DateTime(now.year, now.month);
+  }
+
+  Future<void> setBaseUrl(String url) async {
+    api.baseUrl = url.trim();
+    await _prefs.setString('base_url', api.baseUrl);
+  }
+
+  Future<void> login(String email, String password) async {
+    final res = await api.post('auth/login', {'email': email, 'password': password, 'device_name': 'app_finance'});
+    await _saveSession(res);
+  }
+
+  Future<void> register(String name, String email, String password) async {
+    final res = await api.post('auth/register', {
+      'name': name,
+      'email': email,
+      'password': password,
+      'device_name': 'app_finance',
+    });
+    await _saveSession(res);
+  }
+
+  Future<void> _saveSession(dynamic res) async {
+    api.token = res['token'] as String;
+    user = Map<String, dynamic>.from(res['user'] as Map);
+    await _prefs.setString('token', api.token!);
+    notifyListeners();
+  }
+
+  Future<void> logout() async {
+    try {
+      if (api.token != null) await api.post('auth/logout');
+    } catch (_) {}
+    api.token = null;
+    api.familyId = null;
+    user = null;
+    family = null;
+    await _prefs.remove('token');
+    await _prefs.remove('family_id');
+    notifyListeners();
+  }
+
+  Future<void> selectFamily(Map<String, dynamic> f) async {
+    family = f;
+    api.familyId = f['id'] as int;
+    await _prefs.setInt('family_id', api.familyId!);
+    month = currentPeriod;
+    revision++;
+    notifyListeners();
+  }
+
+  /// Tải lại thông tin gia đình (sau khi mở lại app hoặc đổi thiết lập).
+  Future<void> loadFamily({bool resetMonth = true}) async {
+    if (api.familyId == null) return;
+    try {
+      family = Map<String, dynamic>.from(await api.get(api.f('')) as Map);
+      if (resetMonth) month = currentPeriod;
+      revision++;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> updateFamily(Map<String, dynamic> body) async {
+    final res = await api.put(api.f(''), body);
+    family = {...?family, ...Map<String, dynamic>.from(res as Map)};
+    month = currentPeriod;
+    revision++;
+    notifyListeners();
+  }
+
+  Future<void> clearFamily() async {
+    family = null;
+    api.familyId = null;
+    await _prefs.remove('family_id');
+    notifyListeners();
+  }
+
+  void setMonth(DateTime m) {
+    month = DateTime(m.year, m.month);
+    notifyListeners();
+  }
+
+  /// Gọi sau mỗi thao tác ghi dữ liệu.
+  void changed() {
+    revision++;
+    notifyListeners();
+  }
+}

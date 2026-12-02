@@ -1,0 +1,229 @@
+<?php
+
+namespace App\Services\Finance;
+
+use App\Models\Finance\Category;
+use App\Models\Finance\CreditCard;
+use App\Models\Finance\CreditCardEntry;
+use App\Models\Finance\Family;
+use App\Models\Finance\FinancialAccount;
+use App\Models\Finance\Transaction;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Ghi nhận thu / chi / chuyển khoản nội bộ theo bảng hạch toán (mục 6):
+ *
+ *  - Chi tiền mặt/ngân hàng/ví: chi tiêu tăng, tài khoản giảm.
+ *  - Chi bằng thẻ tín dụng: chi tiêu tăng, dư nợ thẻ tăng, tài khoản KHÔNG đổi.
+ *  - Thu: tài khoản nhận tăng.
+ *  - Chuyển khoản nội bộ: nguồn giảm, đích tăng, không phải thu/chi.
+ */
+class TransactionService
+{
+    public function __construct(private LedgerService $ledger) {}
+
+    /**
+     * @return array{0: Transaction, 1: array<int, string>} giao dịch và danh sách cảnh báo trùng
+     */
+    public function create(Family $family, array $data): array
+    {
+        $data = $this->normalize($family, $data);
+        $warnings = $this->duplicateWarnings($family, $data);
+
+        $tx = DB::transaction(function () use ($family, $data) {
+            $tx = $family->transactions()->create($data + ['performed_by' => auth()->id()]);
+            if ($tx->status === 'confirmed') {
+                $this->post($tx);
+            }
+
+            return $tx;
+        });
+
+        return [$tx->fresh(['category', 'account', 'toAccount', 'creditCard']), $warnings];
+    }
+
+    public function update(Transaction $tx, array $data): Transaction
+    {
+        if ($tx->status === 'cancelled') {
+            throw ValidationException::withMessages(['status' => 'Giao dịch đã hủy, không thể sửa.']);
+        }
+
+        if ($tx->status === 'confirmed') {
+            // Giao dịch đã xác nhận chỉ cho sửa thông tin mô tả; thay đổi tiền/tài khoản phải hủy và tạo lại.
+            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'reference_no']));
+            if (isset($allowed['category_id'])) {
+                $this->assertCategory($tx->family, $tx->kind, $allowed['category_id']);
+            }
+            $tx->update($allowed);
+
+            return $tx->fresh(['category', 'account', 'toAccount', 'creditCard']);
+        }
+
+        $merged = array_merge($tx->only([
+            'kind', 'expense_nature', 'category_id', 'transaction_date', 'description', 'amount', 'currency',
+            'payment_method', 'financial_account_id', 'to_account_id', 'credit_card_id', 'reference_no', 'note',
+        ]), $data, ['status' => 'draft']);
+        $merged['transaction_date'] = (string) ($data['transaction_date'] ?? $tx->transaction_date->toDateString());
+        $tx->update($this->normalize($tx->family, $merged));
+
+        return $tx->fresh(['category', 'account', 'toAccount', 'creditCard']);
+    }
+
+    public function confirm(Transaction $tx): Transaction
+    {
+        if ($tx->status !== 'draft') {
+            throw ValidationException::withMessages(['status' => 'Chỉ xác nhận được giao dịch nháp.']);
+        }
+
+        return DB::transaction(function () use ($tx) {
+            $tx->update(['status' => 'confirmed', 'confirmed_at' => now()]);
+            $this->post($tx);
+
+            return $tx->fresh();
+        });
+    }
+
+    /** Hủy giao dịch: đảo bút toán tài khoản và dư nợ thẻ, giữ lại lịch sử. */
+    public function cancel(Transaction $tx, ?string $reason = null): Transaction
+    {
+        if ($tx->status === 'cancelled') {
+            return $tx;
+        }
+
+        return DB::transaction(function () use ($tx, $reason) {
+            $this->ledger->voidFor($tx);
+            $tx->cardEntries()->whereNull('voided_at')->update(['voided_at' => now()]);
+            $tx->update(['status' => 'cancelled', 'cancelled_at' => now(), 'cancel_reason' => $reason]);
+
+            return $tx->fresh();
+        });
+    }
+
+    private function post(Transaction $tx): void
+    {
+        $date = $tx->transaction_date->toDateString();
+        $amount = (float) $tx->amount;
+
+        match ($tx->kind) {
+            'income' => $this->ledger->post($tx->account, $amount, $date, 'income', $tx, $tx->description),
+            'transfer' => $this->postTransfer($tx, $amount, $date),
+            'expense' => $tx->payment_method === 'credit_card'
+                ? $this->postCardCharge($tx, $amount, $date)
+                : ($tx->financial_account_id
+                    ? $this->ledger->post($tx->account, -$amount, $date, 'expense', $tx, $tx->description)
+                    : null),
+        };
+    }
+
+    private function postTransfer(Transaction $tx, float $amount, string $date): void
+    {
+        $this->ledger->post($tx->account, -$amount, $date, 'transfer_out', $tx, $tx->description);
+        $this->ledger->post($tx->toAccount, $amount, $date, 'transfer_in', $tx, $tx->description);
+    }
+
+    private function postCardCharge(Transaction $tx, float $amount, string $date): void
+    {
+        $card = $tx->creditCard;
+        if ($card->status !== 'active') {
+            throw ValidationException::withMessages(['credit_card_id' => 'Thẻ đã ngừng sử dụng.']);
+        }
+
+        CreditCardEntry::create([
+            'family_id' => $tx->family_id,
+            'credit_card_id' => $card->id,
+            'transaction_id' => $tx->id,
+            'entry_date' => $date,
+            'entry_type' => $tx->expense_nature === 'financial' ? 'fee' : 'purchase',
+            'amount' => $amount,
+            'description' => $tx->description,
+        ]);
+    }
+
+    private function normalize(Family $family, array $data): array
+    {
+        $kind = $data['kind'];
+        $data['status'] ??= 'confirmed';
+        $data['confirmed_at'] = $data['status'] === 'confirmed' ? now() : null;
+
+        if ($kind === 'transfer') {
+            $data['category_id'] = null;
+            $data['payment_method'] = 'bank';
+            $data['credit_card_id'] = null;
+            $data['expense_nature'] = null;
+            $this->assertAccount($family, $data['financial_account_id'] ?? null, 'financial_account_id');
+            $this->assertAccount($family, $data['to_account_id'] ?? null, 'to_account_id');
+            if ((int) $data['financial_account_id'] === (int) $data['to_account_id']) {
+                throw ValidationException::withMessages(['to_account_id' => 'Tài khoản nguồn và đích phải khác nhau.']);
+            }
+
+            return $data;
+        }
+
+        $this->assertCategory($family, $kind, $data['category_id'] ?? null);
+        $data['to_account_id'] = null;
+
+        if ($kind === 'income') {
+            $data['payment_method'] = 'bank';
+            $data['credit_card_id'] = null;
+            $data['expense_nature'] = null;
+            $this->assertAccount($family, $data['financial_account_id'] ?? null, 'financial_account_id');
+
+            return $data;
+        }
+
+        // expense
+        $data['expense_nature'] ??= 'consumption';
+        if (($data['payment_method'] ?? null) === 'credit_card') {
+            $data['financial_account_id'] = null;
+            if (empty($data['credit_card_id']) || ! CreditCard::where('family_id', $family->id)->whereKey($data['credit_card_id'])->exists()) {
+                throw ValidationException::withMessages(['credit_card_id' => 'Vui lòng chọn thẻ tín dụng hợp lệ.']);
+            }
+        } else {
+            $data['credit_card_id'] = null;
+            if (in_array($data['payment_method'] ?? null, ['cash', 'bank', 'ewallet'], true)) {
+                $this->assertAccount($family, $data['financial_account_id'] ?? null, 'financial_account_id');
+            } elseif (! empty($data['financial_account_id'])) {
+                $this->assertAccount($family, $data['financial_account_id'], 'financial_account_id');
+            }
+        }
+
+        return $data;
+    }
+
+    private function assertAccount(Family $family, $id, string $field): void
+    {
+        if (empty($id) || ! FinancialAccount::where('family_id', $family->id)->whereKey($id)->exists()) {
+            throw ValidationException::withMessages([$field => 'Vui lòng chọn tài khoản tiền hợp lệ.']);
+        }
+    }
+
+    private function assertCategory(Family $family, string $kind, $id): void
+    {
+        if (empty($id) || ! Category::where('family_id', $family->id)->where('type', $kind)->whereKey($id)->exists()) {
+            throw ValidationException::withMessages(['category_id' => 'Vui lòng chọn danh mục hợp lệ.']);
+        }
+    }
+
+    /** Cảnh báo giao dịch có dấu hiệu trùng (cùng loại, ngày, số tiền). Không tự chặn. */
+    private function duplicateWarnings(Family $family, array $data): array
+    {
+        $warnings = [];
+        $query = $family->transactions()
+            ->where('kind', $data['kind'])
+            ->where('status', '!=', 'cancelled')
+            ->whereDate('transaction_date', $data['transaction_date'])
+            ->where('amount', $data['amount']);
+
+        if ($query->exists()) {
+            $warnings[] = 'Đã có giao dịch cùng ngày và cùng số tiền. Vui lòng kiểm tra trùng lặp.';
+        }
+
+        if (! empty($data['reference_no'])
+            && $family->transactions()->where('reference_no', $data['reference_no'])->where('status', '!=', 'cancelled')->exists()) {
+            $warnings[] = 'Mã giao dịch/số hóa đơn này đã được ghi nhận trước đó.';
+        }
+
+        return $warnings;
+    }
+}

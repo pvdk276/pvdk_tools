@@ -1,0 +1,107 @@
+<?php
+
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\Finance\AccountController;
+use App\Http\Controllers\Finance\AssetController;
+use App\Http\Controllers\Finance\BudgetController;
+use App\Http\Controllers\Finance\CategoryController;
+use App\Http\Controllers\Finance\CreditCardController;
+use App\Http\Controllers\Finance\FamilyController;
+use App\Http\Controllers\Finance\LoanController;
+use App\Http\Controllers\Finance\RemainingController;
+use App\Http\Controllers\Finance\ReportController;
+use App\Http\Controllers\Finance\TransactionController;
+use Illuminate\Support\Facades\Route;
+
+/*
+| Xác thực dùng chung cho mọi tool.
+*/
+Route::prefix('auth')->group(function () {
+    Route::post('register', [AuthController::class, 'register'])->middleware('throttle:10,1');
+    Route::post('login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::get('me', [AuthController::class, 'me']);
+        Route::post('logout', [AuthController::class, 'logout']);
+    });
+});
+
+/*
+| Tool: Family Finance
+*/
+Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(function () {
+    Route::get('families', [FamilyController::class, 'index']);
+    Route::post('families', [FamilyController::class, 'store']);
+
+    Route::prefix('families/{family}')->middleware('family.member')->scopeBindings()->group(function () {
+        Route::get('/', [FamilyController::class, 'show']);
+        Route::put('/', [FamilyController::class, 'update'])->middleware('family.member:admin');
+        Route::post('members', [FamilyController::class, 'addMember'])->middleware('family.member:admin');
+        Route::delete('members/{user}', [FamilyController::class, 'removeMember'])
+            ->middleware('family.member:admin')->withoutScopedBindings();
+
+        Route::get('dashboard', [ReportController::class, 'dashboard']);
+        Route::get('reports/period', [ReportController::class, 'period']);
+        Route::get('reports/net-worth', [ReportController::class, 'netWorth']);
+
+        Route::get('categories', [CategoryController::class, 'index']);
+        Route::post('categories', [CategoryController::class, 'store']);
+        Route::put('categories/{category}', [CategoryController::class, 'update']);
+        Route::delete('categories/{category}', [CategoryController::class, 'destroy']);
+
+        Route::get('budgets', [BudgetController::class, 'index']);
+        Route::put('budgets', [BudgetController::class, 'upsert']);
+        Route::post('budgets/copy-previous', [BudgetController::class, 'copyPrevious']);
+
+        Route::get('remaining', [RemainingController::class, 'index']);
+        Route::put('remaining', [RemainingController::class, 'upsert']);
+        Route::post('remaining-items', [RemainingController::class, 'storeItem']);
+        Route::put('remaining-items/{remainingItem}', [RemainingController::class, 'updateItem']);
+
+        Route::get('accounts', [AccountController::class, 'index']);
+        Route::post('accounts', [AccountController::class, 'store']);
+        Route::get('accounts/{account}', [AccountController::class, 'show']);
+        Route::put('accounts/{account}', [AccountController::class, 'update']);
+        Route::get('accounts/{account}/entries', [AccountController::class, 'entries']);
+
+        Route::get('transactions', [TransactionController::class, 'index']);
+        Route::post('transactions', [TransactionController::class, 'store']);
+        Route::post('transactions/bulk', [TransactionController::class, 'bulkStore']);
+        Route::get('transactions/{transaction}', [TransactionController::class, 'show']);
+        Route::put('transactions/{transaction}', [TransactionController::class, 'update']);
+        Route::post('transactions/{transaction}/confirm', [TransactionController::class, 'confirm']);
+        Route::post('transactions/{transaction}/cancel', [TransactionController::class, 'cancel']);
+
+        Route::get('credit-cards', [CreditCardController::class, 'index']);
+        Route::post('credit-cards', [CreditCardController::class, 'store']);
+        Route::get('credit-cards/{creditCard}', [CreditCardController::class, 'show']);
+        Route::put('credit-cards/{creditCard}', [CreditCardController::class, 'update']);
+        Route::get('credit-cards/{creditCard}/entries', [CreditCardController::class, 'entries']);
+        Route::post('credit-cards/{creditCard}/statements/generate', [CreditCardController::class, 'generateStatement']);
+        Route::post('credit-cards/{creditCard}/statements', [CreditCardController::class, 'storeStatement']);
+        Route::post('credit-cards/{creditCard}/payments', [CreditCardController::class, 'pay']);
+        Route::post('credit-cards/{creditCard}/payments/{payment}/cancel', [CreditCardController::class, 'cancelPayment']);
+
+        Route::get('assets', [AssetController::class, 'index']);
+        Route::post('assets', [AssetController::class, 'store']);
+        Route::get('assets/{asset}', [AssetController::class, 'show']);
+        Route::put('assets/{asset}', [AssetController::class, 'update']);
+        Route::delete('assets/{asset}', [AssetController::class, 'destroy']);
+        Route::post('assets/{asset}/valuations', [AssetController::class, 'revalue']);
+
+        Route::get('loans', [LoanController::class, 'index']);
+        Route::post('loans', [LoanController::class, 'store']);
+        Route::get('loans/{liability}', [LoanController::class, 'show']);
+        Route::put('loans/{liability}', [LoanController::class, 'update']);
+        Route::get('loans/{liability}/rate-periods', [LoanController::class, 'ratePeriods']);
+        Route::put('loans/{liability}/rate-periods', [LoanController::class, 'setRatePeriods']);
+        Route::post('loans/{liability}/payments', [LoanController::class, 'pay']);
+        Route::post('loans/{liability}/prepayments', [LoanController::class, 'prepay']);
+        Route::post('loans/{liability}/recalculate', [LoanController::class, 'recalculate']);
+        Route::post('loans/{liability}/import-schedule', [LoanController::class, 'importSchedule']);
+        Route::get('loans/{liability}/versions', [LoanController::class, 'versions']);
+        Route::get('loans/{liability}/versions/{version}', [LoanController::class, 'showVersion']);
+        Route::post('loans/{liability}/versions/{version}/apply', [LoanController::class, 'applyVersion']);
+        Route::post('loans/{liability}/versions/{version}/cancel', [LoanController::class, 'cancelVersion']);
+        Route::put('loans/{liability}/schedules/{schedule}', [LoanController::class, 'updateSchedule']);
+    });
+});
