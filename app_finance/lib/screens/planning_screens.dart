@@ -1184,6 +1184,83 @@ Future<void> editRemainingPlan(BuildContext context, dynamic plan) async {
   );
 }
 
+/// Nhập tay Còn lại thực tế cuối tháng tài chính. Có chênh lệch với số tự tính → hỏi tạo giao dịch "Chênh lệch"
+/// (+ thu / − chi) hay chỉ ghi nhận số mới. Để trống = bỏ nhập tay (tự tính).
+Future<void> editRemainingActual(BuildContext context, dynamic d) async {
+  final s = context.read<AppState>();
+  final computed = toNum(d['computed']);
+  final ctrl = TextEditingController(text: moneyInput(d['actual_input'] ?? d['actual']));
+  String m(dynamic v) => money(v, symbol: false);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: const Icon(Icons.savings_rounded),
+      title: Text('Còn lại thực tế ${_monthLabel(s)}'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            KV('Đầu tháng', m(d['opening'])),
+            KV('+ Thu', m(d['income']), color: AppColors.income),
+            KV('− Chi', m(d['expense']), color: AppColors.expense),
+            if (toNum(d['loan_principal']) > 0) KV('− Trả gốc vay', m(d['loan_principal']), color: AppColors.expense),
+            if (toNum(d['saving']) != 0) KV('− Gửi tích lũy', m(d['saving']), color: AppColors.expense),
+            KV('= Tự tính', m(computed), bold: true, icon: Icons.calculate_rounded),
+            const SizedBox(height: 8),
+            MoneyField(
+              controller: ctrl,
+              label: 'Còn lại thực tế hiện có',
+              required: false,
+              allowZero: true,
+              icon: Icons.savings_rounded,
+              helper: 'Để trống = tự tính',
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final value = parseMoney(ctrl.text);
+  var adjust = false;
+  final diff = value == null ? 0.0 : value - computed;
+  if (value != null && diff.abs() >= 1) {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.compare_arrows_rounded),
+        title: Text('Chênh lệch ${diff > 0 ? '+' : '−'}${money(diff.abs())}'),
+        content: Text(
+          'Số nhập ${diff > 0 ? 'cao' : 'thấp'} hơn số tự tính. Tạo giao dịch ${diff > 0 ? 'thu' : 'chi'} '
+          '${money(diff.abs())} mục "Chênh lệch" để khớp, hay chỉ ghi nhận số mới (không tạo giao dịch)?',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+          TextButton(onPressed: () => Navigator.pop(c, 'set'), child: const Text('Chỉ ghi nhận số mới')),
+          FilledButton(onPressed: () => Navigator.pop(c, 'adjust'), child: const Text('Tạo giao dịch chênh lệch')),
+        ],
+      ),
+    );
+    if (choice == null || !context.mounted) return;
+    adjust = choice == 'adjust';
+  }
+  await runAction(
+    context,
+    () => s.api.put(s.api.f('remaining/actual'), {
+      'year': s.year,
+      'month': s.monthNo,
+      // Bằng số tự tính → bỏ nhập tay.
+      'amount': value == null || diff.abs() < 1 ? null : value,
+      'adjust': adjust,
+    }),
+    success: adjust ? 'Đã tạo giao dịch chênh lệch' : 'Đã cập nhật Còn lại thực tế',
+  );
+}
+
 /// Sửa tích lũy của tháng (kể cả tháng trước): kế hoạch cuối tháng và/hoặc thực tế nhập tay.
 Future<void> editAccumulation(BuildContext context, dynamic a) async {
   final s = context.read<AppState>();

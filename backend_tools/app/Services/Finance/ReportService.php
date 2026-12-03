@@ -8,6 +8,7 @@ use App\Models\Finance\Family;
 use App\Models\Finance\LiabilitySchedule;
 use App\Models\Finance\PlanItem;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Báo cáo. Mỗi chỉ số ghi rõ phạm vi: chi phí ≠ dòng tiền ≠ dư nợ ≠ tài sản.
@@ -36,10 +37,10 @@ class ReportService
             ],
         ];
         $expenseActual = round($income['consumption'] + $income['financial'], 2);
-        $remaining = app(RemainingService::class)->totals($family, $year, $month);
+        $remainingAct = $this->remainingActual($family, $year, $month);
         $remainingPlan = $this->remainingPlanned($family, $year, $month);
         $remainingPlanned = $remainingPlan['planned'];
-        $remainingActual = $remaining['actual'];
+        $remainingActual = $remainingAct['actual'];
         $accumulation = $this->accumulation($family, $year, $month, $netWorth);
 
         return [
@@ -69,8 +70,10 @@ class ReportService
                 'actual' => $remainingActual,
                 'difference' => round($remainingActual - $remainingPlanned, 2),
                 'opening' => $remainingPlan['opening'],
-                'scope' => 'Kế hoạch tự tính = Còn lại đầu tháng (thực tế cuối tháng trước) + Thu KH − Chi KH − Thẻ − Vay − Tích lũy (KH). '
-                    .'Thực tế do người dùng nhập, lũy kế: tháng không nhập thì lấy Còn lại cuối tháng trước; tích "Đã thanh toán" sẽ trừ vào Còn lại thực tế',
+                'scope' => 'Kế hoạch tự tính = Còn lại đầu tháng + Thu KH − Chi KH − Thẻ (loại Thẻ) − Vay − Tích lũy (KH). '
+                    .'Thực tế = Còn lại thực tế tháng trước + Thu − Chi − Trả gốc vay − Gửi tích lũy (hoặc số nhập tay). '
+                    .'Chi bằng thẻ tính vào Chi theo tháng tài chính của khoản chi',
+                'actual_detail' => $remainingAct,
                 'reference_income_minus_expense' => round($income['income'] - $income['consumption'] - $income['financial'], 2),
             ],
             'accumulation' => $accumulation,
@@ -366,6 +369,78 @@ class ReportService
         ];
     }
 
+    /** @var array<string, array> */
+    private array $remainingActualCache = [];
+
+    /**
+     * Còn lại thực tế cuối tháng tài chính (lũy kế, cùng cấu trúc với Còn lại kế hoạch):
+     *   Tự tính = Còn lại thực tế tháng trước + Thu − Chi − Trả gốc vay − Gửi tích lũy.
+     *   Chi = khoản chi đã thanh toán (tiêu dùng + lãi/phí); chi bằng thẻ tính theo tháng tài chính của khoản chi,
+     *   nên thanh toán thẻ không trừ thêm.
+     *   Tháng có nhập tay (finance_periods.remaining_actual) → Còn lại thực tế = số nhập tay, tháng sau lấy làm đầu kỳ.
+     *
+     * @return array{actual: float, computed: float, actual_input: ?float, opening: float, opening_source: string,
+     *   income: float, expense: float, loan_principal: float, saving: float}
+     */
+    public function remainingActual(Family $family, int $year, int $month): array
+    {
+        $target = $year * 12 + $month;
+        $cacheKey = $family->id.':'.$target;
+        if (isset($this->remainingActualCache[$cacheKey])) {
+            return $this->remainingActualCache[$cacheKey];
+        }
+
+        $inputs = $family->periods()->whereNotNull('remaining_actual')
+            ->whereRaw('year * 12 + month <= ?', [$target])->get(['year', 'month', 'remaining_actual'])
+            ->mapWithKeys(fn ($p) => [$p->year * 12 + $p->month => (float) $p->remaining_actual]);
+
+        // Tháng bắt đầu: tháng có dữ liệu sớm nhất (giao dịch, trả vay, gửi tích lũy, nhập tay).
+        $firstDates = array_filter([
+            $family->transactions()->spent()->min('report_date'),
+            $family->liabilityPayments()->where('status', 'confirmed')->min('payment_date'),
+            AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')->min('contribution_date'),
+        ]);
+        $starts = array_map(function ($d) use ($family) {
+            [$y, $m] = $family->periodOf(CarbonImmutable::parse($d));
+
+            return $y * 12 + $m;
+        }, array_values($firstDates));
+        if ($inputs->isNotEmpty()) {
+            $starts[] = $inputs->keys()->min();
+        }
+        $from = $starts ? min(min($starts), $target) : $target;
+
+        $balance = 0.0;
+        $result = null;
+        for ($k = $from; $k <= $target; $k++) {
+            $y = intdiv($k - 1, 12);
+            $m = $k - $y * 12;
+            $opening = $balance;
+            [$start, $end] = $family->periodRange($y, $m);
+            $ie = $this->incomeExpense($family, $start, $end);
+            $expense = round($ie['consumption'] + $ie['financial'], 2);
+            $saving = round((float) AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
+                ->whereBetween('contribution_date', [$start->toDateString(), $end->toDateString()])->sum('amount'), 2);
+            $computed = round($opening + $ie['income'] - $expense - $ie['loan_principal_paid'] - $saving, 2);
+            $input = $inputs[$k] ?? null;
+            $balance = $input ?? $computed;
+            $result = $this->remainingActualCache[$family->id.':'.$k] = [
+                'actual' => round($balance, 2),
+                'computed' => $computed,
+                'actual_input' => $input !== null ? round($input, 2) : null,
+                'opening' => round($opening, 2),
+                // actual = Còn lại thực tế tháng trước; none = chưa có dữ liệu trước đó (bắt đầu từ 0).
+                'opening_source' => $k === $from ? 'none' : 'actual',
+                'income' => $ie['income'],
+                'expense' => $expense,
+                'loan_principal' => $ie['loan_principal_paid'],
+                'saving' => $saving,
+            ];
+        }
+
+        return $result;
+    }
+
     /** @var array<string, array{planned: float, opening: float}> */
     private array $remainingPlanCache = [];
 
@@ -401,13 +476,15 @@ class ReportService
                     $prevInput = $prevEnded ? null : $family->period($p->year, $p->month)->remaining_planned;
                     $opening = $prevInput !== null
                         ? (float) $prevInput
-                        : (float) app(RemainingService::class)->totals($family, $p->year, $p->month)['actual'];
+                        : $this->remainingActual($family, $p->year, $p->month)['actual'];
                     $openingSource = $prevInput !== null ? 'planned_input' : 'actual';
                 }
                 $period = $family->period($y, $m);
                 $plan = $this->budgetSummary($family, $period->id, $y, $m);
-                $computed = round($opening + $plan['income'] - ($plan['expense'] - $plan['expense_by_card'])
-                    - $plan['card'] - $plan['loan'] - $plan['saving'], 2);
+                // Cùng cấu trúc với thực tế: chi bằng thẻ tính vào Chi (lúc chi), không trừ thêm khi thanh toán thẻ;
+                // chỉ trừ thêm kế hoạch loại "Thẻ" (chi tiêu dự kiến trên thẻ ngoài các khoản chi cố định).
+                $computed = round($opening + $plan['income'] - $plan['expense']
+                    - $plan['card_fixed'] - $plan['loan'] - $plan['saving'], 2);
                 $input = $period->remaining_planned !== null ? round((float) $period->remaining_planned, 2) : null;
                 $this->remainingPlanCache[$cacheKey] = [
                     'planned' => $input ?? $computed,
@@ -417,9 +494,9 @@ class ReportService
                     'opening_source' => $openingSource ?? 'planned',
                     'opening' => round($opening, 2),
                     'income_planned' => $plan['income'],
-                    'expense_planned' => round($plan['expense'] - $plan['expense_by_card'], 2),
+                    'expense_planned' => $plan['expense'],
                     'expense_by_card' => $plan['expense_by_card'],
-                    'card_planned' => $plan['card'],
+                    'card_planned' => $plan['card_fixed'],
                     'loan_planned' => $plan['loan'],
                     'saving_planned' => $plan['saving'],
                 ];
@@ -441,7 +518,7 @@ class ReportService
             ->groupBy('categories.type')->pluck('total', 'type');
         $items = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: null);
         $recurring = $items->groupBy('kind')->map(fn ($g) => (float) $g->sum('amount'));
-        // Chi cố định trả bằng thẻ: tiền chưa ra khỏi tài khoản trong tháng (trả khi thanh toán thẻ).
+        // Chi cố định trả bằng thẻ (thông tin; đã nằm trong Chi kế hoạch).
         $expenseByCard = (float) $items->where('kind', 'expense')->where('payment_method', 'credit_card')->sum('amount');
         $obligations = app(PlanObligationService::class);
 
@@ -452,6 +529,8 @@ class ReportService
             'income_fixed' => round($recurring['income'] ?? 0, 2),
             'expense_fixed' => round($recurring['expense'] ?? 0, 2),
             'expense_by_card' => round($expenseByCard, 2),
+            // Kế hoạch loại "Thẻ" (chi tiêu dự kiến trên thẻ, ngoài các khoản chi cố định).
+            'card_fixed' => round($recurring['card'] ?? 0, 2),
             // Tiền ra khỏi tài khoản: thẻ = chi tiêu thực tế của kỳ sao kê đến hạn trong tháng;
             // vay = gốc + lãi các kỳ đến hạn; tích lũy = gửi tích lũy cố định.
             'card' => $obligations->cards($family, $year, $month)['planned_total'],
@@ -689,8 +768,10 @@ class ReportService
             $period = $family->period($year, $m);
             $plan = $this->budgetSummary($family, $period->id, $year, $m);
             $ie = $future ? null : $this->incomeExpense($family, $start, $end);
-            $remaining = app(RemainingService::class)->totals($family, $year, $m);
-            $remaining['planned'] = $this->remainingPlanned($family, $year, $m)['planned'];
+            $remaining = [
+                'planned' => $this->remainingPlanned($family, $year, $m)['planned'],
+                'actual' => $this->remainingActual($family, $year, $m)['actual'],
+            ];
             $acc = $this->accumulation($family, $year, $m);
 
             $income = $ie['income'] ?? null;

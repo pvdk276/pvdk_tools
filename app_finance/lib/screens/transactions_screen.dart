@@ -895,8 +895,8 @@ class TransactionDetailScreen extends StatelessWidget {
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16),
                   child: InfoNote(
-                    'Chi bằng thẻ tự động là đã thanh toán: dư nợ thẻ tăng ngay; tiền tài khoản và Còn lại chỉ trừ '
-                    'khi thanh toán thẻ (Kế hoạch → Thẻ).',
+                    'Chi bằng thẻ tự động là đã thanh toán: dư nợ thẻ tăng ngay và tính vào Chi (Còn lại thực tế) của '
+                    'tháng tài chính; tiền tài khoản chỉ trừ khi thanh toán thẻ (Kế hoạch → Thẻ).',
                   ),
                 ),
               if (periodNote(tx) != null)

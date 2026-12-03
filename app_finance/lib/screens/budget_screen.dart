@@ -407,8 +407,8 @@ class _ObligationTab extends StatelessWidget {
               hint: _card
                   ? 'Kế hoạch = kế hoạch thẻ cố định (nút +); thẻ chưa có kế hoạch thì tự tính = chi tiêu của kỳ sao kê '
                         'đến hạn trong tháng + khoản chi cố định trả bằng thẻ chưa chi. Thực tế = số sao kê (chi tiêu đã quẹt). '
-                        'Chi bằng thẻ không trừ Còn lại lúc mua — chỉ trừ khi tích "Đã thanh toán" (trả thẻ) ở đây.'
-                  : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ. Tích "Đã thanh toán" ghi trả kỳ vay và trừ Còn lại. '
+                        'Chi bằng thẻ đã tính vào Chi (Còn lại thực tế) theo tháng tài chính của khoản chi; trả thẻ không trừ thêm.'
+                  : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ. Tích "Đã thanh toán" ghi trả kỳ vay (lãi, phí tính vào Chi). '
                         'Menu ⋮ của từng kỳ: lập kế hoạch trả trước thêm (xem lịch dự kiến trước khi áp dụng) hoặc xem lịch trả.',
             ),
             PlanSection(
@@ -1172,14 +1172,10 @@ class _RemainingTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
     return AsyncView(
-      load: () async {
-        final q = {'year': s.year, 'month': s.monthNo};
-        return [await s.api.get(s.api.f('remaining'), query: q), await s.api.get(s.api.f('remaining/plan'), query: q)];
-      },
-      builder: (context, data, reload) {
-        final items = List.from(data[0]);
-        final plan = data[1];
-        final actual = items.fold<double>(0, (a, i) => a + toNum(i['actual_amount']));
+      load: () => s.api.get(s.api.f('remaining/plan'), query: {'year': s.year, 'month': s.monthNo}),
+      builder: (context, plan, reload) {
+        final act = Map.from(plan['actual'] ?? {});
+        final actual = toNum(act['actual']);
         final cs = Theme.of(context).colorScheme;
         String m(dynamic v) => money(v, symbol: false);
         return ListView(
@@ -1191,8 +1187,8 @@ class _RemainingTab extends StatelessWidget {
               color: cs.primary,
               mode: 'income',
               hint:
-                  'Kế hoạch = đầu tháng + thu KH − chi KH − thanh toán thẻ − trả vay − gửi tích lũy (hoặc số bạn sửa tay). '
-                  'Thực tế do bạn nhập, lũy kế từ tháng trước — tháng chưa nhập lấy Còn lại cuối tháng trước.',
+                  'Cùng một công thức cho kế hoạch và thực tế: đầu tháng + thu − chi − trả vay − gửi tích lũy. '
+                  'Chi bằng thẻ tính vào chi theo tháng tài chính của khoản chi, nên thanh toán thẻ không trừ thêm.',
             ),
             PlanSection(
               title: plan['planned_input'] != null ? 'Kế hoạch (sửa tay)' : 'Kế hoạch (tự tính)',
@@ -1221,14 +1217,19 @@ class _RemainingTab extends StatelessWidget {
                   m(plan['expense_planned']),
                   color: AppColors.expense,
                   hint: toNum(plan['expense_by_card']) > 0
-                      ? 'Không gồm ${moneyShort(plan['expense_by_card'])} chi bằng thẻ (trừ khi thanh toán thẻ)'
+                      ? 'Gồm ${moneyShort(plan['expense_by_card'])} chi bằng thẻ'
                       : null,
                 ),
                 if (toNum(plan['card_planned']) > 0)
-                  PlanLine('− Thanh toán thẻ', m(plan['card_planned']), color: AppColors.expense),
+                  PlanLine(
+                    '− Chi tiêu thẻ',
+                    m(plan['card_planned']),
+                    color: AppColors.expense,
+                    hint: 'Kế hoạch loại "Thẻ"',
+                  ),
                 if (toNum(plan['loan_planned']) > 0)
-                  PlanLine('− Trả vay', m(plan['loan_planned']), color: AppColors.expense),
-                if (toNum(plan['saving_planned']) > 0)
+                  PlanLine('− Trả vay', m(plan['loan_planned']), color: AppColors.expense, hint: 'Gốc + lãi'),
+                if (toNum(plan['saving_planned']) != 0)
                   PlanLine('− Gửi tích lũy', m(plan['saving_planned']), color: AppColors.expense),
                 PlanLine(
                   '= Còn lại kế hoạch',
@@ -1240,129 +1241,39 @@ class _RemainingTab extends StatelessWidget {
               ],
             ),
             PlanSection(
-              title: 'Thực tế',
+              title: act['actual_input'] != null ? 'Thực tế (nhập tay)' : 'Thực tế (tự tính)',
               icon: Icons.savings_rounded,
-              actual: actual,
-              planned: plan['planned'],
-              empty: 'Chưa có mục nào.',
-              footer: TextButton.icon(
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Thêm mục'),
-                onPressed: () => _add(context),
-              ),
-              children: [for (final i in items) _item(context, i)],
+              actions: [
+                IconButton(
+                  tooltip: 'Nhập Còn lại thực tế',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.edit_rounded, size: 20),
+                  onPressed: () => editRemainingActual(context, act),
+                ),
+              ],
+              children: [
+                PlanLine(
+                  'Đầu tháng',
+                  m(act['opening']),
+                  hint: act['opening_source'] == 'actual' ? 'Theo thực tế tháng trước' : 'Chưa có dữ liệu tháng trước',
+                ),
+                PlanLine('+ Thu', m(act['income']), color: AppColors.income),
+                PlanLine('− Chi', m(act['expense']), color: AppColors.expense, hint: 'Đã thanh toán, gồm lãi/phí vay'),
+                if (toNum(act['loan_principal']) > 0)
+                  PlanLine('− Trả gốc vay', m(act['loan_principal']), color: AppColors.expense),
+                if (toNum(act['saving']) != 0) PlanLine('− Gửi tích lũy', m(act['saving']), color: AppColors.expense),
+                PlanLine(
+                  '= Còn lại thực tế',
+                  m(actual),
+                  bold: true,
+                  color: cs.primary,
+                  hint: act['actual_input'] != null ? 'Nhập tay (tự tính ${moneyShort(act['computed'])})' : null,
+                ),
+              ],
             ),
           ],
         );
       },
-    );
-  }
-
-  Future<void> _add(BuildContext context) async {
-    final s = context.read<AppState>();
-    final ctrl = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (c) => AlertDialog(
-        icon: const Icon(Icons.savings_rounded),
-        title: const Text('Mục mới'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Tên'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text.trim()), child: const Text('Thêm')),
-        ],
-      ),
-    );
-    if (name == null || name.isEmpty || !context.mounted) return;
-    await runAction(context, () => s.api.post(s.api.f('remaining-items'), {'name': name}));
-  }
-
-  Widget _item(BuildContext context, dynamic i) {
-    final a = i['actual_amount'];
-    final color = colorFor(i['name']);
-    final cs = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: () => _edit(context, i),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 16, 10),
-        child: Row(
-          children: [
-            IconBubble(Icons.savings_rounded, color: color, size: 30),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(i['name'], style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                  if (i['actual_carried'] == true ||
-                      toNum(i['paid_deducted']) > 0 ||
-                      i['actual_amount'] == null ||
-                      i['note'] != null) ...[
-                    const SizedBox(height: 2),
-                    planMeta(context, [
-                      if (a == null) ('Chưa nhập', cs.outline),
-                      if (i['actual_carried'] == true) ('Chuyển từ tháng trước', null),
-                      if (toNum(i['paid_deducted']) > 0)
-                        ('Đã trừ ${moneyShort(i['paid_deducted'])} đã thanh toán', AppColors.income),
-                      if (i['note'] != null) (i['note'], null),
-                    ]),
-                  ],
-                ],
-              ),
-            ),
-            Text(
-              a == null ? '—' : money(a, symbol: false),
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: a == null ? cs.outline : null),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _edit(BuildContext context, dynamic i) async {
-    final s = context.read<AppState>();
-    final actual = TextEditingController(text: moneyInput(i['actual_amount']));
-    final note = TextEditingController(text: i['note'] ?? '');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        icon: IconBubble(Icons.savings_rounded, color: colorFor(i['name']), size: 48),
-        title: Text(i['name']),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            MoneyField(controller: actual, label: 'Thực tế', required: false, icon: Icons.check_circle_outline_rounded),
-            TextField(
-              controller: note,
-              decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
-        ],
-      ),
-    );
-    if (ok != true || !context.mounted) return;
-    await runAction(
-      context,
-      () => s.api.put(s.api.f('remaining'), {
-        'year': s.year,
-        'month': s.monthNo,
-        'items': [
-          {
-            'remaining_item_id': i['remaining_item_id'],
-            ...changedMoney({'actual_amount': (i['actual_amount'], actual.text)}),
-            'note': note.text.trim().isEmpty ? null : note.text.trim(),
-          },
-        ],
-      }),
     );
   }
 }

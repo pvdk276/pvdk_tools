@@ -47,10 +47,13 @@ Future<bool?> askPaid(
                 if (isCard)
                   InfoNote(
                     'Đã ghi nợ thẻ${source != null && source.isNotEmpty ? ' $source' : ''} khi lưu khoản chi. '
-                    'Còn lại thực tế trừ khi thanh toán thẻ (tab Thẻ).',
+                    'Đã tính vào Chi (Còn lại thực tế) của tháng tài chính.',
                   )
                 else
-                  const Text('Trừ số tiền này trực tiếp vào số tiền còn lại thực tế?', textAlign: TextAlign.center),
+                  const Text(
+                    'Đánh dấu đã thanh toán? Số tiền sẽ tính vào Chi và Còn lại thực tế.',
+                    textAlign: TextAlign.center,
+                  ),
                 if (source != null && source.isNotEmpty && !isCard)
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,

@@ -133,100 +133,6 @@ class DashboardScreen extends StatelessWidget {
   }
 }
 
-/// Nhập trực tiếp Còn lại (thực tế + kế hoạch) của tháng ngay trên Dashboard.
-Future<void> editRemaining(BuildContext context) async {
-  final s = context.read<AppState>();
-  final List items;
-  try {
-    items = List.from(await s.api.get(s.api.f('remaining'), query: {'year': s.year, 'month': s.monthNo}));
-  } catch (e) {
-    if (context.mounted) showError(context, e);
-    return;
-  }
-  if (!context.mounted) return;
-  if (items.isEmpty) {
-    showError(context, 'Chưa có mục Còn lại — thêm ở Kế hoạch › Còn lại');
-    return;
-  }
-  final actual = [for (final i in items) TextEditingController(text: moneyInput(i['actual_amount']))];
-  final ok = await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    builder: (c) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(c).viewInsets.bottom),
-      child: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Còn lại ${s.monthNo.toString().padLeft(2, '0')}/${s.year}',
-                style: Theme.of(c).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 4),
-              const InfoNote(
-                'Thực tế do bạn nhập, lũy kế từ tháng trước — tháng chưa nhập sẽ lấy Còn lại cuối tháng trước. '
-                'Kế hoạch tự tính = Còn lại đầu tháng + Thu kế hoạch − Chi kế hoạch.',
-              ),
-              for (var i = 0; i < items.length; i++) ...[
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    IconBubble(Icons.savings_rounded, color: colorFor(items[i]['name']), size: 28),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(items[i]['name'], style: const TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                    if (items[i]['actual_carried'] == true)
-                      const IconText(Icons.redo_rounded, 'Chuyển từ tháng trước', size: 11),
-                  ],
-                ),
-                if (toNum(items[i]['paid_deducted']) > 0)
-                  IconText(
-                    Icons.check_circle_rounded,
-                    'Đã trừ ${money(items[i]['paid_deducted'])} khoản đã thanh toán',
-                    size: 11,
-                    color: AppColors.income,
-                  ),
-                MoneyField(
-                  controller: actual[i],
-                  label: 'Thực tế',
-                  required: false,
-                  icon: Icons.check_circle_outline_rounded,
-                ),
-              ],
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                icon: const Icon(Icons.check_rounded),
-                label: const Text('Lưu'),
-                onPressed: () => Navigator.pop(c, true),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-  if (ok != true || !context.mounted) return;
-  await runAction(
-    context,
-    () => s.api.put(s.api.f('remaining'), {
-      'year': s.year,
-      'month': s.monthNo,
-      'items': [
-        for (var i = 0; i < items.length; i++)
-          {
-            'remaining_item_id': items[i]['remaining_item_id'],
-            ...changedMoney({'actual_amount': (items[i]['actual_amount'], actual[i].text)}),
-          },
-      ],
-    }),
-    success: 'Đã cập nhật Còn lại',
-  );
-}
-
 /// Thẻ chính: Còn lại (thực tế), kế hoạch và chênh lệch; chạm để nhập trực tiếp.
 class _RemainingHero extends StatelessWidget {
   const _RemainingHero(this.r);
@@ -252,7 +158,7 @@ class _RemainingHero extends StatelessWidget {
             ),
           ),
           child: InkWell(
-            onTap: () => editRemaining(context),
+            onTap: () => editRemainingActual(context, r['actual_detail']),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
               child: Column(

@@ -8,8 +8,10 @@ use App\Models\Finance\RemainingItem;
 use App\Services\Finance\RemainingService;
 use App\Services\Finance\ReportService;
 use Illuminate\Http\Request;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
-/** Mục "Còn lại": do người dùng nhập, lũy kế từ tháng trước, không ghi đè bằng Thu - Chi. */
+/** "Còn lại": kế hoạch tự tính / sửa tay; thực tế tự tính lũy kế (đầu tháng + Thu − Chi − gốc vay − tích lũy) hoặc nhập tay. */
 class RemainingController extends Controller
 {
     public function index(Request $request, Family $family, RemainingService $service)
@@ -22,7 +24,7 @@ class RemainingController extends Controller
         return $service->forPeriod($family, $data['year'], $data['month']);
     }
 
-    /** Còn lại kế hoạch (tự tính) = Còn lại đầu tháng + Thu kế hoạch − Chi kế hoạch. */
+    /** Còn lại kế hoạch (tự tính) = Còn lại đầu tháng + Thu kế hoạch − Chi kế hoạch; kèm Còn lại thực tế = (Thu + tháng trước) − Chi. */
     public function plan(Request $request, Family $family, ReportService $reports)
     {
         $data = $request->validate([
@@ -30,7 +32,8 @@ class RemainingController extends Controller
             'month' => 'required|integer|min:1|max:12',
         ]);
 
-        return $reports->remainingPlanned($family, $data['year'], $data['month']);
+        return $reports->remainingPlanned($family, $data['year'], $data['month'])
+            + ['actual' => $reports->remainingActual($family, $data['year'], $data['month'])];
     }
 
     /** Sửa kế hoạch Còn lại cuối tháng (kể cả tháng trước); null = tự tính. Các tháng sau lấy số này làm đầu kỳ. */
@@ -44,6 +47,62 @@ class RemainingController extends Controller
         $family->period($data['year'], $data['month'])->update(['remaining_planned' => $data['planned_amount'] ?? null]);
 
         return $reports->remainingPlanned($family, $data['year'], $data['month']);
+    }
+
+    /**
+     * Nhập tay Còn lại thực tế cuối tháng tài chính.
+     *  - adjust = true: tạo giao dịch "Chênh lệch" (+ thu / − chi) = số nhập − số tự tính, không lưu số nhập tay
+     *    (Còn lại tự tính sẽ khớp số mới).
+     *  - adjust = false: chỉ ghi nhận số mới (ghi đè số tự tính); amount = null → bỏ nhập tay.
+     */
+    public function updateActual(Request $request, Family $family, ReportService $reports)
+    {
+        $data = $request->validate([
+            'year' => 'required|integer|min:2000|max:2100',
+            'month' => 'required|integer|min:1|max:12',
+            'amount' => 'nullable|numeric|min:-9999999999999999|max:9999999999999999',
+            'adjust' => 'nullable|boolean',
+        ]);
+        [$year, $month] = [$data['year'], $data['month']];
+        $period = $family->period($year, $month);
+
+        DB::transaction(function () use ($family, $period, $data, $year, $month, $reports) {
+            if (! ($data['adjust'] ?? false) || $data['amount'] === null) {
+                $period->update(['remaining_actual' => $data['amount'] ?? null]);
+
+                return;
+            }
+            $period->update(['remaining_actual' => null]);
+            $diff = round((float) $data['amount'] - $reports->remainingActual($family, $year, $month)['computed'], 2);
+            if (abs($diff) < 0.005) {
+                return;
+            }
+            $kind = $diff > 0 ? 'income' : 'expense';
+            $category = $family->categories()->firstOrCreate(['type' => $kind, 'name' => 'Chênh lệch'], ['icon' => 'tune']);
+            [$start, $end] = $family->periodRange($year, $month);
+            $today = CarbonImmutable::today();
+            $date = $today->betweenIncluded($start, $end) ? $today : ($today->lessThan($start) ? $start : $end);
+            // Ghi trực tiếp (không qua tài khoản tiền): chỉ điều chỉnh Còn lại, không đổi số dư tài khoản.
+            $family->transactions()->create([
+                'kind' => $kind,
+                'expense_nature' => $kind === 'expense' ? 'consumption' : null,
+                'category_id' => $category->id,
+                'transaction_date' => $date->toDateString(),
+                'report_date' => $date->toDateString(),
+                'description' => 'Chênh lệch Còn lại',
+                'amount' => abs($diff),
+                'payment_method' => 'other',
+                'status' => 'confirmed',
+                'confirmed_at' => now(),
+                'paid_at' => $kind === 'expense' ? now() : null,
+                'paid_deduct_account' => false,
+                'performed_by' => auth()->id(),
+                'note' => 'Tạo khi nhập tay Còn lại thực tế',
+            ]);
+        });
+
+        // Phiên bản mới (không dùng cache của lần tính trước khi tạo giao dịch chênh lệch).
+        return app(ReportService::class)->remainingActual($family, $year, $month);
     }
 
     /** Lưu số nhập tay (thực tế; kế hoạch tự tính nên bỏ qua); trường không gửi giữ nguyên, gửi null = chuyển từ tháng trước. */

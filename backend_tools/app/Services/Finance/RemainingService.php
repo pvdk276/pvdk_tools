@@ -71,6 +71,8 @@ class RemainingService
                     'planned_carried' => $planned !== null && $own?->planned_amount === null,
                     'actual_carried' => $actual !== null && $own?->actual_amount === null,
                     'paid_deducted' => round((float) ($deds[$target] ?? 0), 2),
+                    // Số dư đầu tháng nhập tay của chính tháng này (null = theo Còn lại thực tế tháng trước).
+                    'actual_input' => $own?->actual_amount !== null ? round((float) $own->actual_amount, 2) : null,
                     'note' => $own?->note,
                 ];
             })
@@ -137,7 +139,7 @@ class RemainingService
 
     /**
      * Lưu số nhập tay. Chỉ cập nhật trường được gửi lên; gửi null = bỏ nhập tay, chuyển từ tháng trước.
-     * Thực tế nhập vào là số hiện tại (sau khi đã trừ các khoản đã thanh toán của tháng).
+     * Thực tế nhập vào là số dư đầu tháng của mục (mốc cho Còn lại thực tế).
      */
     public function save(Family $family, int $year, int $month, array $items): void
     {
@@ -149,11 +151,8 @@ class RemainingService
                 abort_unless(in_array($item['remaining_item_id'], $ids), 422, 'Mục không hợp lệ.');
                 $values = collect($item)->only(['planned_amount', 'note'])->all();
                 if (array_key_exists('actual_amount', $item)) {
-                    $deducted = (float) ($this->deductions($family, $year * 12 + $month)
-                        [$item['remaining_item_id']][$year * 12 + $month] ?? 0);
-                    $values['actual_amount'] = $item['actual_amount'] === null
-                        ? null
-                        : round((float) $item['actual_amount'] + $deducted, 2);
+                    // Số dư đầu tháng nhập tay (mốc tính Còn lại thực tế = đầu tháng + Thu − Chi).
+                    $values['actual_amount'] = $item['actual_amount'] === null ? null : round((float) $item['actual_amount'], 2);
                 }
                 $family->remainingRecords()->updateOrCreate(
                     ['finance_period_id' => $period->id, 'remaining_item_id' => $item['remaining_item_id']],
