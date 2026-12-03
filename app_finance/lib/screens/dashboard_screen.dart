@@ -11,6 +11,7 @@ import 'transactions_screen.dart';
 import 'year_report_screen.dart';
 import 'card_detail_screen.dart';
 import 'loan_detail_screen.dart';
+import 'planning_screens.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -99,7 +100,7 @@ class DashboardScreen extends StatelessWidget {
                             hint:
                                 '${d['accumulation']['scope']}\n\nTổng tài sản tích lũy hiện có: '
                                 '${money(d['accumulation']['assets_total'])}',
-                            onTap: () => _editAccumulation(context, d['accumulation']),
+                            onTap: () => editAccumulation(context, d['accumulation']),
                           ),
                         ),
                       ],
@@ -127,61 +128,6 @@ class DashboardScreen extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-
-  Future<void> _editAccumulation(BuildContext context, dynamic a) async {
-    final s = context.read<AppState>();
-    final planned = TextEditingController(text: moneyInput(a['planned_input']));
-    final actual = TextEditingController(text: moneyInput(a['actual_input']));
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        icon: const IconBubble(Icons.diamond_rounded, color: Color(0xFFF59E0B), size: 48),
-        title: Text('Tích lũy ${s.monthNo.toString().padLeft(2, '0')}/${s.year}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            KV(
-              'Tài sản tích lũy đến cuối tháng',
-              money(a['assets_total']),
-              icon: Icons.account_balance_rounded,
-              bold: true,
-            ),
-            const SizedBox(height: 4),
-            MoneyField(
-              controller: planned,
-              label: 'Kế hoạch (mục tiêu)',
-              required: false,
-              icon: Icons.flag_rounded,
-              helper: a['planned_carried'] == true
-                  ? 'Đang lấy theo tháng trước: ${money(a['planned'])}'
-                  : 'Để trống = lấy theo tháng trước',
-            ),
-            MoneyField(
-              controller: actual,
-              label: 'Thực tế (nhập tay)',
-              required: false,
-              icon: Icons.check_circle_outline_rounded,
-              helper: 'Để trống = tổng tài sản tích lũy',
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
-        ],
-      ),
-    );
-    if (ok != true || !context.mounted) return;
-    await runAction(
-      context,
-      () => s.api.put(s.api.f('accumulation'), {
-        'year': s.year,
-        'month': s.monthNo,
-        'planned_amount': parseMoney(planned.text),
-        'actual_amount': parseMoney(actual.text),
-      }),
     );
   }
 }
@@ -340,7 +286,24 @@ class _RemainingHero extends StatelessWidget {
                   const SizedBox(height: 14),
                   Row(
                     children: [
-                      Expanded(child: _pill(Icons.flag_rounded, 'Kế hoạch', money(r['planned'], symbol: false))),
+                      Expanded(
+                        // Bấm để sửa kế hoạch Còn lại cuối tháng (phản ánh vào kế hoạch các tháng sau).
+                        child: GestureDetector(
+                          onTap: () async {
+                            final s = context.read<AppState>();
+                            try {
+                              final plan = await s.api.get(
+                                s.api.f('remaining/plan'),
+                                query: {'year': s.year, 'month': s.monthNo},
+                              );
+                              if (context.mounted) await editRemainingPlan(context, plan);
+                            } catch (e) {
+                              if (context.mounted) showError(context, e);
+                            }
+                          },
+                          child: _pill(Icons.flag_rounded, 'Kế hoạch ✎', money(r['planned'], symbol: false)),
+                        ),
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: _pill(

@@ -343,6 +343,8 @@ class RecurringChecklist extends StatelessWidget {
                         size: 11,
                         color: overdue ? AppColors.expense : null,
                       ),
+                      if ((r['entries_count'] ?? 0) > 1)
+                        IconText(Icons.account_tree_rounded, '${r['entries_count']} giao dịch', size: 11),
                       if (!paid && r['entered'] == true)
                         const IconText(
                           Icons.pending_actions_rounded,
@@ -365,9 +367,22 @@ class RecurringChecklist extends StatelessWidget {
                 ],
               ),
             ),
-            Text(
-              money(r['transaction']?['amount'] ?? r['amount'], symbol: false),
-              style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  money(
+                    (r['entries_count'] ?? 0) > 1 ? r['actual'] : (r['transaction']?['amount'] ?? r['amount']),
+                    symbol: false,
+                  ),
+                  style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
+                ),
+                if ((r['entries_count'] ?? 0) > 1 || (paid && toNum(r['actual']) != toNum(r['amount'])))
+                  Text(
+                    'KH ${money(r['amount'], symbol: false)}',
+                    style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                  ),
+              ],
             ),
             IconButton(
               tooltip: 'Sửa riêng tháng này',
@@ -399,6 +414,7 @@ class RecurringChecklist extends StatelessWidget {
       return;
     }
     final entered = r['transaction'];
+    final many = (r['entries_count'] ?? 0) > 1;
     final amount = TextEditingController(text: moneyInput(entered?['amount'] ?? r['amount']));
     var date = DateTime.parse(entered?['transaction_date'] ?? r['due_date']);
     final card = r['payment_method'] == 'credit_card';
@@ -409,7 +425,10 @@ class RecurringChecklist extends StatelessWidget {
       source: card ? (r['credit_card']?['card_name']) : (r['account']?['name']),
       isCard: card,
       fields: (set) => [
-        MoneyField(controller: amount, label: 'Số tiền thực tế', icon: Icons.payments_rounded),
+        if (many)
+          InfoNote('Thanh toán tất cả ${r['entries_count']} giao dịch đã nhập của khoản này.')
+        else
+          MoneyField(controller: amount, label: 'Số tiền thực tế', icon: Icons.payments_rounded),
         if (entered == null) DateField(label: 'Ngày chi', value: date, onChanged: (d) => set(() => date = d)),
       ],
     );
@@ -419,7 +438,7 @@ class RecurringChecklist extends StatelessWidget {
       () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {
         'year': s.year,
         'month': s.monthNo,
-        'amount': parseMoney(amount.text),
+        if (!many) 'amount': parseMoney(amount.text),
         'transaction_date': dateIso(date),
         'deduct_account': deduct,
       }),
@@ -436,7 +455,9 @@ class RecurringChecklist extends StatelessWidget {
         context,
         'Bỏ đánh dấu ${_doneLabel(_kind).toLowerCase()}?',
         _income
-            ? 'Khoản thu "${r['name']}" của tháng này sẽ bị hủy, số dư tài khoản giảm lại.'
+            ? ((r['entries_count'] ?? 0) > 1
+                  ? 'Hủy cả ${r['entries_count']} khoản thu đã ghi của "${r['name']}" tháng này; số dư tài khoản giảm lại.'
+                  : 'Khoản thu "${r['name']}" của tháng này sẽ bị hủy, số dư tài khoản giảm lại.')
             : 'Giao dịch "${r['name']}" của tháng này sẽ bị hủy, số dư tài khoản được hoàn lại.',
         ok: 'Bỏ đánh dấu',
       );
@@ -1075,4 +1096,100 @@ class _RecurringFormState extends State<_RecurringForm> {
             ),
     );
   }
+}
+
+String _monthLabel(AppState s) => '${s.monthNo.toString().padLeft(2, '0')}/${s.year}';
+
+/// Sửa kế hoạch Còn lại cuối tháng (kể cả tháng trước). Để trống = tự tính. Các tháng sau lấy số này làm đầu kỳ.
+Future<void> editRemainingPlan(BuildContext context, dynamic plan) async {
+  final s = context.read<AppState>();
+  final ctrl = TextEditingController(text: moneyInput(plan['planned_input']));
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: const Icon(Icons.flag_rounded),
+      title: Text('Kế hoạch Còn lại ${_monthLabel(s)}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          KV('Tự tính', money(plan['computed'] ?? plan['planned']), icon: Icons.calculate_rounded),
+          MoneyField(
+            controller: ctrl,
+            label: 'Còn lại kế hoạch cuối tháng',
+            required: false,
+            icon: Icons.flag_rounded,
+            helper: 'Để trống = tự tính',
+          ),
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: InfoNote('Số này làm Còn lại đầu tháng cho kế hoạch các tháng tiếp theo.'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  await runAction(
+    context,
+    () => s.api.put(s.api.f('remaining/plan'), {
+      'year': s.year,
+      'month': s.monthNo,
+      'planned_amount': parseMoney(ctrl.text),
+    }),
+  );
+}
+
+/// Sửa tích lũy của tháng (kể cả tháng trước): kế hoạch cuối tháng và/hoặc thực tế nhập tay.
+Future<void> editAccumulation(BuildContext context, dynamic a) async {
+  final s = context.read<AppState>();
+  final planned = TextEditingController(text: moneyInput(a['planned_input']));
+  final actual = TextEditingController(text: moneyInput(a['actual_input']));
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: const IconBubble(Icons.diamond_rounded, color: Color(0xFFF59E0B), size: 48),
+      title: Text('Tích lũy ${_monthLabel(s)}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          MoneyField(
+            controller: planned,
+            label: 'Kế hoạch cuối tháng',
+            required: false,
+            icon: Icons.flag_rounded,
+            helper: 'Để trống = tự tính: đầu tháng + gửi cố định = ${money(a['computed'])}',
+          ),
+          MoneyField(
+            controller: actual,
+            label: 'Thực tế cuối tháng (nhập tay)',
+            required: false,
+            icon: Icons.check_circle_outline_rounded,
+            helper: 'Để trống = tổng tài sản tích lũy: ${money(a['assets_total'])}',
+          ),
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: InfoNote('Kế hoạch cuối tháng này làm đầu tháng cho kế hoạch các tháng tiếp theo.'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  await runAction(
+    context,
+    () => s.api.put(s.api.f('accumulation'), {
+      'year': s.year,
+      'month': s.monthNo,
+      'planned_amount': parseMoney(planned.text),
+      'actual_amount': parseMoney(actual.text),
+    }),
+  );
 }

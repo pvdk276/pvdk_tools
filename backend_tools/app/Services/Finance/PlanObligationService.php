@@ -108,8 +108,8 @@ class PlanObligationService
                     'interest' => (float) $row->planned_interest,
                     'fee' => (float) $row->planned_fee,
                     'amount' => (float) $row->planned_total,
-                    'paid' => $payment !== null || $row->status === 'paid',
-                    'paid_outside' => $payment === null && $row->status === 'paid',
+                    'paid' => $payment !== null || in_array($row->status, ['paid', 'locked'], true),
+                    'paid_outside' => $payment === null && in_array($row->status, ['paid', 'locked'], true),
                     'payment' => $payment ? ['id' => $payment->id, 'amount' => (float) $payment->total_paid,
                         'transaction_date' => $payment->payment_date->toDateString()] : null,
                 ];

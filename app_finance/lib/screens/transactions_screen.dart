@@ -110,23 +110,39 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       ),
       body: AsyncView(
         key: ValueKey('$_kind$_status$_method'),
-        load: () => s.api.get(
-          s.api.f('transactions'),
-          query: {
-            'year': s.year,
-            'month': s.monthNo,
-            'kind': _kind,
-            'status': _status,
-            'payment_method': _method,
-            'per_page': 500,
-          },
-        ),
+        load: () {
+          final period = {'year': s.year, 'month': s.monthNo};
+          return Future.wait([
+            s.api.get(
+              s.api.f('transactions'),
+              query: {...period, 'kind': _kind, 'status': _status, 'payment_method': _method, 'per_page': 500},
+            ),
+            // Kế hoạch trong tháng luôn hiển thị (kể cả chưa có giao dịch).
+            for (final k in ['expense', 'income']) ...[
+              s.api.get(s.api.f('recurring-expenses'), query: {...period, 'kind': k}),
+              s.api.get(s.api.f('budgets'), query: {...period, 'type': k}),
+            ],
+          ]);
+        },
         builder: (context, data, reload) {
-          final list = List.from(data['data']);
+          final list = List.from(data[0]['data']);
+          final plan = _kind == 'transfer'
+              ? null
+              : _MonthPlan(
+                  kind: _kind,
+                  recurring: {'expense': data[1], 'income': data[3]},
+                  budgets: {'expense': List.from(data[2]), 'income': List.from(data[4])},
+                );
           if (list.isEmpty) {
-            return ListView(children: const [EmptyState('Chưa có giao dịch', icon: Icons.receipt_long_rounded)]);
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 96),
+              children: [
+                ?plan,
+                const EmptyState('Chưa có giao dịch', icon: Icons.receipt_long_rounded),
+              ],
+            );
           }
-          return _GroupedList(list);
+          return _GroupedList(list, header: plan);
         },
       ),
     );
@@ -150,9 +166,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 }
 
 class _GroupedList extends StatelessWidget {
-  const _GroupedList(this.list);
+  const _GroupedList(this.list, {this.header});
 
   final List list;
+  final Widget? header;
 
   @override
   Widget build(BuildContext context) {
@@ -194,6 +211,7 @@ class _GroupedList extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: 96),
       children: [
+        ?header,
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: Row(
@@ -279,6 +297,149 @@ class _GroupedList extends StatelessWidget {
     if (diff == 1) return 'Hôm qua';
     final s = DateFormat('EEEE, dd/MM', 'vi_VN').format(d);
     return s[0].toUpperCase() + s.substring(1);
+  }
+}
+
+/// Các mục đã có kế hoạch trong tháng: khoản thu/chi cố định và danh mục có dự kiến phát sinh thêm.
+/// Bấm một mục để nhập giao dịch thuộc mục đó (khoản cố định → làm khoản cha, tính vào thực tế).
+class _MonthPlan extends StatelessWidget {
+  const _MonthPlan({required this.kind, required this.recurring, required this.budgets});
+
+  final String? kind;
+  final Map<String, dynamic> recurring;
+  final Map<String, List> budgets;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final kinds = kind == null ? ['income', 'expense'] : [kind!];
+    final rows = <Widget>[];
+    var planned = 0.0, actual = 0.0;
+    for (final k in kinds) {
+      final items = List.from(recurring[k]?['items'] ?? []).where((i) => i['is_skipped'] != true);
+      final lines = budgets[k]!.where((l) => toNum(l['extra_planned']) > 0);
+      for (final i in items) {
+        planned += toNum(i['amount']);
+        actual += toNum(i['actual']);
+        rows.add(
+          _row(
+            context,
+            k,
+            icon: categoryIcon(i['category']?['name'], type: k),
+            color: colorFor(i['category']?['name']),
+            title: i['name'],
+            sub: 'Cố định${(i['entries_count'] ?? 0) > 0 ? ' · ${i['entries_count']} giao dịch' : ''}',
+            actual: toNum(i['actual']),
+            planned: toNum(i['amount']),
+            done: i['paid'] == true,
+            open: () => TransactionFormScreen(initialParent: i),
+          ),
+        );
+      }
+      for (final l in lines) {
+        planned += toNum(l['extra_planned']);
+        actual += toNum(l['extra_actual']);
+        rows.add(
+          _row(
+            context,
+            k,
+            icon: categoryIcon(l['category_name'], type: k),
+            color: colorFor(l['category_name']),
+            title: l['category_name'],
+            sub: 'Phát sinh thêm',
+            actual: toNum(l['extra_actual']),
+            planned: toNum(l['extra_planned']),
+            done: false,
+            open: () => TransactionFormScreen(initialKind: k, initialCategoryId: l['category_id']),
+          ),
+        );
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Card(
+        child: ExpansionTile(
+          initiallyExpanded: true,
+          shape: const Border(),
+          leading: Icon(Icons.event_note_rounded, color: cs.primary),
+          title: const Text('Kế hoạch trong tháng', style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text(
+            rows.isEmpty ? 'Chưa có mục kế hoạch' : 'Thực tế ${money(actual)} / KH ${money(planned)}',
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
+          childrenPadding: const EdgeInsets.only(bottom: 6),
+          children: rows.isEmpty
+              ? [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    child: Text(
+                      'Thêm khoản cố định hoặc dự kiến theo danh mục ở màn Kế hoạch.',
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                  ),
+                ]
+              : rows,
+        ),
+      ),
+    );
+  }
+
+  Widget _row(
+    BuildContext context,
+    String k, {
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String sub,
+    required double actual,
+    required double planned,
+    required bool done,
+    required Widget Function() open,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final over = k == 'expense' && actual > planned + 0.5;
+    return ListTile(
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+      leading: IconBubble(icon, color: done ? cs.outline : color, size: 34),
+      title: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontWeight: FontWeight.w600,
+          decoration: done ? TextDecoration.lineThrough : null,
+          color: done ? cs.onSurfaceVariant : null,
+        ),
+      ),
+      subtitle: Text(sub, style: const TextStyle(fontSize: 11)),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                money(actual, symbol: false),
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: over ? AppColors.expense : (actual > 0 ? kindColor(context, k) : cs.onSurfaceVariant),
+                ),
+              ),
+              Text('/ ${money(planned, symbol: false)}', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+            ],
+          ),
+          const SizedBox(width: 4),
+          Icon(
+            done ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
+            size: 20,
+            color: done ? AppColors.income : cs.primary,
+          ),
+        ],
+      ),
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => open())),
+    );
   }
 }
 
@@ -414,6 +575,7 @@ class TransactionTile extends StatelessWidget {
               [
                 if (showDate) dateVn(tx['transaction_date']).substring(0, 5),
                 if (tx['description'] != null && catName != null) catName,
+                if (tx['recurring_expense'] != null) '↳ ${tx['recurring_expense']['name']}',
                 source,
               ].where((e) => e.toString().isNotEmpty).join(' · '),
               maxLines: 1,

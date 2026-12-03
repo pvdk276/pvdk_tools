@@ -164,25 +164,36 @@ class RecurringExpenseService
         $items = $this->itemsFor($family, $year, $month, withSkipped: true, kind: $kind);
         $active = $items->where('is_skipped', false);
 
-        $entered = $this->doneRecords($kind, $items->pluck('id')->all(), $key);
+        // Một khoản cố định có thể có nhiều giao dịch con trong tháng (nhập từ màn giao dịch, chọn khoản cha).
+        $entered = $this->doneRecords($kind, $items->pluck('id')->all(), $key)->groupBy('recurring_expense_id');
         // Chi: đã tích "Đã thanh toán". Thu: đã ghi nhận là đã nhận. Thẻ/vay/tích lũy: đã ghi giao dịch.
-        $paid = $entered->filter(fn ($t) => $t->status === 'confirmed' && ($kind !== 'expense' || $t->paid_at !== null));
+        $isDone = fn ($t) => $t->status === 'confirmed' && ($kind !== 'expense' || $t->paid_at !== null);
 
-        $list = $items->map(fn (array $r) => $r + [
-            'due_date' => $this->dueDate($family, $r['day_of_month'], $year, $month)->toDateString(),
-            'paid' => isset($paid[$r['id']]),
-            'entered' => isset($entered[$r['id']]),
-            'transaction' => isset($entered[$r['id']]) ? $this->recordView($entered[$r['id']]) : null,
-        ])->values();
+        $list = $items->map(function (array $r) use ($entered, $isDone, $family, $year, $month) {
+            $recs = $entered[$r['id']] ?? collect();
+            $done = $recs->filter($isDone);
+
+            return $r + [
+                'due_date' => $this->dueDate($family, $r['day_of_month'], $year, $month)->toDateString(),
+                // Đã tích khi có giao dịch hoàn tất và không còn giao dịch con nào chờ.
+                'paid' => $done->isNotEmpty() && $done->count() === $recs->count(),
+                'entered' => $recs->isNotEmpty(),
+                'actual' => round((float) $done->sum(fn ($t) => $this->recordView($t)['amount']), 2),
+                'entries_count' => $recs->count(),
+                'entries' => $recs->map(fn ($t) => $this->recordView($t))->values(),
+                'transaction' => $recs->isNotEmpty() ? $this->recordView($recs->first()) : null,
+            ];
+        })->values();
+        $paidRecs = $entered->flatten(1)->filter($isDone);
 
         return [
             'kind' => $kind,
             'items' => $list,
             'planned_total' => round((float) $active->sum('amount'), 2),
-            'paid_total' => round((float) $paid->sum(fn ($t) => $this->recordView($t)['amount']), 2),
+            'paid_total' => round((float) $paidRecs->sum(fn ($t) => $this->recordView($t)['amount']), 2),
             // Thẻ/vay/tích lũy: các khoản thực hiện thêm trong tháng (không theo khoản cố định).
             'extra' => in_array($kind, self::TARGET_KINDS, true) ? $this->extraRecords($family, $kind, $year, $month) : null,
-            'paid_count' => $paid->count(),
+            'paid_count' => $list->where('paid', true)->count(),
             'is_past' => $this->isPast($family, $year, $month),
         ];
     }
@@ -341,20 +352,26 @@ class RecurringExpenseService
         }
         $deductAccount = (bool) ($data['deduct_account'] ?? true);
         $deductRemaining = (bool) ($data['deduct_remaining'] ?? true);
-        $existing = $item->transactions()->whereDate('recurring_period', $key)->where('status', '!=', 'cancelled')->first();
-        if ($existing?->paid_at) {
+        $all = $item->transactions()->whereDate('recurring_period', $key)->where('status', '!=', 'cancelled')->orderBy('id')->get();
+        $pending = $all->whereNull('paid_at')->values();
+        if ($all->isNotEmpty() && $pending->isEmpty()) {
             throw ValidationException::withMessages(['period' => 'Tháng này đã thanh toán khoản chi này.']);
         }
-        if ($existing) {
-            return DB::transaction(function () use ($existing, $data, $deductAccount, $deductRemaining) {
-                if ($existing->status === 'draft') {
-                    $existing = $this->transactions->confirm($existing);
-                }
-                if (isset($data['amount']) && (float) $data['amount'] !== (float) $existing->amount) {
-                    $existing = $this->transactions->update($existing, ['amount' => $data['amount']]);
+        if ($pending->isNotEmpty()) {
+            // Đã có giao dịch (con) nhập trước: thanh toán tất cả các giao dịch còn chờ.
+            return DB::transaction(function () use ($pending, $data, $deductAccount, $deductRemaining) {
+                $last = null;
+                foreach ($pending as $tx) {
+                    if ($tx->status === 'draft') {
+                        $tx = $this->transactions->confirm($tx);
+                    }
+                    if ($pending->count() === 1 && isset($data['amount']) && (float) $data['amount'] !== (float) $tx->amount) {
+                        $tx = $this->transactions->update($tx, ['amount' => $data['amount']]);
+                    }
+                    $last = $this->transactions->pay($tx, $deductAccount, $deductRemaining);
                 }
 
-                return $this->transactions->pay($existing, $deductAccount, $deductRemaining);
+                return $last;
             });
         }
 
@@ -383,17 +400,22 @@ class RecurringExpenseService
     /** Tích "Đã nhận" thu cố định: ghi nhận khoản thu của tháng (tài khoản tăng). */
     private function receive(Family $family, RecurringExpense $item, array $eff, string $key, int $year, int $month, array $data): Transaction
     {
-        $existing = $item->transactions()->whereDate('recurring_period', $key)->where('status', '!=', 'cancelled')->first();
-        if ($existing?->status === 'confirmed') {
+        $all = $item->transactions()->whereDate('recurring_period', $key)->where('status', '!=', 'cancelled')->orderBy('id')->get();
+        $drafts = $all->where('status', 'draft')->values();
+        if ($all->isNotEmpty() && $drafts->isEmpty()) {
             throw ValidationException::withMessages(['period' => 'Tháng này đã nhận khoản thu này.']);
         }
-        if ($existing) {
-            return DB::transaction(function () use ($existing, $data) {
-                if (isset($data['amount']) && (float) $data['amount'] !== (float) $existing->amount) {
-                    $existing = $this->transactions->update($existing, ['amount' => $data['amount']]);
+        if ($drafts->isNotEmpty()) {
+            return DB::transaction(function () use ($drafts, $data) {
+                $last = null;
+                foreach ($drafts as $tx) {
+                    if ($drafts->count() === 1 && isset($data['amount']) && (float) $data['amount'] !== (float) $tx->amount) {
+                        $tx = $this->transactions->update($tx, ['amount' => $data['amount']]);
+                    }
+                    $last = $this->transactions->confirm($tx);
                 }
 
-                return $this->transactions->confirm($existing);
+                return $last;
             });
         }
 
@@ -431,14 +453,17 @@ class RecurringExpenseService
 
             return;
         }
-        $tx = $item->transactions()->whereDate('recurring_period', RecurringExpense::periodKey($year, $month))
-            ->where('status', '!=', 'cancelled')->first();
-        if (! $tx) {
-            return;
-        }
-        $item->kind === 'income'
-            ? $this->transactions->cancel($tx, 'Bỏ tích "Đã nhận" thu cố định')
-            : $this->transactions->unpay($tx);
+        $txs = $item->transactions()->whereDate('recurring_period', RecurringExpense::periodKey($year, $month))
+            ->where('status', 'confirmed')->get();
+        DB::transaction(function () use ($txs, $item) {
+            foreach ($txs as $tx) {
+                if ($item->kind === 'income') {
+                    $this->transactions->cancel($tx, 'Bỏ tích "Đã nhận" thu cố định');
+                } elseif ($tx->paid_at) {
+                    $this->transactions->unpay($tx);
+                }
+            }
+        });
     }
 
     /**
@@ -539,7 +564,7 @@ class RecurringExpenseService
         };
 
         return $q->whereIn('recurring_expense_id', $ids)->whereDate('recurring_period', $key)
-            ->where('status', '!=', 'cancelled')->get()->keyBy('recurring_expense_id');
+            ->where('status', '!=', 'cancelled')->orderBy('id')->get();
     }
 
     /** Dạng chung: số tiền + ngày của bản ghi đã thực hiện. */

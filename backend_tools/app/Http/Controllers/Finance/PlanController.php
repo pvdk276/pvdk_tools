@@ -8,12 +8,31 @@ use App\Models\Finance\Family;
 use App\Models\Finance\Liability;
 use App\Models\Finance\LiabilitySchedule;
 use App\Services\Finance\PlanObligationService;
+use App\Services\Finance\ReportService;
 use Illuminate\Http\Request;
 
 /** Kế hoạch Thẻ / Vay của tháng (tự tính) và tích "Đã thanh toán". */
 class PlanController extends Controller
 {
     public function __construct(private PlanObligationService $service) {}
+
+    /**
+     * Kế hoạch cuối năm (tháng 12): Còn lại KH, Tích lũy KH, Tổng tài sản KH = Còn lại + Tích lũy.
+     * Tính lũy kế theo kế hoạch các tháng nên tự cập nhật khi kế hoạch thay đổi.
+     */
+    public function year(Request $request, Family $family, ReportService $reports)
+    {
+        $year = (int) $request->validate(['year' => 'required|integer|min:2000|max:2100'])['year'];
+        $remaining = $reports->remainingPlanned($family, $year, 12)['planned'];
+        $accumulation = $reports->accumulationPlanned($family, $year, 12)['planned'];
+
+        return [
+            'year' => $year,
+            'remaining_planned' => $remaining,
+            'accumulation_planned' => $accumulation,
+            'total_assets_planned' => round($remaining + $accumulation, 2),
+        ];
+    }
 
     public function cards(Request $request, Family $family)
     {

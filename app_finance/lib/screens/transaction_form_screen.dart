@@ -11,10 +11,23 @@ import 'expense_group_screens.dart';
 
 /// Form thêm/sửa giao dịch Thu / Chi / Chuyển khoản nội bộ.
 class TransactionFormScreen extends StatefulWidget {
-  const TransactionFormScreen({super.key, this.existing, this.initialKind = 'expense', this.initialGroupId});
+  const TransactionFormScreen({
+    super.key,
+    this.existing,
+    this.initialKind = 'expense',
+    this.initialGroupId,
+    this.initialParent,
+    this.initialCategoryId,
+  });
 
   final dynamic existing;
   final String initialKind;
+
+  /// Mở từ một khoản cố định trong kế hoạch tháng: giao dịch mới thuộc khoản cố định này (khoản cha).
+  final Map? initialParent;
+
+  /// Mở từ một danh mục có kế hoạch trong tháng.
+  final int? initialCategoryId;
 
   /// Mở từ màn "Khoản chi có chi tiết": chi tiết mới tự thuộc khoản chi này.
   final int? initialGroupId;
@@ -38,10 +51,13 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   int? _accountId;
   int? _toAccountId;
   int? _cardId;
-  bool _draft = false;
   bool _recurring = false;
   int? _groupId;
   List _groups = [];
+
+  /// Khoản cố định (cha) của tháng: số tiền giao dịch tính vào thực tế của khoản đó.
+  int? _parentId;
+  List _parents = [];
 
   /// Thành viên thực hiện giao dịch.
   int? _performerId;
@@ -85,15 +101,27 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _desc.text = e['description'] ?? '';
       _ref.text = e['reference_no'] ?? '';
       _note.text = e['note'] ?? '';
-      _draft = e['status'] == 'draft';
       _groupId = e['expense_group_id'];
       _performerId = e['performed_by'];
+      _parentId = e['recurring_expense_id'];
     }
+    final p = widget.initialParent;
+    if (e == null && p != null) {
+      _kind = p['kind'] ?? 'expense';
+      _parentId = p['id'];
+      _categoryId = p['category_id'];
+      _desc.text = p['name'] ?? '';
+      final left = toNum(p['amount']) - toNum(p['actual']);
+      if (left > 0) _amount.text = moneyInput(left);
+      if (p['payment_method'] != null && _kind == 'expense') _method = p['payment_method'];
+    }
+    if (e == null && widget.initialCategoryId != null) _categoryId = widget.initialCategoryId;
     _load();
   }
 
   Future<void> _load() async {
-    final api = context.read<AppState>().api;
+    final s0 = context.read<AppState>();
+    final api = s0.api;
     try {
       final r = await Future.wait([
         api.get(api.f('categories')),
@@ -101,6 +129,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         api.get(api.f('credit-cards')),
         api.get(api.f('expense-groups'), query: {'status': 'open'}),
         api.get(api.f('')),
+        api.get(api.f('recurring-expenses'), query: {'year': s0.year, 'month': s0.monthNo, 'kind': 'expense'}),
+        api.get(api.f('recurring-expenses'), query: {'year': s0.year, 'month': s0.monthNo, 'kind': 'income'}),
       ]);
       setState(() {
         _categories = r[0] as List;
@@ -110,6 +140,15 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         final fam = r[4] as Map;
         _members = List.from(fam['members'] ?? []);
         _performerId ??= fam['me'] as int?;
+        _parents = [
+          ...List.from((r[5] as Map)['items'] ?? []),
+          ...List.from((r[6] as Map)['items'] ?? []),
+        ].where((i) => i['is_skipped'] != true).toList();
+        // Giao dịch đang gắn khoản cố định của tháng khác vẫn hiển thị được.
+        final cur = widget.existing?['recurring_expense'];
+        if (_parentId != null && !_parents.any((i) => i['id'] == _parentId)) {
+          _parents.add({'id': _parentId, 'kind': _kind, 'name': cur?['name'] ?? 'Khoản cố định #$_parentId'});
+        }
         _groupId ??= widget.initialGroupId;
         // Khoản chi đã đóng nhưng giao dịch đang thuộc về nó vẫn phải hiển thị được.
         if (_groupId != null && !_groups.any((g) => g['id'] == _groupId)) {
@@ -120,8 +159,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         }
         _loaded = true;
         if (!_isEdit) {
-          _accountId = _accounts.isNotEmpty ? _accounts.first['id'] : null;
-          _cardId = _cards.isNotEmpty ? _cards.first['id'] : null;
+          final p = widget.initialParent;
+          _accountId = p?['financial_account_id'] ?? (_accounts.isNotEmpty ? _accounts.first['id'] : null);
+          _cardId = p?['credit_card_id'] ?? (_cards.isNotEmpty ? _cards.first['id'] : null);
         }
       });
     } catch (e) {
@@ -152,10 +192,11 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       'financial_account_id': card || (_kind == 'expense' && _method == 'other') ? null : _accountId,
       if (_kind == 'transfer') 'to_account_id': _toAccountId,
       if (card) 'credit_card_id': _cardId,
-      if (!_isEdit) 'status': _draft ? 'draft' : 'confirmed',
+      if (!_isEdit) 'status': 'confirmed',
       if (_kind == 'expense') 'expense_group_id': _groupId,
       if (_performerId != null) 'performed_by': _performerId,
       if (!_isEdit && (_kind == 'expense' || _kind == 'income') && _recurring) 'make_recurring': true,
+      if (_kind != 'transfer' && !_recurring) 'recurring_expense_id': _parentId,
     };
     setState(() => _busy = true);
     try {
@@ -187,7 +228,6 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: Text(_isEdit ? 'Sửa giao dịch' : 'Giao dịch mới')),
       bottomNavigationBar: SafeArea(
@@ -232,6 +272,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                         onSelectionChanged: (v) => setState(() {
                           _kind = v.first;
                           _categoryId = null;
+                          _parentId = null;
                         }),
                       ),
                     ),
@@ -239,7 +280,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     const Padding(
                       padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
                       child: InfoNote(
-                        'Đã thanh toán/xác nhận: chỉ sửa danh mục, nội dung, ghi chú. Muốn đổi số tiền/tài khoản, hãy bỏ thanh toán hoặc hủy và tạo mới.',
+                        'Đã thanh toán/xác nhận: chỉ sửa danh mục, nội dung, liên kết. Muốn đổi số tiền/tài khoản, hãy bỏ thanh toán hoặc hủy và tạo mới.',
                         warning: true,
                       ),
                     ),
@@ -248,223 +289,117 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                   _section([
                     IgnorePointer(
                       ignoring: _locked,
-                      child: DateField(label: 'Ngày', value: _date, onChanged: (d) => setState(() => _date = d)),
+                      child: Opacity(
+                        opacity: _locked ? .45 : 1,
+                        child: Column(children: _sourceFields()),
+                      ),
                     ),
-                    TextFormField(
-                      controller: _desc,
-                      decoration: const InputDecoration(labelText: 'Nội dung', prefixIcon: Icon(Icons.notes_rounded)),
-                    ),
-                  ]),
-                  IgnorePointer(
-                    ignoring: _locked,
-                    child: Opacity(opacity: _locked ? .45 : 1, child: _sourceSection()),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Wrap(
-                      spacing: 8,
+                    Row(
                       children: [
-                        if (_kind == 'expense')
-                          FilterChip(
-                            avatar: Icon(
-                              Icons.percent_rounded,
-                              size: 18,
-                              color: _nature == 'financial' ? cs.onPrimary : cs.primary,
-                            ),
-                            label: const Text('CP tài chính'),
-                            selected: _nature == 'financial',
-                            selectedColor: cs.primary,
-                            labelStyle: TextStyle(color: _nature == 'financial' ? cs.onPrimary : null),
-                            tooltip: 'Lãi, phí ngân hàng, phí thường niên, phí chuyển đổi ngoại tệ...',
-                            onSelected: _locked
-                                ? null
-                                : (v) => setState(() => _nature = v ? 'financial' : 'consumption'),
+                        Expanded(
+                          flex: 5,
+                          child: IgnorePointer(
+                            ignoring: _locked,
+                            child: DateField(label: 'Ngày', value: _date, onChanged: (d) => setState(() => _date = d)),
                           ),
-                        if (!_isEdit)
-                          FilterChip(
-                            avatar: Icon(
-                              Icons.edit_note_rounded,
-                              size: 18,
-                              color: _draft ? Colors.white : AppColors.warning,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 6,
+                          child: TextFormField(
+                            controller: _desc,
+                            decoration: const InputDecoration(
+                              labelText: 'Nội dung',
+                              prefixIcon: Icon(Icons.notes_rounded),
                             ),
-                            label: const Text('Nháp'),
-                            selected: _draft,
-                            selectedColor: AppColors.warning,
-                            labelStyle: TextStyle(color: _draft ? Colors.white : null),
-                            tooltip: 'Nháp chưa ảnh hưởng số dư và báo cáo',
-                            onSelected: (v) => setState(() => _draft = v),
                           ),
+                        ),
                       ],
                     ),
-                  ),
-                  if (_members.length > 1 && _kind != 'transfer') _memberSection(),
-                  if (_kind == 'expense' && !_isEdit)
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-                      child: InfoNote(
-                        'Khoản chi chỉ được lưu. Tích "Đã thanh toán" ở danh sách giao dịch/Tổng quan '
-                        'để tính vào thực tế đã chi và trừ Còn lại.',
-                      ),
-                    ),
-                  if (_kind == 'expense') _planSection(),
-                  if (_kind == 'income' && !_isEdit)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                      child: Card(
-                        child: CheckboxListTile(
-                          secondary: IconBubble(
-                            Icons.repeat_rounded,
-                            color: _recurring
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(context).colorScheme.outline,
-                            size: 36,
-                          ),
-                          title: const Text('Thu cố định hàng tháng', style: TextStyle(fontWeight: FontWeight.w600)),
-                          subtitle: const Text(
-                            'vd Lương — tự đưa vào kế hoạch thu các tháng sau',
-                            style: TextStyle(fontSize: 12),
-                          ),
-                          value: _recurring,
-                          onChanged: (v) => setState(() => _recurring = v ?? false),
-                        ),
-                      ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                    child: Card(
-                      child: ExpansionTile(
-                        leading: const Icon(Icons.more_horiz_rounded),
-                        title: const Text('Thêm'),
-                        shape: const Border(),
-                        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        initiallyExpanded: _ref.text.isNotEmpty || _note.text.isNotEmpty,
-                        children: [
-                          TextFormField(
-                            controller: _ref,
-                            decoration: const InputDecoration(
-                              labelText: 'Mã GD / số hóa đơn',
-                              prefixIcon: Icon(Icons.tag_rounded),
-                            ),
-                          ),
-                          TextFormField(
-                            controller: _note,
-                            maxLines: 2,
-                            decoration: const InputDecoration(
-                              labelText: 'Ghi chú',
-                              prefixIcon: Icon(Icons.sticky_note_2_outlined),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  ]),
+                  if (_kind != 'transfer') _linkSection(),
+                  _moreSection(),
                 ],
               ),
             ),
     );
   }
 
-  /// Chọn thành viên thực hiện khoản thu/chi.
-  Widget _memberSection() {
+  /// Liên kết: khoản cố định (cha) / tạo cố định hàng tháng + thành viên thực hiện.
+  Widget _linkSection() {
     final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.person_pin_rounded, size: 18, color: cs.onSurfaceVariant),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Thành viên',
-                    style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  for (final m in _members)
-                    ChoiceChip(
-                      avatar: MemberAvatar(m['name'], size: 22),
+    final parents = _parents.where((i) => i['kind'] == _kind).toList();
+    final canRecurring = !_isEdit && _parentId == null;
+    final rows = <Widget>[
+      if (parents.isNotEmpty && !_recurring) _parentDropdown(parents),
+      if (canRecurring)
+        SwitchListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          secondary: Icon(Icons.repeat_rounded, color: _recurring ? cs.primary : cs.outline),
+          title: Text(
+            _kind == 'income' ? 'Thu cố định hàng tháng' : 'Chi cố định hàng tháng',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          subtitle: const Text('Tự đưa vào kế hoạch các tháng sau'),
+          value: _recurring,
+          onChanged: (v) => setState(() => _recurring = v),
+        ),
+      if (_members.length > 1)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Icon(Icons.person_pin_rounded, size: 20, color: cs.onSurfaceVariant),
+                ),
+                for (final m in _members)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      avatar: MemberAvatar(m['name'], size: 20),
                       label: Text(m['name']),
+                      visualDensity: VisualDensity.compact,
                       selected: _performerId == m['id'],
                       showCheckmark: false,
                       onSelected: (_) => setState(() => _performerId = m['id'] as int),
                     ),
-                ],
-              ),
-            ],
+                  ),
+              ],
+            ),
           ),
         ),
-      ),
-    );
+    ];
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return _section(rows);
   }
 
-  /// Chi cố định hàng tháng + thuộc khoản chi có chi tiết.
-  Widget _planSection() {
-    final cs = Theme.of(context).colorScheme;
+  /// Thêm: khoản chi có chi tiết, mã GD, ghi chú (thu gọn mặc định).
+  Widget _moreSection() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
       child: Card(
-        child: Column(
+        child: ExpansionTile(
+          leading: const Icon(Icons.more_horiz_rounded),
+          title: const Text('Thêm'),
+          dense: true,
+          shape: const Border(),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          initiallyExpanded: _ref.text.isNotEmpty || _note.text.isNotEmpty || _groupId != null,
           children: [
-            if (!_isEdit)
-              CheckboxListTile(
-                secondary: IconBubble(Icons.repeat_rounded, color: _recurring ? cs.primary : cs.outline, size: 36),
-                title: const Text('Chi cố định hàng tháng', style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text('Tự đưa vào dự kiến các tháng sau', style: TextStyle(fontSize: 12)),
-                value: _recurring,
-                onChanged: (v) => setState(() {
-                  _recurring = v ?? false;
-                  if (_recurring) _draft = false;
-                }),
-              ),
-            if (!_isEdit) const Divider(indent: 68),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-              child: DropdownButtonFormField<int>(
-                initialValue: _groupId,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Thuộc khoản chi (có chi tiết)',
-                  prefixIcon: Icon(Icons.folder_open_rounded, color: groupColor),
-                ),
-                items: [
-                  const DropdownMenuItem<int>(value: null, child: Text('— Không —')),
-                  for (final g in _groups) DropdownMenuItem<int>(value: g['id'] as int, child: Text(g['name'])),
-                  const DropdownMenuItem<int>(
-                    value: -1,
-                    child: Row(
-                      children: [
-                        Icon(Icons.create_new_folder_rounded, size: 18, color: groupColor),
-                        SizedBox(width: 8),
-                        Text('Tạo khoản chi mới…'),
-                      ],
-                    ),
-                  ),
-                ],
-                onChanged: (v) async {
-                  if (v != -1) {
-                    setState(() => _groupId = v);
-                    return;
-                  }
-                  final g = await showGroupForm(context);
-                  if (!mounted) return;
-                  setState(() {
-                    if (g != null) {
-                      _groups = [..._groups, g];
-                      _groupId = g['id'];
-                    }
-                  });
-                },
-              ),
+            if (_kind == 'expense') _groupDropdown(),
+            TextFormField(
+              controller: _ref,
+              decoration: const InputDecoration(labelText: 'Mã GD / số hóa đơn', prefixIcon: Icon(Icons.tag_rounded)),
+            ),
+            TextFormField(
+              controller: _note,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.sticky_note_2_outlined)),
             ),
           ],
         ),
@@ -472,11 +407,83 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     );
   }
 
+  /// Chọn khoản cố định làm cha: giao dịch được tính vào thực tế của khoản cố định trong tháng.
+  Widget _parentDropdown(List items) {
+    final cs = Theme.of(context).colorScheme;
+    return DropdownButtonFormField<int>(
+      key: ValueKey('parent-$_kind'),
+      initialValue: items.any((i) => i['id'] == _parentId) ? _parentId : null,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: _kind == 'income' ? 'Thuộc khoản thu cố định' : 'Thuộc khoản chi cố định',
+        prefixIcon: Icon(Icons.account_tree_rounded, color: cs.primary),
+      ),
+      items: [
+        const DropdownMenuItem<int>(value: null, child: Text('— Không (phát sinh thêm) —')),
+        for (final i in items)
+          DropdownMenuItem<int>(
+            value: i['id'] as int,
+            child: Text(
+              i['amount'] != null ? '${i['name']} · ${money(i['amount'])}' : '${i['name']}',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      onChanged: (v) => setState(() {
+        _parentId = v;
+        if (v != null) _recurring = false;
+        final p = items.firstWhere((i) => i['id'] == v, orElse: () => null);
+        if (p == null) return;
+        if (p['category_id'] != null && !_locked) _categoryId = p['category_id'];
+        if (_desc.text.trim().isEmpty) _desc.text = p['name'] ?? '';
+      }),
+    );
+  }
+
+  Widget _groupDropdown() {
+    return DropdownButtonFormField<int>(
+      initialValue: _groupId,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Thuộc khoản chi (có chi tiết)',
+        prefixIcon: Icon(Icons.folder_open_rounded, color: groupColor),
+      ),
+      items: [
+        const DropdownMenuItem<int>(value: null, child: Text('— Không —')),
+        for (final g in _groups) DropdownMenuItem<int>(value: g['id'] as int, child: Text(g['name'])),
+        const DropdownMenuItem<int>(
+          value: -1,
+          child: Row(
+            children: [
+              Icon(Icons.create_new_folder_rounded, size: 18, color: groupColor),
+              SizedBox(width: 8),
+              Text('Tạo khoản chi mới…'),
+            ],
+          ),
+        ),
+      ],
+      onChanged: (v) async {
+        if (v != -1) {
+          setState(() => _groupId = v);
+          return;
+        }
+        final g = await showGroupForm(context);
+        if (!mounted) return;
+        setState(() {
+          if (g != null) {
+            _groups = [..._groups, g];
+            _groupId = g['id'];
+          }
+        });
+      },
+    );
+  }
+
   Widget _section(List<Widget> children) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
     child: Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
         child: Column(children: children),
       ),
     ),
@@ -484,7 +491,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
 
   Widget _amountField() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       child: IgnorePointer(
         ignoring: _locked,
         child: TextFormField(
@@ -493,7 +500,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           textAlign: TextAlign.center,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly, ThousandsFormatter()],
-          style: TextStyle(fontSize: 38, fontWeight: FontWeight.w800, color: _color, letterSpacing: -1),
+          style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800, color: _color, letterSpacing: -1),
           decoration: InputDecoration(
             hintText: '0',
             hintStyle: TextStyle(color: _color.withValues(alpha: .35)),
@@ -512,10 +519,10 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   Widget _categoryGrid() {
     final cats = _catsForKind;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.all(8),
           child: LayoutBuilder(
             builder: (context, c) {
               final w = (c.maxWidth / 4).floorToDouble();
@@ -572,85 +579,71 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     );
   }
 
-  Widget _sourceSection() {
+  /// Nguồn tiền: phương thức (chip gọn) + tài khoản/thẻ.
+  List<Widget> _sourceFields() {
     if (_kind == 'income') {
-      return _section([
+      return [
         _accountDropdown('Vào tài khoản', _accountId, (v) => setState(() => _accountId = v), icon: Icons.login_rounded),
-      ]);
+      ];
     }
     if (_kind == 'transfer') {
-      return _section([
+      return [
         _accountDropdown('Từ', _accountId, (v) => setState(() => _accountId = v), icon: Icons.logout_rounded),
         _accountDropdown('Đến', _toAccountId, (v) => setState(() => _toAccountId = v), icon: Icons.login_rounded),
-        const InfoNote('Chuyển tiền nội bộ không phải thu nhập hay chi tiêu.'),
-      ]);
+      ];
     }
     final cs = Theme.of(context).colorScheme;
-    return _section([
-      const SizedBox(height: 10),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          for (final m in ['cash', 'bank', 'ewallet', 'credit_card', 'other'])
-            Expanded(
-              child: InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () => setState(() => _method = m),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Column(
-                    children: [
-                      IconBubble(
-                        paymentMethodIcons[m]!,
-                        color: _method == m ? cs.primary : cs.outline,
-                        size: 42,
-                        filled: _method == m,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        paymentMethodLabels[m]!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: _method == m ? FontWeight.w700 : FontWeight.w500,
-                          color: _method == m ? cs.primary : cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
+    return [
+      const SizedBox(height: 8),
+      SizedBox(
+        height: 40,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            for (final m in ['cash', 'bank', 'ewallet', 'credit_card', 'other'])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  avatar: Icon(paymentMethodIcons[m], size: 18, color: _method == m ? cs.onPrimary : cs.primary),
+                  label: Text(paymentMethodLabels[m]!),
+                  visualDensity: VisualDensity.compact,
+                  selected: _method == m,
+                  selectedColor: cs.primary,
+                  showCheckmark: false,
+                  labelStyle: TextStyle(color: _method == m ? cs.onPrimary : null, fontWeight: FontWeight.w600),
+                  onSelected: (_) => setState(() => _method = m),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
-      if (_method == 'credit_card') ...[
-        if (_cards.isEmpty)
-          const InfoNote('Chưa có thẻ tín dụng — thêm ở Ví & Nợ.', warning: true)
-        else
-          DropdownButtonFormField<int>(
-            initialValue: _cards.any((c) => c['id'] == _cardId) ? _cardId : null,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Thẻ', prefixIcon: Icon(Icons.credit_card_rounded)),
-            items: [
-              for (final c in _cards)
-                DropdownMenuItem(
-                  value: c['id'] as int,
-                  child: Text('${c['card_name']}${c['last_four_digits'] != null ? ' •${c['last_four_digits']}' : ''}'),
-                ),
-            ],
-            onChanged: (v) => setState(() => _cardId = v),
-            validator: (v) => v == null ? 'Chọn thẻ' : null,
-          ),
-        const InfoNote('Khi tích "Đã thanh toán" và chọn ghi nợ thẻ: dư nợ thẻ tăng; tiền tài khoản chưa bị trừ.'),
-      ] else if (_method != 'other')
+      if (_method == 'credit_card')
+        _cards.isEmpty
+            ? const InfoNote('Chưa có thẻ tín dụng — thêm ở Ví & Nợ.', warning: true)
+            : DropdownButtonFormField<int>(
+                initialValue: _cards.any((c) => c['id'] == _cardId) ? _cardId : null,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Thẻ', prefixIcon: Icon(Icons.credit_card_rounded)),
+                items: [
+                  for (final c in _cards)
+                    DropdownMenuItem(
+                      value: c['id'] as int,
+                      child: Text(
+                        '${c['card_name']}${c['last_four_digits'] != null ? ' •${c['last_four_digits']}' : ''}',
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _cardId = v),
+                validator: (v) => v == null ? 'Chọn thẻ' : null,
+              )
+      else if (_method != 'other')
         _accountDropdown(
           'Tài khoản',
           _accountId,
           (v) => setState(() => _accountId = v),
           icon: paymentMethodIcons[_method]!,
         ),
-    ]);
+    ];
   }
 }
 

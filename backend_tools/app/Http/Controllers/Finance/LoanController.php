@@ -65,24 +65,54 @@ class LoanController extends Controller
         ];
     }
 
-    /** Sửa thông số khoản vay (cấp khoản vay). Sau khi sửa, người dùng chủ động nhấn "Tính toán lại". */
+    /**
+     * Sửa toàn bộ thông tin khoản vay. Thông số tính lịch thay đổi không tự ghi đè lịch đang áp dụng:
+     * người dùng nhấn "Tính toán lại" hoặc "Khớp với ngân hàng".
+     */
     public function update(Request $request, Family $family, Liability $liability)
     {
-        $liability->update($request->validate([
+        $data = $request->validate([
             'name' => 'sometimes|string|max:150',
             'lender' => 'sometimes|string|max:150',
             'contract_no' => 'nullable|string|max:100',
+            'disbursed_at' => 'sometimes|date',
+            'original_principal' => 'sometimes|numeric|gt:0',
+            'tracking_principal' => 'sometimes|numeric|gt:0',
+            'tracking_start_date' => 'sometimes|date',
             'annual_interest_rate' => 'sometimes|numeric|min:0|max:100',
             'interest_type' => 'sometimes|in:fixed,floating',
             'day_count' => 'sometimes|in:actual_365,actual_360,30_360',
             'interest_method' => 'sometimes|in:reducing_balance,flat',
+            'repayment_method' => 'sometimes|in:equal_principal,annuity,custom',
             'payment_day' => 'sometimes|integer|min:1|max:31',
+            'first_payment_date' => 'sometimes|date',
+            'term_periods' => 'sometimes|integer|min:1|max:600',
             'prepayment_fee_rate' => 'nullable|numeric|min:0|max:100',
             'status' => 'sometimes|in:active,settled,paused,closed',
             'note' => 'nullable|string|max:1000',
-        ]));
+        ]);
+        $liability->update($data);
 
-        return $this->summary($liability);
+        return $this->summary($liability->fresh());
+    }
+
+    /** Khớp với ngân hàng: kỳ hiện tại + dư nợ gốc theo ngân hàng → lịch mới áp dụng ngay; các kỳ trước xem như đã trả. */
+    public function syncBank(Request $request, Family $family, Liability $liability)
+    {
+        $data = $request->validate([
+            'current_period_no' => 'required|integer|min:1|max:600',
+            'next_due_date' => 'required|date',
+            'outstanding_principal' => 'required|numeric|gt:0',
+            'remaining_periods' => 'required|integer|min:1|max:600',
+            'annual_interest_rate' => 'nullable|numeric|min:0|max:100',
+            'repayment_method' => 'nullable|in:equal_principal,annuity',
+            'interest_method' => 'nullable|in:reducing_balance,flat',
+            'day_count' => 'nullable|in:actual_365,actual_360,30_360',
+            'payment_day' => 'nullable|integer|min:1|max:31',
+        ]);
+        $this->service->syncWithBank($liability, $data);
+
+        return $this->show($family, $liability->fresh());
     }
 
     /** Lãi suất theo từng tháng. Sau khi lưu, nhấn "Tính toán lại" để xem trước lịch mới. */

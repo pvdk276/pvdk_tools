@@ -111,7 +111,12 @@ const statementStatusLabels = {
   'overdue': 'Quá hạn',
 };
 
-const scheduleStatusLabels = {'unpaid': 'Chưa trả', 'partial': 'Trả một phần', 'paid': 'Đã trả', 'locked': 'Đã khóa'};
+const scheduleStatusLabels = {
+  'unpaid': 'Chưa trả',
+  'partial': 'Trả một phần',
+  'paid': 'Đã trả',
+  'locked': 'Đã trả trước khi theo dõi',
+};
 
 /// Phương thức trả gốc.
 const loanMethodLabels = {

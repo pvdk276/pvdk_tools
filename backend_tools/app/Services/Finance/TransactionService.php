@@ -8,7 +8,9 @@ use App\Models\Finance\CreditCardEntry;
 use App\Models\Finance\ExpenseGroup;
 use App\Models\Finance\Family;
 use App\Models\Finance\FinancialAccount;
+use App\Models\Finance\RecurringExpense;
 use App\Models\Finance\Transaction;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -123,6 +125,13 @@ class TransactionService
             if (array_key_exists('expense_group_id', $allowed)) {
                 $allowed['expense_group_id'] = $tx->kind === 'expense' ? $this->assertGroup($tx->family, $allowed['expense_group_id']) : null;
             }
+            if (array_key_exists('recurring_expense_id', $data)) {
+                [$allowed['recurring_expense_id'], $allowed['recurring_period']] = $this->recurringLink($tx->family, $tx->kind, [
+                    'recurring_expense_id' => $data['recurring_expense_id'],
+                    'recurring_period' => $data['recurring_period'] ?? null,
+                    'transaction_date' => $tx->transaction_date->toDateString(),
+                ]);
+            }
             $tx->update($allowed);
 
             return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
@@ -131,8 +140,11 @@ class TransactionService
         $merged = array_merge($tx->only([
             'kind', 'expense_nature', 'category_id', 'transaction_date', 'description', 'amount', 'currency',
             'payment_method', 'financial_account_id', 'to_account_id', 'credit_card_id', 'reference_no', 'note',
-            'expense_group_id',
-        ]), $data, ['status' => $tx->status]);
+            'expense_group_id', 'recurring_expense_id',
+        ]), ['recurring_period' => $tx->recurring_period?->toDateString()], $data, ['status' => $tx->status]);
+        if (array_key_exists('transaction_date', $data) && ! array_key_exists('recurring_period', $data)) {
+            $merged['recurring_period'] = null; // đổi ngày → tháng của khoản cha theo ngày mới
+        }
         $merged['transaction_date'] = (string) ($data['transaction_date'] ?? $tx->transaction_date->toDateString());
         if ($unpaidExpense) {
             $merged['kind'] = 'expense'; // khoản chi chưa thanh toán không đổi loại
@@ -234,9 +246,9 @@ class TransactionService
 
         if ($kind !== 'expense') {
             $data['expense_group_id'] = null;
-            $data['recurring_expense_id'] = null;
-            $data['recurring_period'] = null;
         }
+        // Thu/chi có thể gắn với khoản cố định (khoản cha) của một tháng; chuyển khoản thì không.
+        [$data['recurring_expense_id'], $data['recurring_period']] = $this->recurringLink($family, $kind, $data);
 
         if ($kind === 'transfer') {
             $data['category_id'] = null;
@@ -282,6 +294,29 @@ class TransactionService
         }
 
         return $data;
+    }
+
+    /**
+     * Khoản cố định (cha) của giao dịch: phải cùng gia đình và cùng loại thu/chi.
+     * Tháng áp dụng mặc định theo ngày giao dịch. Số tiền giao dịch được tính vào thực tế của khoản cố định.
+     *
+     * @return array{0: ?int, 1: ?string}
+     */
+    private function recurringLink(Family $family, string $kind, array $data): array
+    {
+        if ($kind === 'transfer' || empty($data['recurring_expense_id'])) {
+            return [null, null];
+        }
+        $item = RecurringExpense::where('family_id', $family->id)->whereKey($data['recurring_expense_id'])->first();
+        if (! $item || $item->kind !== $kind) {
+            throw ValidationException::withMessages(['recurring_expense_id' => $kind === 'income' ? 'Khoản thu cố định không hợp lệ.' : 'Khoản chi cố định không hợp lệ.']);
+        }
+        if (! empty($data['recurring_period'])) {
+            return [$item->id, CarbonImmutable::parse($data['recurring_period'])->startOfMonth()->toDateString()];
+        }
+        [$y, $m] = $family->periodOf(CarbonImmutable::parse($data['transaction_date']));
+
+        return [$item->id, RecurringExpense::periodKey($y, $m)];
     }
 
     /** Thành viên thực hiện phải thuộc gia đình. */

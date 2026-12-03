@@ -58,6 +58,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::get('accumulation', [BudgetController::class, 'accumulation']);
         Route::put('accumulation', [BudgetController::class, 'updateAccumulation']);
 
+        Route::get('plan/year', [PlanController::class, 'year']);
         Route::get('plan/cards', [PlanController::class, 'cards']);
         Route::post('plan/cards/{creditCard}/pay', [PlanController::class, 'payCard']);
         Route::post('plan/cards/{creditCard}/unpay', [PlanController::class, 'unpayCard']);
@@ -67,6 +68,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
 
         Route::get('remaining', [RemainingController::class, 'index']);
         Route::get('remaining/plan', [RemainingController::class, 'plan']);
+        Route::put('remaining/plan', [RemainingController::class, 'updatePlan']);
         Route::put('remaining', [RemainingController::class, 'upsert']);
         Route::post('remaining-items', [RemainingController::class, 'storeItem']);
         Route::put('remaining-items/{remainingItem}', [RemainingController::class, 'updateItem']);
@@ -133,6 +135,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::post('loans/{liability}/payments', [LoanController::class, 'pay']);
         Route::post('loans/{liability}/prepayments', [LoanController::class, 'prepay']);
         Route::post('loans/{liability}/recalculate', [LoanController::class, 'recalculate']);
+        Route::post('loans/{liability}/sync-bank', [LoanController::class, 'syncBank']);
         Route::post('loans/{liability}/import-schedule', [LoanController::class, 'importSchedule']);
         Route::get('loans/{liability}/versions', [LoanController::class, 'versions']);
         Route::get('loans/{liability}/versions/{version}', [LoanController::class, 'showVersion']);

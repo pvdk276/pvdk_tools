@@ -2,6 +2,7 @@
 
 namespace App\Services\Finance;
 
+use App\Models\Finance\AssetContribution;
 use App\Models\Finance\Category;
 use App\Models\Finance\Family;
 use App\Models\Finance\LiabilitySchedule;
@@ -136,29 +137,85 @@ class ReportService
     public function accumulation(Family $family, int $year, int $month, ?array $netWorth = null): array
     {
         $period = $family->period($year, $month);
-        $plannedInput = $period->accumulation_planned !== null ? round((float) $period->accumulation_planned, 2) : null;
+        $plan = $this->accumulationPlanned($family, $year, $month);
         $actualInput = $period->accumulation_actual !== null ? round((float) $period->accumulation_actual, 2) : null;
 
-        $planned = $plannedInput ?? $family->periods()
-            ->whereRaw('year * 12 + month < ?', [$year * 12 + $month])
-            ->whereNotNull('accumulation_planned')
-            ->orderByRaw('year * 12 + month desc')->value('accumulation_planned');
-        $planned = $planned !== null ? round((float) $planned, 2) : null;
-
-        $assetsTotal = $this->assetsValueAt($family, $family->periodRange($year, $month)[1]);
+        [$start, $end] = $family->periodRange($year, $month);
+        $assetsTotal = $this->assetsValueAt($family, $end);
         $actual = $actualInput ?? $assetsTotal;
+        $prev = CarbonImmutable::create($year, $month, 1)->subMonth();
+        $prevActual = $family->period($prev->year, $prev->month)->accumulation_actual;
+        $openingActual = $prevActual !== null ? round((float) $prevActual, 2)
+            : $this->assetsValueAt($family, $family->periodRange($prev->year, $prev->month)[1]);
+        $contributed = round((float) AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
+            ->whereBetween('contribution_date', [$start->toDateString(), $end->toDateString()])->sum('amount'), 2);
 
-        return [
-            'planned' => $planned ?? 0.0,
+        return $plan + [
             'actual' => $actual,
-            'difference' => round($actual - ($planned ?? 0), 2),
-            'planned_input' => $plannedInput,
+            'difference' => round($actual - $plan['planned'], 2),
+            'opening_actual' => $openingActual,
+            'contributed_actual' => $contributed,
+            // Phần thay đổi giá trị (lãi/lỗ, định giá lại, bán…) = cuối tháng − đầu tháng − gửi thêm.
+            'value_change_actual' => round($actual - $openingActual - $contributed, 2),
             'actual_input' => $actualInput,
-            'planned_carried' => $plannedInput === null && $planned !== null,
             'assets_total' => $assetsTotal,
-            'scope' => 'Lũy kế từ trước đến cuối tháng: thực tế = tổng giá trị tài sản tích lũy (mục Tài sản), '
-                .'trừ khi bạn nhập tay số thực tế cho tháng. Kế hoạch nhập tay, tháng không nhập lấy theo tháng trước',
+            'scope' => 'Lũy kế đến cuối tháng. Kế hoạch = đầu tháng + gửi tích lũy cố định (hoặc số bạn sửa tay; '
+                .'số sửa tay làm đầu tháng cho tháng sau). Thực tế = tổng giá trị tài sản tích lũy (mục Tài sản), '
+                .'trừ khi bạn nhập tay số thực tế',
         ];
+    }
+
+    /** @var array<string, array> */
+    private array $accumulationPlanCache = [];
+
+    /**
+     * Kế hoạch tích lũy cuối tháng = đầu tháng + gửi tích lũy cố định của tháng; tháng có số sửa tay thì dùng số đó.
+     * Đầu tháng: tháng trước có số sửa tay → số đó; tháng trước đã qua/đang diễn ra → thực tế tháng trước;
+     * tháng ở xa trong tương lai → kế hoạch tháng trước (lũy kế).
+     */
+    public function accumulationPlanned(Family $family, int $year, int $month): array
+    {
+        $target = $year * 12 + $month;
+        [$cy, $cm] = $family->periodOf(now());
+        $from = min($target, $cy * 12 + $cm + 1);
+        $opening = null;
+        $source = null;
+        $result = null;
+        for ($k = $from; $k <= $target; $k++) {
+            $y = intdiv($k - 1, 12);
+            $m = $k - $y * 12;
+            $cacheKey = $family->id.':'.$k;
+            if (! isset($this->accumulationPlanCache[$cacheKey])) {
+                if ($opening === null) {
+                    $p = CarbonImmutable::create($y, $m, 1)->subMonth();
+                    $pp = $family->period($p->year, $p->month);
+                    if ($pp->accumulation_planned !== null) {
+                        [$opening, $source] = [(float) $pp->accumulation_planned, 'planned_input'];
+                    } else {
+                        $opening = $pp->accumulation_actual !== null ? (float) $pp->accumulation_actual
+                            : $this->assetsValueAt($family, $family->periodRange($p->year, $p->month)[1]);
+                        $source = 'actual';
+                    }
+                }
+                $input = $family->period($y, $m)->accumulation_planned;
+                $input = $input !== null ? round((float) $input, 2) : null;
+                $saving = round((float) app(RecurringExpenseService::class)->itemsFor($family, $y, $m, kind: 'saving')->sum('amount'), 2);
+                $computed = round($opening + $saving, 2);
+                $this->accumulationPlanCache[$cacheKey] = [
+                    'planned' => $input ?? $computed,
+                    'computed' => $computed,
+                    'planned_input' => $input,
+                    'opening_planned' => round($opening, 2),
+                    'opening_source' => $source ?? 'planned',
+                    'saving_planned' => $saving,
+                ];
+            }
+            $result = $this->accumulationPlanCache[$cacheKey];
+            $opening = $result['planned'];
+            $source = $result['planned_input'] !== null ? 'planned_input' : 'planned';
+        }
+
+        return $result;
     }
 
     /**
@@ -316,8 +373,10 @@ class ReportService
         [$cy, $cm] = $family->periodOf(now());
         $current = $cy * 12 + $cm;
         // Tháng trước đã qua/đang diễn ra → đầu kỳ = thực tế; tháng ở xa trong tương lai → lũy kế kế hoạch từ tháng hiện tại.
+        // Kế hoạch cuối tháng sửa tay (kể cả tháng trước) → làm đầu kỳ cho tháng sau.
         $from = min($target, $current + 1);
         $opening = null;
+        $openingSource = null;
         $result = null;
         for ($k = $from; $k <= $target; $k++) {
             $y = intdiv($k - 1, 12);
@@ -326,12 +385,23 @@ class ReportService
             if (! isset($this->remainingPlanCache[$cacheKey])) {
                 if ($opening === null) {
                     $p = CarbonImmutable::create($y, $m, 1)->subMonth();
-                    $opening = (float) app(RemainingService::class)->totals($family, $p->year, $p->month)['actual'];
+                    $prevInput = $family->period($p->year, $p->month)->remaining_planned;
+                    $opening = $prevInput !== null
+                        ? (float) $prevInput
+                        : (float) app(RemainingService::class)->totals($family, $p->year, $p->month)['actual'];
+                    $openingSource = $prevInput !== null ? 'planned_input' : 'actual';
                 }
-                $plan = $this->budgetSummary($family, $family->period($y, $m)->id, $y, $m);
+                $period = $family->period($y, $m);
+                $plan = $this->budgetSummary($family, $period->id, $y, $m);
+                $computed = round($opening + $plan['income'] - ($plan['expense'] - $plan['expense_by_card'])
+                    - $plan['card'] - $plan['loan'] - $plan['saving'], 2);
+                $input = $period->remaining_planned !== null ? round((float) $period->remaining_planned, 2) : null;
                 $this->remainingPlanCache[$cacheKey] = [
-                    'planned' => round($opening + $plan['income'] - ($plan['expense'] - $plan['expense_by_card'])
-                        - $plan['card'] - $plan['loan'] - $plan['saving'], 2),
+                    'planned' => $input ?? $computed,
+                    'computed' => $computed,
+                    'planned_input' => $input,
+                    // Nguồn đầu kỳ: actual = thực tế tháng trước, planned_input = KH tháng trước sửa tay, planned = KH tháng trước.
+                    'opening_source' => $openingSource ?? 'planned',
                     'opening' => round($opening, 2),
                     'income_planned' => $plan['income'],
                     'expense_planned' => round($plan['expense'] - $plan['expense_by_card'], 2),
@@ -343,6 +413,7 @@ class ReportService
             }
             $result = $this->remainingPlanCache[$cacheKey];
             $opening = $result['planned'];
+            $openingSource = $result['planned_input'] !== null ? 'planned_input' : 'planned';
         }
 
         return $result;

@@ -1183,3 +1183,11 @@ rải rác trong Controller hoặc Livewire Component.
 ### 18.3 Member:
 - Các mục thu chi đều hiển thị thêm icon của member. 
 - Dashboard cũng tách theo member và có tổng
+
+## 19. Yêu cầu bổ sung 2:
+- Có thể chỉnh sửa kế hoạch tiền còn, kế hoạch tích lũy của tháng trước. sau khi chinh sửa xong thì phản ánh vào kế hoạch tiếp theo
+- Màn hình kế hoạch tích lũy hơi khó hiểu, hãy chỉnh lại
+- Màn hình giao dịch: khi nhập thu, chi mới có thể chọn mục các cố định làm cha. chi phí giao dịch này sẽ đưa vào thực tế.
+- Màn hình giao dịch: luôn hiển thị các mục đã có kế hoạch trong tháng.
+- Kế hoạch thu: bug khi check vào đã thu thì không tự động gạch và check
+- Có thể chỉnh sửa tất cả thông tin khoản vay. ngoài ra có thể nhập tháng thực tế hiện tại để tính toán lại khoản vay cho khớp với ngân hàng. các tháng trước đó sẽ xem như đã thanh toán, chỉ ghi nhận từ lúc tạo record

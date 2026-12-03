@@ -373,6 +373,9 @@ class LoanService
 
             $current?->update(['status' => 'superseded']);
             $version->update(['status' => 'applied', 'applied_at' => now()]);
+            if ($current) {
+                $this->relinkPayments($current, $version);
+            }
 
             $snap = $version->input_snapshot;
             $loan->update(array_filter([
@@ -396,6 +399,99 @@ class LoanService
 
             return $version->fresh('rows');
         });
+    }
+
+    /**
+     * Khớp khoản vay với ngân hàng: nhập kỳ hiện tại + dư nợ gốc theo ngân hàng → tính lại lịch từ kỳ đó và áp dụng ngay.
+     * Các kỳ trước kỳ hiện tại chưa ghi nhận được xem như đã trả (khóa, không tạo giao dịch, không trừ tiền);
+     * app chỉ ghi nhận thanh toán từ kỳ hiện tại trở đi.
+     */
+    public function syncWithBank(Liability $loan, array $data): LoanScheduleVersion
+    {
+        $current = $loan->appliedVersion()->firstOrFail();
+        $rows = $current->rows()->orderBy('period_no')->get();
+        // Kỳ đã ghi nhận thanh toán trên app được giữ nguyên; lịch mới bắt đầu sau kỳ đã trả cuối cùng.
+        $asked = (int) $data['current_period_no'];
+        $next = max($asked, (int) $rows->filter(fn (LiabilitySchedule $r) => $r->isLocked())->max('period_no') + 1);
+        $shift = $next - $asked;
+        $method = $data['repayment_method'] ?? $loan->repayment_method;
+        if ($method === 'custom') {
+            throw ValidationException::withMessages(['repayment_method' => 'Lịch tùy chỉnh: hãy nhập lịch ngân hàng trực tiếp.']);
+        }
+        $paymentDay = (int) ($data['payment_day'] ?? $loan->payment_day);
+        $firstDue = $this->calculator->dueDate(CarbonImmutable::parse($data['next_due_date']), $shift, $paymentDay);
+        $rate = (float) ($data['annual_interest_rate'] ?? $loan->annual_interest_rate);
+        $outstanding = round((float) $data['outstanding_principal'], 2);
+
+        $params = [
+            'principal' => $outstanding,
+            'annual_rate' => $rate,
+            'rate_periods' => $loan->rateSchedule(),
+            'method' => $method,
+            'interest_method' => $data['interest_method'] ?? $loan->interest_method,
+            'day_count' => $data['day_count'] ?? $loan->day_count,
+            'accrual_start' => $this->calculator->dueDate($firstDue, -1, $paymentDay)->toDateString(),
+            'first_due_date' => $firstDue->toDateString(),
+            'payment_day' => $paymentDay,
+            'periods' => max(1, (int) $data['remaining_periods'] - $shift),
+            'mode' => 'reduce_payment',
+            'start_period_no' => $next,
+        ];
+        $newRows = $this->calc(fn () => $this->calculator->calculate($params));
+
+        return DB::transaction(function () use ($loan, $current, $rows, $next, $newRows, $params, $method, $rate, $paymentDay, $outstanding) {
+            $kept = $rows->where('period_no', '<', $next)->map(function (LiabilitySchedule $r) {
+                $a = collect($r->getAttributes())->only(['period_no', 'due_date', 'interest_days', 'applied_rate', 'opening_principal',
+                    'planned_principal', 'planned_interest', 'planned_fee', 'planned_total', 'actual_principal', 'actual_interest',
+                    'actual_fee', 'paid_date', 'closing_principal', 'status', 'is_manual', 'note'])->all();
+                if (! $r->isLocked()) {
+                    $a['status'] = 'locked';
+                    $a['note'] = $a['note'] ?: 'Đã trả trước khi theo dõi trên app';
+                }
+
+                return $a;
+            })->values()->all();
+
+            // Dư nợ gốc theo ngân hàng đã gồm các lần trả đã ghi trên app → cộng lại để dư nợ trên app khớp ngân hàng.
+            $paid = (float) $loan->payments()->where('status', 'confirmed')->sum('principal_paid');
+            $loan->update([
+                'tracking_principal' => round($outstanding + $paid, 2),
+                'annual_interest_rate' => $rate,
+                'repayment_method' => $method,
+                'interest_method' => $params['interest_method'],
+                'day_count' => $params['day_count'],
+                'payment_day' => $paymentDay,
+                'status' => $outstanding > 0 ? 'active' : 'settled',
+            ]);
+
+            $version = $this->storeVersion($loan, array_merge($kept, $newRows), [
+                'reason' => 'Khớp với ngân hàng (kỳ hiện tại '.$next.')',
+                'calculation_method' => $method,
+                'effective_date' => now()->toDateString(),
+                'input_snapshot' => $params + ['base_version_id' => $current->id, 'repayment_method' => $method,
+                    'annual_interest_rate' => $rate, 'day_count' => $params['day_count'], 'interest_method' => $params['interest_method']],
+            ]);
+            $loan->versions()->where('status', 'preview')->update(['status' => 'cancelled']);
+            $current->update(['status' => 'superseded']);
+            $version->update(['status' => 'applied', 'applied_at' => now()]);
+            $this->relinkPayments($current, $version);
+
+            return $version->fresh('rows');
+        });
+    }
+
+    /** Chuyển các lần trả đã gắn với kỳ của lịch cũ sang kỳ cùng số của lịch mới. */
+    private function relinkPayments(LoanScheduleVersion $old, LoanScheduleVersion $new): void
+    {
+        $oldNo = LiabilitySchedule::where('schedule_version_id', $old->id)->pluck('period_no', 'id');
+        $newId = LiabilitySchedule::where('schedule_version_id', $new->id)->pluck('id', 'period_no');
+        LiabilityPayment::whereIn('liability_schedule_id', $oldNo->keys())->get()
+            ->each(function (LiabilityPayment $p) use ($oldNo, $newId) {
+                $target = $newId[$oldNo[$p->liability_schedule_id]] ?? null;
+                if ($target) {
+                    $p->update(['liability_schedule_id' => $target]);
+                }
+            });
     }
 
     public function cancelVersion(LoanScheduleVersion $version): LoanScheduleVersion

@@ -115,6 +115,11 @@ class LoanDetailScreen extends StatelessWidget {
                       label: const Text('Tính toán lại'),
                       onPressed: () => _recalculate(context, l),
                     ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.sync_rounded, size: 18),
+                      label: const Text('Khớp với ngân hàng'),
+                      onPressed: () => _syncBank(context, l),
+                    ),
                   ],
                 ),
             ],
@@ -339,12 +344,25 @@ class LoanDetailScreen extends StatelessWidget {
     final s = context.read<AppState>();
     final name = TextEditingController(text: l['name']);
     final lender = TextEditingController(text: l['lender']);
+    final contract = TextEditingController(text: l['contract_no'] ?? '');
+    final original = TextEditingController(text: moneyInput(l['original_principal']));
+    final tracking = TextEditingController(text: moneyInput(l['tracking_principal']));
     final rate = TextEditingController(text: '${toNum(l['annual_interest_rate'])}');
+    final term = TextEditingController(text: '${l['term_periods']}');
+    final payDay = TextEditingController(text: '${l['payment_day']}');
+    final note = TextEditingController(text: l['note'] ?? '');
     final feeRate = TextEditingController(
       text: l['prepayment_fee_rate'] != null ? '${toNum(l['prepayment_fee_rate'])}' : '',
     );
+    var disbursed = DateTime.parse(l['disbursed_at']);
+    var trackingStart = DateTime.parse(l['tracking_start_date']);
+    var firstPayment = DateTime.parse(l['first_payment_date']);
     var status = l['status'] as String;
     var interestType = l['interest_type'] as String;
+    var method = l['repayment_method'] as String;
+    var interestMethod = (l['interest_method'] ?? 'reducing_balance') as String;
+    var dayCount = (l['day_count'] ?? 'actual_365') as String;
+    double? dec(TextEditingController c) => double.tryParse(c.text.trim().replaceAll(',', '.'));
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -363,6 +381,23 @@ class LoanDetailScreen extends StatelessWidget {
                   decoration: const InputDecoration(labelText: 'Ngân hàng'),
                 ),
                 TextField(
+                  controller: contract,
+                  decoration: const InputDecoration(labelText: 'Số hợp đồng'),
+                ),
+                DateField(label: 'Ngày giải ngân', value: disbursed, onChanged: (d) => set(() => disbursed = d)),
+                MoneyField(controller: original, label: 'Số tiền vay ban đầu', icon: Icons.account_balance_rounded),
+                MoneyField(
+                  controller: tracking,
+                  label: 'Dư nợ gốc lúc bắt đầu theo dõi',
+                  icon: Icons.flag_rounded,
+                  helper: 'Dư nợ hiện tại = số này − gốc đã trả trên app',
+                ),
+                DateField(
+                  label: 'Bắt đầu theo dõi từ',
+                  value: trackingStart,
+                  onChanged: (d) => set(() => trackingStart = d),
+                ),
+                TextField(
                   controller: rate,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(labelText: 'Lãi suất (%/năm)'),
@@ -375,6 +410,45 @@ class LoanDetailScreen extends StatelessWidget {
                     DropdownMenuItem(value: 'floating', child: Text('Thả nổi')),
                   ],
                   onChanged: (v) => set(() => interestType = v!),
+                ),
+                DropdownButtonFormField<String>(
+                  initialValue: method,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Cách trả gốc'),
+                  items: [
+                    for (final e in loanMethodLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  ],
+                  onChanged: (v) => set(() => method = v!),
+                ),
+                DropdownButtonFormField<String>(
+                  initialValue: interestMethod,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Tính lãi theo'),
+                  items: [
+                    for (final e in interestMethodLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  ],
+                  onChanged: (v) => set(() => interestMethod = v!),
+                ),
+                DropdownButtonFormField<String>(
+                  initialValue: dayCount,
+                  decoration: const InputDecoration(labelText: 'Cách đếm ngày'),
+                  items: const [
+                    DropdownMenuItem(value: 'actual_365', child: Text('Thực tế/365')),
+                    DropdownMenuItem(value: 'actual_360', child: Text('Thực tế/360')),
+                    DropdownMenuItem(value: '30_360', child: Text('30/360')),
+                  ],
+                  onChanged: (v) => set(() => dayCount = v!),
+                ),
+                DateField(label: 'Ngày trả kỳ đầu', value: firstPayment, onChanged: (d) => set(() => firstPayment = d)),
+                TextField(
+                  controller: payDay,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Ngày trả hàng tháng'),
+                ),
+                TextField(
+                  controller: term,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Tổng số kỳ'),
                 ),
                 TextField(
                   controller: feeRate,
@@ -389,7 +463,14 @@ class LoanDetailScreen extends StatelessWidget {
                   ],
                   onChanged: (v) => set(() => status = v!),
                 ),
-                const InfoNote('Sau khi sửa lãi suất, nhấn "Tính toán lại" để tạo lịch mới.'),
+                TextField(
+                  controller: note,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Ghi chú'),
+                ),
+                const InfoNote(
+                  'Lịch trả nợ hiện tại không tự đổi. Sau khi sửa, nhấn "Tính toán lại" hoặc "Khớp với ngân hàng".',
+                ),
               ],
             ),
           ),
@@ -406,12 +487,98 @@ class LoanDetailScreen extends StatelessWidget {
       () => s.api.put(s.api.f('loans/$id'), {
         'name': name.text.trim(),
         'lender': lender.text.trim(),
-        'annual_interest_rate': double.tryParse(rate.text.replaceAll(',', '.')) ?? l['annual_interest_rate'],
+        'contract_no': contract.text.trim().isEmpty ? null : contract.text.trim(),
+        'disbursed_at': dateIso(disbursed),
+        'original_principal': parseMoney(original.text) ?? l['original_principal'],
+        'tracking_principal': parseMoney(tracking.text) ?? l['tracking_principal'],
+        'tracking_start_date': dateIso(trackingStart),
+        'annual_interest_rate': dec(rate) ?? l['annual_interest_rate'],
         'interest_type': interestType,
-        'prepayment_fee_rate': feeRate.text.trim().isEmpty ? null : double.tryParse(feeRate.text.replaceAll(',', '.')),
+        'repayment_method': method,
+        'interest_method': interestMethod,
+        'day_count': dayCount,
+        'first_payment_date': dateIso(firstPayment),
+        'payment_day': int.tryParse(payDay.text.trim()) ?? l['payment_day'],
+        'term_periods': int.tryParse(term.text.trim()) ?? l['term_periods'],
+        'prepayment_fee_rate': feeRate.text.trim().isEmpty ? null : dec(feeRate),
         'status': status,
+        'note': note.text.trim().isEmpty ? null : note.text.trim(),
       }),
       success: 'Đã lưu',
+    );
+  }
+
+  /// Khớp với ngân hàng: nhập kỳ hiện tại + dư nợ gốc theo ngân hàng → tính lại lịch từ kỳ đó và áp dụng ngay.
+  /// Các kỳ trước được xem như đã trả (không tạo giao dịch); chỉ ghi nhận từ kỳ hiện tại trở đi.
+  Future<void> _syncBank(BuildContext context, dynamic l) async {
+    final s = context.read<AppState>();
+    final rows = List.from(l['schedule_version']?['rows'] ?? []);
+    final next = l['next_due'];
+    final periodNo = TextEditingController(text: '${next?['period_no'] ?? 1}');
+    final outstanding = TextEditingController(text: moneyInput(l['outstanding_principal']));
+    final lastNo = rows.isEmpty ? toNum(l['term_periods']).toInt() : toNum(rows.last['period_no']).toInt();
+    final remaining = TextEditingController(
+      text: '${(lastNo - toNum(next?['period_no'] ?? 1).toInt() + 1).clamp(1, 600)}',
+    );
+    final rate = TextEditingController(text: '${toNum(l['current_rate'] ?? l['annual_interest_rate'])}');
+    var due = DateTime.tryParse('${next?['due_date']}') ?? DateTime.now();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          icon: const Icon(Icons.sync_rounded),
+          title: const Text('Khớp với ngân hàng'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const InfoNote(
+                  'Nhập theo sao kê/app ngân hàng. Các kỳ trước kỳ hiện tại xem như đã thanh toán '
+                  '(không tạo giao dịch, không trừ tiền); app chỉ ghi nhận từ kỳ hiện tại.',
+                ),
+                TextField(
+                  controller: periodNo,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Kỳ hiện tại (kỳ sắp trả)'),
+                ),
+                DateField(label: 'Ngày đến hạn kỳ hiện tại', value: due, onChanged: (d) => set(() => due = d)),
+                MoneyField(
+                  controller: outstanding,
+                  label: 'Dư nợ gốc hiện tại (theo ngân hàng)',
+                  icon: Icons.account_balance_rounded,
+                ),
+                TextField(
+                  controller: remaining,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Số kỳ còn lại (kể cả kỳ hiện tại)'),
+                ),
+                TextField(
+                  controller: rate,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Lãi suất hiện tại (%/năm)'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Khớp & áp dụng')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await runAction(
+      context,
+      () => s.api.post(s.api.f('loans/$id/sync-bank'), {
+        'current_period_no': int.tryParse(periodNo.text.trim()) ?? 1,
+        'next_due_date': dateIso(due),
+        'outstanding_principal': parseMoney(outstanding.text),
+        'remaining_periods': int.tryParse(remaining.text.trim()) ?? 1,
+        'annual_interest_rate': double.tryParse(rate.text.trim().replaceAll(',', '.')),
+        'payment_day': due.day,
+      }),
+      success: 'Đã khớp lịch trả nợ với ngân hàng',
     );
   }
 
@@ -674,9 +841,9 @@ class LoanDetailScreen extends StatelessWidget {
                       Expanded(
                         child: DateField(
                           label: maturity == null ? 'Ngày đáo hạn (giữ nguyên)' : 'Ngày đáo hạn mới',
-                          value: maturity ?? (l['projected_end_date'] != null
-                              ? DateTime.parse(l['projected_end_date'])
-                              : nextDue),
+                          value:
+                              maturity ??
+                              (l['projected_end_date'] != null ? DateTime.parse(l['projected_end_date']) : nextDue),
                           onChanged: (d) => set(() => maturity = d),
                         ),
                       ),

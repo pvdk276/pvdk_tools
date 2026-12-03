@@ -33,6 +33,19 @@ class RemainingController extends Controller
         return $reports->remainingPlanned($family, $data['year'], $data['month']);
     }
 
+    /** Sửa kế hoạch Còn lại cuối tháng (kể cả tháng trước); null = tự tính. Các tháng sau lấy số này làm đầu kỳ. */
+    public function updatePlan(Request $request, Family $family, ReportService $reports)
+    {
+        $data = $request->validate([
+            'year' => 'required|integer|min:2000|max:2100',
+            'month' => 'required|integer|min:1|max:12',
+            'planned_amount' => 'nullable|numeric|min:-9999999999999999|max:9999999999999999',
+        ]);
+        $family->period($data['year'], $data['month'])->update(['remaining_planned' => $data['planned_amount'] ?? null]);
+
+        return $reports->remainingPlanned($family, $data['year'], $data['month']);
+    }
+
     /** Lưu số nhập tay (thực tế; kế hoạch tự tính nên bỏ qua); trường không gửi giữ nguyên, gửi null = chuyển từ tháng trước. */
     public function upsert(Request $request, Family $family, RemainingService $service)
     {

@@ -16,10 +16,10 @@ class TransactionController extends Controller
     public function index(Request $request, Family $family)
     {
         $q = $family->transactions()->with([
-            'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name', 'group:id,name', 'performer:id,name',
+            'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name', 'group:id,name', 'performer:id,name', 'recurringExpense:id,name',
         ]);
 
-        foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method', 'expense_group_id', 'performed_by'] as $f) {
+        foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method', 'expense_group_id', 'performed_by', 'recurring_expense_id'] as $f) {
             $q->when($request->query($f), fn ($q, $v) => $q->where($f, $v));
         }
         if ($request->filled('paid')) {
@@ -129,6 +129,8 @@ class TransactionController extends Controller
             'note' => 'nullable|string|max:1000',
             'expense_group_id' => 'nullable|integer',
             'make_recurring' => 'nullable|boolean',
+            'recurring_expense_id' => 'nullable|integer',
+            'recurring_period' => 'nullable|date',
             'performed_by' => 'nullable|integer',
             'paid' => 'nullable|boolean',
             'deduct_account' => 'nullable|boolean',
