@@ -96,14 +96,14 @@ class LoanController extends Controller
         return $this->summary($liability->fresh());
     }
 
-    /** Khớp với ngân hàng: kỳ hiện tại + dư nợ gốc theo ngân hàng → lịch mới áp dụng ngay; các kỳ trước xem như đã trả. */
+    /** Khớp với ngân hàng: ngày + số tiền kỳ tới + ngày đáo hạn → lịch mới áp dụng ngay; các kỳ trước xem như đã trả. */
     public function syncBank(Request $request, Family $family, Liability $liability)
     {
         $data = $request->validate([
-            'current_period_no' => 'required|integer|min:1|max:600',
             'next_due_date' => 'required|date',
-            'outstanding_principal' => 'required|numeric|gt:0',
-            'remaining_periods' => 'required|integer|min:1|max:600',
+            'next_amount' => 'required_without:outstanding_principal|nullable|numeric|gt:0',
+            'maturity_date' => 'required|date|after_or_equal:next_due_date',
+            'outstanding_principal' => 'nullable|numeric|gt:0',
             'annual_interest_rate' => 'nullable|numeric|min:0|max:100',
             'repayment_method' => 'nullable|in:equal_principal,annuity',
             'interest_method' => 'nullable|in:reducing_balance,flat',

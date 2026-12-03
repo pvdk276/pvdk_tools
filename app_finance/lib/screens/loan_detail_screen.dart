@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 import '../widgets/rate_periods_editor.dart';
@@ -508,73 +509,88 @@ class LoanDetailScreen extends StatelessWidget {
     );
   }
 
-  /// Khớp với ngân hàng: nhập kỳ hiện tại + dư nợ gốc theo ngân hàng → tính lại lịch từ kỳ đó và áp dụng ngay.
-  /// Các kỳ trước được xem như đã trả (không tạo giao dịch); chỉ ghi nhận từ kỳ hiện tại trở đi.
+  /// Khớp với ngân hàng chỉ từ: ngày trả kỳ tới, số tiền kỳ tới, ngày đáo hạn. Không cần biết số kỳ.
+  /// Số kỳ còn lại và dư nợ gốc được tính tự động; các kỳ trước xem như đã trả (không tạo giao dịch).
   Future<void> _syncBank(BuildContext context, dynamic l) async {
     final s = context.read<AppState>();
-    final rows = List.from(l['schedule_version']?['rows'] ?? []);
     final next = l['next_due'];
-    final periodNo = TextEditingController(text: '${next?['period_no'] ?? 1}');
-    final outstanding = TextEditingController(text: moneyInput(l['outstanding_principal']));
-    final lastNo = rows.isEmpty ? toNum(l['term_periods']).toInt() : toNum(rows.last['period_no']).toInt();
-    final remaining = TextEditingController(
-      text: '${(lastNo - toNum(next?['period_no'] ?? 1).toInt() + 1).clamp(1, 600)}',
-    );
+    final amount = TextEditingController(text: moneyInput(next?['planned_total']));
+    final outstanding = TextEditingController();
     final rate = TextEditingController(text: '${toNum(l['current_rate'] ?? l['annual_interest_rate'])}');
     var due = DateTime.tryParse('${next?['due_date']}') ?? DateTime.now();
+    var maturity = DateTime.tryParse('${l['projected_end_date']}') ?? DateTime(due.year + 1, due.month, due.day);
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          icon: const Icon(Icons.sync_rounded),
-          title: const Text('Khớp với ngân hàng'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const InfoNote(
-                  'Nhập theo sao kê/app ngân hàng. Các kỳ trước kỳ hiện tại xem như đã thanh toán '
-                  '(không tạo giao dịch, không trừ tiền); app chỉ ghi nhận từ kỳ hiện tại.',
-                ),
-                TextField(
-                  controller: periodNo,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Kỳ hiện tại (kỳ sắp trả)'),
-                ),
-                DateField(label: 'Ngày đến hạn kỳ hiện tại', value: due, onChanged: (d) => set(() => due = d)),
-                MoneyField(
-                  controller: outstanding,
-                  label: 'Dư nợ gốc hiện tại (theo ngân hàng)',
-                  icon: Icons.account_balance_rounded,
-                ),
-                TextField(
-                  controller: remaining,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Số kỳ còn lại (kể cả kỳ hiện tại)'),
-                ),
-                TextField(
-                  controller: rate,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Lãi suất hiện tại (%/năm)'),
-                ),
-              ],
+        builder: (c, set) {
+          final n = (maturity.year * 12 + maturity.month) - (due.year * 12 + due.month) + 1;
+          return AlertDialog(
+            icon: const Icon(Icons.sync_rounded),
+            title: const Text('Khớp với ngân hàng'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DateField(label: 'Ngày trả kỳ tới', value: due, onChanged: (d) => set(() => due = d)),
+                  MoneyField(
+                    controller: amount,
+                    label: 'Số tiền phải trả kỳ tới (gốc + lãi)',
+                    icon: Icons.payments_rounded,
+                  ),
+                  DateField(label: 'Ngày đáo hạn', value: maturity, onChanged: (d) => set(() => maturity = d)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: IconText(
+                      Icons.event_repeat_rounded,
+                      n >= 1 ? 'Còn $n kỳ (kể cả kỳ tới)' : 'Ngày đáo hạn phải sau kỳ tới',
+                      color: n >= 1 ? null : AppColors.expense,
+                    ),
+                  ),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    shape: const Border(),
+                    title: const Text('Tùy chọn', style: TextStyle(fontSize: 14)),
+                    children: [
+                      TextField(
+                        controller: rate,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Lãi suất hiện tại (%/năm)'),
+                      ),
+                      MoneyField(
+                        controller: outstanding,
+                        label: 'Dư nợ gốc (nếu biết)',
+                        required: false,
+                        icon: Icons.account_balance_rounded,
+                        helper: 'Để trống = tự tính từ số tiền kỳ tới',
+                      ),
+                    ],
+                  ),
+                  const InfoNote(
+                    'Các kỳ trước kỳ tới xem như đã thanh toán (không tạo giao dịch, không trừ tiền); '
+                    'app chỉ ghi nhận từ kỳ tới.',
+                  ),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Khớp & áp dụng')),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+              FilledButton(
+                onPressed: n >= 1 ? () => Navigator.pop(c, true) : null,
+                child: const Text('Khớp & áp dụng'),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (ok != true || !context.mounted) return;
     await runAction(
       context,
       () => s.api.post(s.api.f('loans/$id/sync-bank'), {
-        'current_period_no': int.tryParse(periodNo.text.trim()) ?? 1,
         'next_due_date': dateIso(due),
+        'next_amount': parseMoney(amount.text),
+        'maturity_date': dateIso(maturity),
         'outstanding_principal': parseMoney(outstanding.text),
-        'remaining_periods': int.tryParse(remaining.text.trim()) ?? 1,
         'annual_interest_rate': double.tryParse(rate.text.trim().replaceAll(',', '.')),
         'payment_day': due.day,
       }),
