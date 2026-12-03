@@ -25,15 +25,28 @@ class TransactionController extends Controller
         if ($request->filled('paid')) {
             $request->boolean('paid') ? $q->whereNotNull('paid_at') : $q->unpaidExpense();
         }
+        $range = null;
         if ($request->filled('year') && $request->filled('month')) {
             [$start, $end] = $family->periodRange($request->integer('year'), $request->integer('month'));
-            $q->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()]);
+            $range = [$start->toDateString(), $end->toDateString()];
+            // Gồm cả chi bằng thẻ tháng trước được tính vào tháng này (sau ngày chốt sao kê).
+            $q->where(fn ($q) => $q->whereBetween('transaction_date', $range)->orWhereBetween('report_date', $range));
         }
         $q->when($request->query('from'), fn ($q, $d) => $q->whereDate('transaction_date', '>=', $d))
             ->when($request->query('to'), fn ($q, $d) => $q->whereDate('transaction_date', '<=', $d))
             ->when($request->query('search'), fn ($q, $s) => $q->where('description', 'like', "%{$s}%"));
 
-        return $q->orderByDesc('transaction_date')->orderByDesc('id')->paginate($request->integer('per_page', 50));
+        $page = $q->orderByDesc('transaction_date')->orderByDesc('id')->paginate($request->integer('per_page', 50));
+        if ($range) {
+            // period_shift: next = chi tháng này nhưng tính vào tháng sau; prev = chi tháng trước, tính vào tháng này.
+            $page->through(fn ($t) => $t->setAttribute('period_shift', match (true) {
+                $t->report_date && $t->report_date->toDateString() > $range[1] => 'next',
+                $t->transaction_date->toDateString() < $range[0] => 'prev',
+                default => null,
+            }));
+        }
+
+        return $page;
     }
 
     public function store(Request $request, Family $family, RecurringExpenseService $recurring)

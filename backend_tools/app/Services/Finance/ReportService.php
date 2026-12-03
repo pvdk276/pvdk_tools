@@ -6,6 +6,7 @@ use App\Models\Finance\AssetContribution;
 use App\Models\Finance\Category;
 use App\Models\Finance\Family;
 use App\Models\Finance\LiabilitySchedule;
+use App\Models\Finance\PlanItem;
 use Carbon\CarbonImmutable;
 
 /**
@@ -25,7 +26,7 @@ class ReportService
 
         $netWorth = $this->netWorth($family);
         $fixedActual = $family->transactions()->spent()->whereNotNull('recurring_expense_id')
-            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
             ->selectRaw('kind, SUM(amount) as total')->groupBy('kind')->pluck('total', 'kind');
         $split = fn (string $kind, float $planned, float $actual) => [
             'fixed' => ['planned' => $budgets["{$kind}_fixed"], 'actual' => round((float) ($fixedActual[$kind] ?? 0), 2)],
@@ -83,7 +84,7 @@ class ReportService
             'expense_lines' => collect($this->budgetLines($family, 'expense', $year, $month))
                 ->filter(fn ($l) => $l['planned_amount'] > 0 || $l['actual_amount'] > 0 || $l['pending_amount'] > 0)->values()->all(),
             'unpaid_expenses' => $family->transactions()->unpaidExpense()
-                ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+                ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
                 ->with(['category:id,name', 'account:id,name,type', 'creditCard:id,card_name', 'group:id,name', 'performer:id,name'])
                 ->orderBy('transaction_date')->orderBy('id')->get(),
             'recurring' => app(RecurringExpenseService::class)->forPeriod($family, $year, $month),
@@ -101,7 +102,7 @@ class ReportService
     public function incomeExpense(Family $family, CarbonImmutable $start, CarbonImmutable $end): array
     {
         $base = fn () => $family->transactions()->spent()
-            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()]);
+            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()]);
 
         $loanCosts = (float) $family->liabilityPayments()->where('status', 'confirmed')
             ->whereBetween('payment_date', [$start->toDateString(), $end->toDateString()])
@@ -116,7 +117,7 @@ class ReportService
             ->sum('amount');
 
         $pending = (float) $family->transactions()->unpaidExpense()
-            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])->sum('amount');
+            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])->sum('amount');
 
         return [
             'pending_expense' => round($pending, 2),
@@ -199,7 +200,9 @@ class ReportService
                 }
                 $input = $family->period($y, $m)->accumulation_planned;
                 $input = $input !== null ? round((float) $input, 2) : null;
-                $saving = round((float) app(RecurringExpenseService::class)->itemsFor($family, $y, $m, kind: 'saving')->sum('amount'), 2);
+                $savingFixed = round((float) app(RecurringExpenseService::class)->itemsFor($family, $y, $m, kind: 'saving')->sum('amount'), 2);
+                $savingItems = PlanItem::totalFor($family->id, 'saving', $y, $m);
+                $saving = round($savingFixed + $savingItems, 2);
                 $computed = round($opening + $saving, 2);
                 $this->accumulationPlanCache[$cacheKey] = [
                     'planned' => $input ?? $computed,
@@ -208,6 +211,8 @@ class ReportService
                     'opening_planned' => round($opening, 2),
                     'opening_source' => $source ?? 'planned',
                     'saving_planned' => $saving,
+                    'saving_fixed_planned' => $savingFixed,
+                    'saving_items_planned' => $savingItems,
                 ];
             }
             $result = $this->accumulationPlanCache[$cacheKey];
@@ -253,7 +258,7 @@ class ReportService
     {
         $txs = $family->transactions()->where('status', 'confirmed')->where('kind', 'expense') // gồm cả chưa thanh toán
             ->whereNotNull('expense_group_id')
-            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
             ->with(['group:id,name,planned_amount', 'category:id,name', 'performer:id,name'])
             ->orderBy('transaction_date')->orderBy('id')->get();
 
@@ -293,11 +298,11 @@ class ReportService
         $ie ??= $this->incomeExpense($family, $start, $end);
         $range = [$start->toDateString(), $end->toDateString()];
         $rows = $family->transactions()->spent()->whereIn('kind', ['income', 'expense'])
-            ->whereBetween('transaction_date', $range)
+            ->whereBetween('report_date', $range)
             ->selectRaw('performed_by, kind, category_id, SUM(amount) as total, COUNT(*) as cnt')
             ->groupBy('performed_by', 'kind', 'category_id')->get();
         $pending = $family->transactions()->unpaidExpense()
-            ->whereBetween('transaction_date', $range)
+            ->whereBetween('report_date', $range)
             ->selectRaw('performed_by, SUM(amount) as total, COUNT(*) as cnt')->groupBy('performed_by')->get()
             ->keyBy(fn ($r) => (int) $r->performed_by);
         $cats = Category::whereIn('id', $rows->pluck('category_id')->filter()->unique())->pluck('name', 'id');
@@ -443,7 +448,8 @@ class ReportService
             // vay = gốc + lãi các kỳ đến hạn; tích lũy = gửi tích lũy cố định.
             'card' => $obligations->cards($family, $year, $month)['planned_total'],
             'loan' => $obligations->loans($family, $year, $month)['planned_total'],
-            'saving' => round($recurring['saving'] ?? 0, 2),
+            // Tích lũy = gửi cố định + kế hoạch lẻ của tháng (số âm = rút về, làm tăng Còn lại).
+            'saving' => round(($recurring['saving'] ?? 0) + PlanItem::totalFor($family->id, 'saving', $year, $month), 2),
         ];
     }
 
@@ -460,19 +466,19 @@ class ReportService
 
         $planned = $family->budgets()->where('finance_period_id', $period->id)->get()->keyBy('category_id');
         $actual = $family->transactions()->spent()->where('kind', $type)
-            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
             ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id');
         // Khoản chi đã nhập nhưng chưa tích "Đã thanh toán".
         $pending = $type === 'expense'
             ? $family->transactions()->unpaidExpense()
-                ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+                ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
                 ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id')
             : collect();
         $recurring = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: $type)->groupBy('category_id')
             ->map(fn ($g) => (object) ['total' => $g->sum('amount'), 'cnt' => $g->count()]);
         // Thực tế từ khoản cố định (giao dịch gắn khoản cố định) → phần còn lại là phát sinh thêm.
         $recurringActual = $family->transactions()->spent()->where('kind', $type)->whereNotNull('recurring_expense_id')
-            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
             ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id');
 
         return $family->categories()->where('type', $type)->orderBy('sort_order')->get()
@@ -631,7 +637,7 @@ class ReportService
     {
         $ie = $this->incomeExpense($family, $start, $end);
         $byCategory = $family->transactions()->spent()->where('kind', 'expense')
-            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
             ->join('categories', 'categories.id', '=', 'transactions.category_id')
             ->selectRaw('categories.name as name, SUM(transactions.amount) as total')
             ->groupBy('categories.name')->orderByDesc('total')->get()

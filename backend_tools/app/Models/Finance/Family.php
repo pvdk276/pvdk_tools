@@ -28,6 +28,7 @@ class Family extends FinanceModel
     public function categories(): HasMany { return $this->hasMany(Category::class); }
     public function budgets(): HasMany { return $this->hasMany(Budget::class); }
     public function remainingItems(): HasMany { return $this->hasMany(RemainingItem::class); }
+    public function planItems(): HasMany { return $this->hasMany(PlanItem::class); }
     public function remainingRecords(): HasMany { return $this->hasMany(RemainingRecord::class); }
     public function accounts(): HasMany { return $this->hasMany(FinancialAccount::class); }
     public function accountEntries(): HasMany { return $this->hasMany(AccountEntry::class); }

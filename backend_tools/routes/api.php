@@ -12,6 +12,7 @@ use App\Http\Controllers\Finance\LoanController;
 use App\Http\Controllers\Finance\RecurringExpenseController;
 use App\Http\Controllers\Finance\RemainingController;
 use App\Http\Controllers\Finance\PlanController;
+use App\Http\Controllers\Finance\PlanItemController;
 use App\Http\Controllers\Finance\ReportController;
 use App\Http\Controllers\Finance\StockPortfolioController;
 use App\Http\Controllers\Finance\TransactionController;
@@ -56,6 +57,10 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::get('budgets', [BudgetController::class, 'index']);
         Route::put('budgets', [BudgetController::class, 'upsert']);
         Route::post('budgets/copy-previous', [BudgetController::class, 'copyPrevious']);
+        Route::get('plan-items', [PlanItemController::class, 'index']);
+        Route::post('plan-items', [PlanItemController::class, 'store']);
+        Route::put('plan-items/{planItem}', [PlanItemController::class, 'update']);
+        Route::delete('plan-items/{planItem}', [PlanItemController::class, 'destroy']);
         Route::get('accumulation', [BudgetController::class, 'accumulation']);
         Route::put('accumulation', [BudgetController::class, 'updateAccumulation']);
 

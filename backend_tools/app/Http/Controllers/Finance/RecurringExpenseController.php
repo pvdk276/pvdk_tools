@@ -58,7 +58,11 @@ class RecurringExpenseController extends Controller
             'year' => 'required|integer|min:2000|max:2100',
             'month' => 'required|integer|min:1|max:12',
             'is_skipped' => 'sometimes|boolean',
+            'apply_forward' => 'sometimes|boolean', // áp dụng cho tháng này và các tháng tiếp theo
         ]);
+        if ($request->boolean('apply_forward')) {
+            return $this->service->updateFromMonth($recurringExpense, $data['year'], $data['month'], $data);
+        }
 
         return $this->service->updateMonth($recurringExpense, $data['year'], $data['month'], $data);
     }
@@ -116,10 +120,9 @@ class RecurringExpenseController extends Controller
     private function rules(): array
     {
         return [
-            'kind' => 'nullable|in:expense,income,card,loan,saving',
+            'kind' => 'nullable|in:expense,income,card,saving',
             'name' => 'required|string|max:150',
             'category_id' => 'nullable|integer', // bắt buộc với thu/chi (kiểm tra trong service)
-            'liability_id' => 'nullable|integer',
             'asset_id' => 'nullable|integer',
             'amount' => 'required|numeric|gt:0',
             'payment_method' => 'nullable|in:cash,bank,ewallet,credit_card,other',

@@ -12,12 +12,22 @@ class Transaction extends FinanceModel
     protected $casts = [
         'amount' => 'decimal:2',
         'transaction_date' => 'date:Y-m-d',
+        'report_date' => 'date:Y-m-d',
         'confirmed_at' => 'datetime',
         'cancelled_at' => 'datetime',
         'recurring_period' => 'date:Y-m-d',
         'paid_at' => 'datetime',
         'paid_deduct_account' => 'boolean',
     ];
+
+    protected $appends = ['next_period'];
+
+    /** Chi bằng thẻ sau ngày chốt sao kê: hiện ở tháng chi nhưng tính vào tháng sau. */
+    public function getNextPeriodAttribute(): bool
+    {
+        return $this->report_date !== null && $this->transaction_date !== null
+            && $this->report_date->toDateString() !== $this->transaction_date->toDateString();
+    }
 
     /**
      * Đã thực chi/thu: giao dịch đã xác nhận; riêng khoản chi phải được tích "Đã thanh toán" (mục 18.1).

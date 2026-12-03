@@ -14,25 +14,11 @@ class BudgetScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = context.read<AppState>();
     return DefaultTabController(
       length: 6,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Kế hoạch'),
-          actions: [
-            IconButton(
-              tooltip: 'Sao chép kế hoạch từ tháng trước',
-              icon: const Icon(Icons.content_copy_rounded),
-              onPressed: () async {
-                final r = await runAction(
-                  context,
-                  () => s.api.post(s.api.f('budgets/copy-previous'), {'year': s.year, 'month': s.monthNo}),
-                );
-                if (r != null && context.mounted) showOk(context, 'Đã sao chép ${r['copied']} dòng');
-              },
-            ),
-          ],
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(126),
             child: Column(
@@ -72,7 +58,7 @@ class BudgetScreen extends StatelessWidget {
             _BudgetTab('income'),
             _ObligationTab('card'),
             _ObligationTab('loan'),
-            _TargetTab('saving'),
+            _SavingTab(),
             _RemainingTab(),
           ],
         ),
@@ -219,22 +205,12 @@ class _BudgetTab extends StatelessWidget {
               color: color,
               actual: extraActual,
               planned: extraPlanned,
-              actions: [
-                IconButton(
-                  tooltip: 'Lập kế hoạch theo danh mục',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.edit_calendar_rounded, size: 20),
-                  onPressed: openPlan,
-                ),
-              ],
               empty: 'Chưa có kế hoạch hay phát sinh theo danh mục.',
-              footer: hidden > 0 || shown.isEmpty
-                  ? TextButton.icon(
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: Text(hidden > 0 ? 'Lập kế hoạch ($hidden danh mục chưa có)' : 'Lập kế hoạch'),
-                      onPressed: openPlan,
-                    )
-                  : null,
+              footer: TextButton.icon(
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: Text(hidden > 0 ? 'Lập kế hoạch ($hidden danh mục chưa có)' : 'Lập kế hoạch'),
+                onPressed: openPlan,
+              ),
               children: [for (final l in shown) _line(context, l)],
             ),
           ],
@@ -418,7 +394,8 @@ class _ObligationTab extends StatelessWidget {
         final extra = data['extra'];
         final extraItems = List.from(extra['items']);
         final planned = toNum(data['planned_total']);
-        final actual = toNum(data['paid_total']) + toNum(extra['total']);
+        // Thẻ: thực tế = số sao kê (chi tiêu đã quẹt); vay: thực tế = số đã trả.
+        final actual = _card ? toNum(data['actual_total']) : toNum(data['paid_total']) + toNum(extra['total']);
         return ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
@@ -428,9 +405,9 @@ class _ObligationTab extends StatelessWidget {
               color: color,
               mode: 'pay',
               hint: _card
-                  ? 'Kế hoạch = chi tiêu trên thẻ của kỳ sao kê đến hạn trả trong tháng (chi tháng này, trả tháng sau), '
-                        'cộng các khoản chi cố định trả bằng thẻ chưa chi, theo ngày chi dự kiến (sau ngày chốt sao kê → kỳ sau). '
-                        'Chi bằng thẻ ghi nợ thẻ ngay khi lưu, không trừ Còn lại lúc mua — chỉ trừ khi tích "Đã thanh toán" ở đây.'
+                  ? 'Kế hoạch = kế hoạch thẻ cố định (nút +); thẻ chưa có kế hoạch thì tự tính = chi tiêu của kỳ sao kê '
+                        'đến hạn trong tháng + khoản chi cố định trả bằng thẻ chưa chi. Thực tế = số sao kê (chi tiêu đã quẹt). '
+                        'Chi bằng thẻ không trừ Còn lại lúc mua — chỉ trừ khi tích "Đã thanh toán" (trả thẻ) ở đây.'
                   : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ. Tích "Đã thanh toán" ghi trả kỳ vay và trừ Còn lại. '
                         'Menu ⋮ của từng kỳ: lập kế hoạch trả trước thêm (xem lịch dự kiến trước khi áp dụng) hoặc xem lịch trả.',
             ),
@@ -439,8 +416,25 @@ class _ObligationTab extends StatelessWidget {
               icon: _card ? Icons.credit_card_rounded : Icons.account_balance_rounded,
               color: color,
               badge: items.isEmpty ? null : '${data['paid_count']}/${items.length}',
-              actual: items.isEmpty ? null : data['paid_total'],
+              actual: items.isEmpty ? null : (_card ? actual : data['paid_total']),
               planned: items.isEmpty ? null : planned,
+              actions: [
+                if (_card) ...[
+                  IconButton(
+                    tooltip: 'Thêm kế hoạch thẻ hàng tháng',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.add_rounded, size: 22),
+                    onPressed: () => showRecurringForm(context, kind: 'card'),
+                  ),
+                  IconButton(
+                    tooltip: 'Quản lý kế hoạch thẻ cố định',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.settings_rounded, size: 20),
+                    onPressed: () =>
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const RecurringScreen(kind: 'card'))),
+                  ),
+                ],
+              ],
               empty: _card
                   ? 'Không có kỳ thẻ nào đến hạn thanh toán trong tháng.'
                   : 'Không có kỳ vay nào đến hạn trong tháng.',
@@ -471,8 +465,10 @@ class _ObligationTab extends StatelessWidget {
   Widget _item(BuildContext context, dynamic i) {
     final cs = Theme.of(context).colorScheme;
     final paid = i['paid'] == true;
-    final outside = i['paid_outside'] == true;
-    final overdue = !paid && DateTime.parse(i['due_date']).isBefore(DateUtils.dateOnly(DateTime.now()));
+    final noCycle = i['no_cycle'] == true; // thẻ có kế hoạch nhưng tháng này không có kỳ thanh toán
+    final outside = i['paid_outside'] == true || noCycle;
+    final overdue = !paid && !noCycle && DateTime.parse(i['due_date']).isBefore(DateUtils.dateOnly(DateTime.now()));
+    final fixed = List.from(i['fixed_plan'] ?? []);
     return InkWell(
       onTap: outside ? null : () => _toggle(context, i),
       child: Padding(
@@ -498,17 +494,22 @@ class _ObligationTab extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   planMeta(context, [
-                    (
-                      overdue ? 'Quá hạn ${dateVn(i['due_date'])}' : 'Hạn ${dateVn(i['due_date'])}',
-                      overdue ? AppColors.expense : null,
-                    ),
-                    if (_card)
+                    if (noCycle)
+                      ('Không có kỳ thanh toán trong tháng', null)
+                    else
+                      (
+                        overdue ? 'Quá hạn ${dateVn(i['due_date'])}' : 'Hạn ${dateVn(i['due_date'])}',
+                        overdue ? AppColors.expense : null,
+                      ),
+                    if (_card && fixed.isNotEmpty)
+                      ('KH: ${fixed.map((f) => f['name']).join(', ')}', Theme.of(context).colorScheme.primary),
+                    if (_card && !noCycle)
                       (
                         'Kỳ ${dateVn(i['period_start']).substring(0, 5)}–${dateVn(i['statement_date']).substring(0, 5)}'
                             '${i['estimated'] == true ? ' (tạm tính)' : ''}',
                         null,
                       ),
-                    if (_card && toNum(i['planned_pending']) > 0) ...[
+                    if (_card && fixed.isEmpty && toNum(i['planned_pending']) > 0) ...[
                       ('Đã quẹt ${moneyShort(i['spent'])}', null),
                       (
                         'KH chưa chi ${moneyShort(i['planned_pending'])}'
@@ -529,16 +530,39 @@ class _ObligationTab extends StatelessWidget {
                             '${toNum(i['prepay_fee']) > 0 ? ' (phí ${moneyShort(i['prepay_fee'])})' : ''}',
                         AppColors.income,
                       ),
-                    if (outside) ('Đã trả ngoài kế hoạch', AppColors.income),
+                    if (i['paid_outside'] == true) ('Đã trả ngoài kế hoạch', AppColors.income),
+                    if (_card && paid && i['payment'] != null)
+                      ('Đã trả ${moneyShort(i['payment']['amount'])}', AppColors.income),
                   ]),
                 ],
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              money(i['payment']?['amount'] ?? i['amount'], symbol: false),
-              style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
-            ),
+            if (_card)
+              // Thẻ: Thực tế (sao kê) / Kế hoạch.
+              Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: money(i['actual'], symbol: false),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: toNum(i['actual']) > toNum(i['planned']) + 0.5 ? AppColors.expense : null,
+                      ),
+                    ),
+                    TextSpan(
+                      text: ' / ${money(i['planned'], symbol: false)}',
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+                style: const TextStyle(fontSize: 13),
+              )
+            else
+              Text(
+                money(i['payment']?['amount'] ?? i['amount'], symbol: false),
+                style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
+              ),
             if (!_card)
               PopupMenuButton<String>(
                 tooltip: 'Thêm',
@@ -857,50 +881,39 @@ class _ObligationTab extends StatelessWidget {
 
 /// Tích lũy: phía trên là khoản cố định hàng tháng (tích ✓ ghi giao dịch thật),
 /// phía dưới là các khoản thực hiện thêm trong tháng.
-class _TargetTab extends StatelessWidget {
-  const _TargetTab(this.kind);
+/// Tích lũy: thẻ tổng + kế hoạch tích lũy thêm (±) + gửi tích lũy cố định + gửi thêm ngoài kế hoạch.
+class _SavingTab extends StatelessWidget {
+  const _SavingTab();
 
-  final String kind; // card | loan | saving
-
-  static const _colors = {'card': Color(0xFFF59E0B), 'loan': Color(0xFFEF4444), 'saving': Color(0xFF8B5CF6)};
+  static const _color = Color(0xFF8B5CF6);
 
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
-    final color = _colors[kind]!;
-    final extraTitle = switch (kind) {
-      'card' => 'Thanh toán thẻ thêm',
-      'loan' => 'Trả vay thêm',
-      _ => 'Gửi tích lũy thêm',
-    };
     return AsyncView(
       load: () {
         final q = {'year': s.year, 'month': s.monthNo};
         return Future.wait([
-          s.api.get(s.api.f('recurring-expenses'), query: {...q, 'kind': kind}),
-          if (kind == 'saving') s.api.get(s.api.f('accumulation'), query: q),
+          s.api.get(s.api.f('recurring-expenses'), query: {...q, 'kind': 'saving'}),
+          s.api.get(s.api.f('accumulation'), query: q),
+          s.api.get(s.api.f('plan-items'), query: {...q, 'kind': 'saving'}),
         ]);
       },
       builder: (context, all, reload) {
         final data = all[0];
-        final acc = kind == 'saving' ? all[1] : null;
         final extra = data['extra'] ?? {'items': [], 'total': 0};
-        final planned = toNum(data['planned_total']);
-        final actual = toNum(data['paid_total']) + toNum(extra['total']);
         final items = List.from(extra['items']);
         return ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
-            if (acc != null)
-              _AccumulationCard(acc, color: color)
-            else
-              PlanSummary(planned: planned, actual: actual, color: color, mode: 'pay'),
+            _AccumulationCard(all[1], color: _color),
+            _SavingPlanItems(all[2], color: _color),
             RecurringChecklist(data),
             if (items.isNotEmpty)
               PlanSection(
-                title: extraTitle,
+                title: 'Gửi tích lũy thêm',
                 icon: Icons.add_circle_outline_rounded,
-                color: color,
+                color: _color,
                 actual: extra['total'],
                 planned: 0,
                 children: [for (final e in items) extraRow(context, e)],
@@ -908,6 +921,200 @@ class _TargetTab extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// Kế hoạch tích lũy lẻ của tháng: + gửi thêm / − rút, giảm. Cộng vào kế hoạch Tích lũy và trừ vào Còn lại kế hoạch.
+class _SavingPlanItems extends StatelessWidget {
+  const _SavingPlanItems(this.data, {required this.color});
+
+  final dynamic data;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = List.from(data['items']);
+    return PlanSection(
+      title: 'Kế hoạch tích lũy thêm',
+      icon: Icons.playlist_add_rounded,
+      color: color,
+      badge: items.isEmpty ? null : '${items.length}',
+      actions: [
+        IconButton(
+          tooltip: 'Thêm kế hoạch tích lũy',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.add_rounded, size: 22),
+          onPressed: () => _edit(context, null),
+        ),
+      ],
+      empty: 'Chưa có. Bấm + để thêm kế hoạch gửi thêm hoặc giảm (rút) tích lũy trong tháng.',
+      footer: items.isEmpty
+          ? null
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: PlanLine('Tổng kế hoạch thêm', _signed(data['total']), bold: true),
+            ),
+      children: [for (final i in items) _row(context, i)],
+    );
+  }
+
+  static String _signed(dynamic v) =>
+      '${toNum(v) > 0
+          ? '+'
+          : toNum(v) < 0
+          ? '−'
+          : ''}${money(toNum(v).abs(), symbol: false)}';
+
+  Widget _row(BuildContext context, dynamic i) {
+    final up = toNum(i['amount']) >= 0;
+    return InkWell(
+      onTap: () => _edit(context, i),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
+        child: Row(
+          children: [
+            Icon(
+              up ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+              size: 20,
+              color: up ? AppColors.income : AppColors.expense,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(i['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                  const SizedBox(height: 2),
+                  planMeta(context, [
+                    (up ? 'Gửi thêm' : 'Rút / giảm', null),
+                    if (i['asset'] != null) (i['asset']['name'], null),
+                    if ((i['note'] ?? '').toString().isNotEmpty) (i['note'], null),
+                  ]),
+                ],
+              ),
+            ),
+            Text(
+              _signed(i['amount']),
+              style: TextStyle(fontWeight: FontWeight.w800, color: up ? AppColors.income : AppColors.expense),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _edit(BuildContext context, dynamic i) async {
+    final s = context.read<AppState>();
+    List assets = [];
+    try {
+      final r = await s.api.get(s.api.f('assets'), query: {'status': 'holding'});
+      assets = List.from(r['data'] ?? []);
+    } catch (_) {}
+    if (!context.mounted) return;
+    final name = TextEditingController(text: i?['name'] ?? '');
+    final amount = TextEditingController(text: i == null ? '' : moneyInput(toNum(i['amount']).abs()));
+    final note = TextEditingController(text: i?['note'] ?? '');
+    var up = i == null || toNum(i['amount']) >= 0;
+    int? assetId = i?['asset_id'];
+    if (assetId != null && !assets.any((a) => a['id'] == assetId)) assetId = null;
+    final key = GlobalKey<FormState>();
+    final res = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(c).viewInsets.bottom + 16),
+          child: SingleChildScrollView(
+            child: Form(
+              key: key,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    i == null ? 'Thêm kế hoạch tích lũy' : 'Sửa kế hoạch tích lũy',
+                    style: Theme.of(c).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: true, icon: Icon(Icons.add_rounded), label: Text('Gửi thêm')),
+                      ButtonSegment(value: false, icon: Icon(Icons.remove_rounded), label: Text('Rút / giảm')),
+                    ],
+                    selected: {up},
+                    onSelectionChanged: (v) => set(() => up = v.first),
+                  ),
+                  TextFormField(
+                    controller: name,
+                    decoration: const InputDecoration(labelText: 'Tên khoản', prefixIcon: Icon(Icons.label_rounded)),
+                    validator: (v) => (v ?? '').trim().isEmpty ? 'Nhập tên' : null,
+                  ),
+                  MoneyField(controller: amount, label: up ? 'Số tiền gửi thêm' : 'Số tiền rút / giảm'),
+                  DropdownButtonFormField<int?>(
+                    initialValue: assetId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Tài sản (không bắt buộc)',
+                      prefixIcon: Icon(Icons.diamond_rounded),
+                    ),
+                    items: [
+                      const DropdownMenuItem<int?>(value: null, child: Text('— Không chọn —')),
+                      for (final a in assets) DropdownMenuItem<int?>(value: a['id'] as int, child: Text(a['name'])),
+                    ],
+                    onChanged: (v) => set(() => assetId = v),
+                  ),
+                  TextFormField(
+                    controller: note,
+                    decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
+                  ),
+                  const SizedBox(height: 8),
+                  InfoNote(
+                    up
+                        ? 'Tăng kế hoạch Tích lũy cuối tháng và giảm Còn lại kế hoạch.'
+                        : 'Giảm kế hoạch Tích lũy cuối tháng và tăng Còn lại kế hoạch (tiền rút về).',
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      if (i != null)
+                        TextButton.icon(
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          label: const Text('Xóa'),
+                          style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+                          onPressed: () => Navigator.pop(c, 'delete'),
+                        ),
+                      const Spacer(),
+                      FilledButton(
+                        onPressed: () => key.currentState!.validate() ? Navigator.pop(c, 'save') : null,
+                        child: const Text('Lưu'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (res == null || !context.mounted) return;
+    if (res == 'delete') {
+      await runAction(context, () => s.api.delete(s.api.f('plan-items/${i['id']}')), success: 'Đã xóa');
+      return;
+    }
+    final body = {
+      'name': name.text.trim(),
+      'amount': (parseMoney(amount.text) ?? 0) * (up ? 1 : -1),
+      'asset_id': assetId,
+      'note': note.text.trim().isEmpty ? null : note.text.trim(),
+    };
+    await runAction(
+      context,
+      () => i == null
+          ? s.api.post(s.api.f('plan-items'), {...body, 'year': s.year, 'month': s.monthNo})
+          : s.api.put(s.api.f('plan-items/${i['id']}'), body),
+      success: 'Đã lưu kế hoạch tích lũy',
     );
   }
 }
@@ -932,7 +1139,7 @@ Widget extraRow(BuildContext context, dynamic e) => Padding(
   ),
 );
 
-/// Tích lũy: thẻ tổng (Thực tế / Kế hoạch cuối tháng) + chi tiết Đầu tháng + Gửi thêm ± Biến động = Cuối tháng.
+/// Tích lũy: thẻ tổng (Thực tế / Kế hoạch cuối tháng) giống các tab khác.
 class _AccumulationCard extends StatelessWidget {
   const _AccumulationCard(this.a, {required this.color});
 
@@ -940,76 +1147,18 @@ class _AccumulationCard extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) {
-    String? m(dynamic v) => v == null ? null : money(v, symbol: false);
-    final change = toNum(a['value_change_actual']);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        PlanSummary(
-          planned: toNum(a['planned']),
-          actual: toNum(a['actual']),
-          color: color,
-          mode: 'income',
-          hint:
-              'Tích lũy cuối tháng (lũy kế). Kế hoạch = đầu tháng + gửi tích lũy cố định, hoặc số bạn sửa tay '
-              '(số sửa tay làm đầu tháng cho tháng sau). Thực tế = tổng giá trị tài sản tích lũy, trừ khi bạn nhập tay.',
-        ),
-        PlanSection(
-          title: 'Chi tiết (TT / KH)',
-          icon: Icons.diamond_rounded,
-          color: color,
-          actions: [
-            IconButton(
-              tooltip: 'Sửa kế hoạch / thực tế',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.edit_rounded, size: 20),
-              onPressed: () => editAccumulation(context, a),
-            ),
-          ],
-          children: [
-            PlanLine(
-              'Đầu tháng',
-              m(a['opening_actual']) ?? '—',
-              secondary: m(a['opening_planned']),
-              hint: switch (a['opening_source']) {
-                'planned_input' => 'KH theo KH tháng trước đã sửa',
-                'actual' => 'KH theo thực tế tháng trước',
-                _ => 'KH theo KH tháng trước',
-              },
-            ),
-            PlanLine(
-              '+ Gửi thêm',
-              m(a['contributed_actual']) ?? '—',
-              secondary: m(a['saving_planned']),
-              hint: 'KH: gửi tích lũy cố định',
-            ),
-            PlanLine(
-              '± Biến động giá trị',
-              '${change > 0 ? '+' : ''}${money(change, symbol: false)}',
-              color: change == 0 ? null : (change > 0 ? AppColors.income : AppColors.expense),
-              hint: 'Lãi/lỗ, định giá lại, bán…',
-            ),
-            PlanLine(
-              '= Cuối tháng',
-              m(a['actual']) ?? '—',
-              secondary: m(a['planned']),
-              bold: true,
-              color: color,
-              hint: [
-                if (a['planned_input'] != null) 'KH sửa tay (tự tính ${moneyShort(a['computed'])})',
-                if (a['actual_input'] != null) 'TT nhập tay (tài sản ${moneyShort(a['assets_total'])})',
-              ].join(' · ').ifEmpty(null),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-extension on String {
-  String? ifEmpty(String? other) => isEmpty ? other : this;
+  Widget build(BuildContext context) => PlanSummary(
+    planned: toNum(a['planned']),
+    actual: toNum(a['actual']),
+    color: color,
+    mode: 'income',
+    hint:
+        'Tích lũy cuối tháng (lũy kế). Kế hoạch = đầu tháng ${moneyShort(a['opening_planned'])} '
+        '+ gửi tích lũy cố định ${moneyShort(a['saving_fixed_planned'] ?? a['saving_planned'])} '
+        '± kế hoạch tích lũy thêm ${moneyShort(a['saving_items_planned'] ?? 0)}. '
+        'Thực tế = tổng giá trị tài sản tích lũy (đầu tháng ${moneyShort(a['opening_actual'])}, '
+        'gửi thêm ${moneyShort(a['contributed_actual'])}, biến động giá trị ${moneyShort(a['value_change_actual'])}).',
+  );
 }
 
 /// Còn lại: thẻ tổng (Thực tế / Kế hoạch) + cách tính kế hoạch + các mục thực tế do người dùng nhập.

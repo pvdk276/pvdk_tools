@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/format.dart';
 import '../core/icons.dart';
 import '../core/theme.dart';
+import '../screens/planning_screens.dart';
 import '../state/app_state.dart';
 import 'common.dart';
 
@@ -81,6 +82,16 @@ bool canMarkPaid(dynamic tx) =>
     (tx['kind'] == 'expense' && tx['status'] == 'confirmed') ||
     (tx['kind'] == 'income' && tx['recurring_expense_id'] != null && tx['status'] != 'cancelled');
 
+/// Chi bằng thẻ tín dụng: tự động là đã thanh toán (nợ thẻ ghi khi lưu, trả thẻ ở Kế hoạch → Thẻ), không tích tay.
+bool isCardExpense(dynamic tx) => tx['kind'] == 'expense' && tx['payment_method'] == 'credit_card';
+
+/// Ghi chú kỳ tính: chi bằng thẻ sau ngày chốt sao kê → tính vào tháng sau.
+String? periodNote(dynamic tx) => switch (tx['period_shift']) {
+  'next' => 'Tính vào tháng sau (chi sau ngày chốt sao kê)',
+  'prev' => 'Chi tháng trước, tính vào tháng này',
+  _ => tx['next_period'] == true ? 'Tính vào tháng sau (chi sau ngày chốt sao kê)' : null,
+};
+
 /// Chi: đã tích "Đã thanh toán". Thu: đã xác nhận nhận tiền.
 bool isPaid(dynamic tx) => tx['kind'] == 'income' ? tx['status'] == 'confirmed' : tx['paid_at'] != null;
 
@@ -156,10 +167,13 @@ class PaidCheckbox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: isPaid(tx) ? paidLabel(tx) : '${paidLabel(tx)} — tích để xác nhận',
-    child: Checkbox(
-      value: isPaid(tx),
-      onChanged: (_) => togglePaid(context, tx, done: done),
+    message: isCardExpense(tx)
+        ? 'Chi bằng thẻ: tự động đã thanh toán'
+        : (isPaid(tx) ? paidLabel(tx) : '${paidLabel(tx)} — tích để xác nhận'),
+    // Cùng kiểu ô tích tròn với màn Kế hoạch. Chi bằng thẻ: luôn đã thanh toán, không tích tay.
+    child: PlanCheck(
+      done: isPaid(tx),
+      onTap: isCardExpense(tx) ? null : () => togglePaid(context, tx, done: done),
     ),
   );
 }

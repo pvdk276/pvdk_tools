@@ -35,7 +35,8 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: IndexedStack(index: _index, children: _pages),
-      floatingActionButton: _index <= 2
+      // Tab Kế hoạch không có nút nổi: thêm từng mục bằng nút + trong từng phần.
+      floatingActionButton: _index <= 1
           ? FloatingActionButton(
               tooltip: 'Thêm giao dịch',
               onPressed: () =>

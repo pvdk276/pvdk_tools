@@ -208,22 +208,19 @@ class _PlanScreenState extends State<PlanScreen> {
 }
 
 /// Nhãn theo loại khoản cố định.
-const recurringKindLabels = {'expense': 'Chi', 'income': 'Thu', 'card': 'Thẻ', 'loan': 'Vay', 'saving': 'Tích lũy'};
+const recurringKindLabels = {'expense': 'Chi', 'income': 'Thu', 'card': 'Thẻ', 'saving': 'Tích lũy'};
 
-/// Thẻ / vay / tích lũy: gắn với đối tượng, tích ✓ ghi giao dịch thật.
-bool isTargetKind(String? k) => k == 'card' || k == 'loan' || k == 'saving';
+/// Gắn với đối tượng: thẻ (kế hoạch thẻ hàng tháng) / tích lũy (gửi vào tài sản). Vay theo lịch trả nợ.
+bool isTargetKind(String? k) => k == 'card' || k == 'saving';
 
 String _doneLabel(String? k) => switch (k) {
   'income' => 'Đã nhận',
-  'card' => 'Đã thanh toán thẻ',
-  'loan' => 'Đã trả',
   'saving' => 'Đã gửi',
   _ => 'Đã thanh toán',
 };
 
 String? _targetName(dynamic r) => switch (r['kind']) {
   'card' => r['credit_card']?['card_name'],
-  'loan' => r['liability']?['name'],
   'saving' => r['asset']?['name'],
   _ => null,
 };
@@ -268,8 +265,7 @@ class RecurringChecklist extends StatelessWidget {
       ],
       empty: switch (_kind) {
         'income' => 'Chưa có. Bấm ⚙ để thêm khoản thu hàng tháng (vd Lương).',
-        'card' => 'Chưa có. Bấm ⚙ để thêm khoản thanh toán thẻ hàng tháng.',
-        'loan' => 'Chưa có. Bấm ⚙ để thêm khoản trả vay hàng tháng.',
+        'card' => 'Chưa có. Bấm ⚙ để thêm kế hoạch thẻ hàng tháng.',
         'saving' => 'Chưa có. Bấm ⚙ để thêm khoản gửi tích lũy hàng tháng.',
         _ => 'Chưa có. Khi thêm khoản chi, tích "Chi cố định hàng tháng" hoặc bấm ⚙ để thêm.',
       },
@@ -379,153 +375,171 @@ class RecurringChecklist extends StatelessWidget {
     );
   }
 
-  Future<void> _toggle(BuildContext context, dynamic r) async {
-    final s = context.read<AppState>();
-    if (_income || isTargetKind(_kind)) return _toggleIncome(context, r);
-    if (r['paid'] == true) {
-      final ok = await confirm(
-        context,
-        'Bỏ đánh dấu đã thanh toán?',
-        'Hoàn lại các giao dịch được thanh toán khi tích mục này (Còn lại, số dư tài khoản). '
-            'Giao dịch con đã tích riêng giữ nguyên; khoản chi vẫn được lưu.',
-        ok: 'Bỏ đánh dấu',
-      );
-      if (!ok || !context.mounted) return;
-      await runAction(
-        context,
-        () => s.api.post(s.api.f('recurring-expenses/${r['id']}/unpay'), {'year': s.year, 'month': s.monthNo}),
-      );
-      return;
-    }
-    if (r['entered'] == true && (r['pending_count'] ?? 0) == 0) {
-      // Các giao dịch con đã thanh toán riêng: chỉ đánh dấu hoàn tất mục cha.
-      final ok = await confirm(
-        context,
-        'Hoàn tất "${r['name']}"?',
-        'Các giao dịch đã ghi nhận (${money(r['actual'])}) đều đã thanh toán. Đánh dấu khoản cố định này đã thanh toán.',
-        ok: 'Đã thanh toán',
-      );
-      if (!ok || !context.mounted) return;
-      await runAction(
-        context,
-        () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {'year': s.year, 'month': s.monthNo}),
-      );
-      return;
-    }
-    final entered = r['transaction'];
-    final many = (r['pending_count'] ?? 0) > 1;
-    final amount = TextEditingController(text: moneyInput(entered?['amount'] ?? r['amount']));
-    var date = DateTime.parse(entered?['transaction_date'] ?? r['due_date']);
-    final card = r['payment_method'] == 'credit_card';
-    final deduct = await askPaid(
+  Future<void> _toggle(BuildContext context, dynamic r) => toggleRecurring(context, r, _kind);
+}
+
+/// Tích / bỏ tích một khoản cố định của tháng (dùng chung cho màn Kế hoạch và Giao dịch).
+/// Mục cha đã có mục con: thực tế = tổng các mục con, không sửa số ở đây.
+Future<void> toggleRecurring(BuildContext context, dynamic r, String kind) async {
+  final s = context.read<AppState>();
+  if (kind == 'income' || isTargetKind(kind)) return _toggleIncome(context, r, kind);
+  if (r['paid'] == true) {
+    final ok = await confirm(
       context,
-      title: r['name'],
-      category: r['category']?['name'],
-      source: card ? (r['credit_card']?['card_name']) : (r['account']?['name']),
-      isCard: card,
-      fields: (set) => [
-        if (many)
-          InfoNote('Thanh toán ${r['pending_count']} giao dịch đang chờ của khoản này.')
-        else
-          MoneyField(controller: amount, label: 'Số tiền thực tế', icon: Icons.payments_rounded),
-        if (entered == null) DateField(label: 'Ngày chi', value: date, onChanged: (d) => set(() => date = d)),
-      ],
+      'Bỏ đánh dấu đã thanh toán?',
+      'Hoàn lại các giao dịch được thanh toán khi tích mục này (Còn lại, số dư tài khoản). '
+          'Giao dịch con đã tích riêng giữ nguyên; khoản chi vẫn được lưu.',
+      ok: 'Bỏ đánh dấu',
     );
-    if (deduct == null || !context.mounted) return;
+    if (!ok || !context.mounted) return;
     await runAction(
       context,
-      () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {
-        'year': s.year,
-        'month': s.monthNo,
-        if (!many) 'amount': parseMoney(amount.text),
-        'transaction_date': dateIso(date),
-        'deduct_account': deduct,
-      }),
-      success: 'Đã thanh toán ${r['name']}',
+      () => s.api.post(s.api.f('recurring-expenses/${r['id']}/unpay'), {'year': s.year, 'month': s.monthNo}),
     );
+    return;
   }
+  if (r['entered'] == true && (r['pending_count'] ?? 0) == 0) {
+    // Các giao dịch con đã thanh toán riêng: chỉ đánh dấu hoàn tất mục cha.
+    final ok = await confirm(
+      context,
+      'Hoàn tất "${r['name']}"?',
+      'Các giao dịch đã ghi nhận (${money(r['actual'])}) đều đã thanh toán. Đánh dấu khoản cố định này đã thanh toán.',
+      ok: 'Đã thanh toán',
+    );
+    if (!ok || !context.mounted) return;
+    await runAction(
+      context,
+      () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {'year': s.year, 'month': s.monthNo}),
+    );
+    return;
+  }
+  final entered = r['transaction'];
+  final many = (r['pending_count'] ?? 0) > 1;
+  final amount = TextEditingController(text: moneyInput(entered?['amount'] ?? r['amount']));
+  var date = DateTime.parse(entered?['transaction_date'] ?? r['due_date']);
+  final card = r['payment_method'] == 'credit_card';
+  final deduct = await askPaid(
+    context,
+    title: r['name'],
+    category: r['category']?['name'],
+    source: card ? (r['credit_card']?['card_name']) : (r['account']?['name']),
+    isCard: card,
+    fields: (set) => [
+      if (entered != null) ...[
+        // Mục cha: thực tế = tổng các mục con (sửa ở từng mục con).
+        KV(
+          'Thực tế (tổng ${r['entries_count']} mục con)',
+          money(r['actual']),
+          icon: Icons.functions_rounded,
+          bold: true,
+        ),
+        if (many) InfoNote('Thanh toán ${r['pending_count']} giao dịch đang chờ của khoản này.'),
+      ] else
+        MoneyField(controller: amount, label: 'Số tiền thực tế', icon: Icons.payments_rounded),
+      if (entered == null) DateField(label: 'Ngày chi', value: date, onChanged: (d) => set(() => date = d)),
+    ],
+  );
+  if (deduct == null || !context.mounted) return;
+  await runAction(
+    context,
+    () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {
+      'year': s.year,
+      'month': s.monthNo,
+      if (entered == null) 'amount': parseMoney(amount.text),
+      'transaction_date': dateIso(date),
+      'deduct_account': deduct,
+    }),
+    success: 'Đã thanh toán ${r['name']}',
+  );
+}
 
-  /// Thu cố định: tích "Đã nhận" → ghi nhận khoản thu (tài khoản tăng); bỏ tích → hủy khoản thu của tháng.
-  Future<void> _toggleIncome(BuildContext context, dynamic r) async {
-    final s = context.read<AppState>();
-    final period = {'year': s.year, 'month': s.monthNo};
-    if (r['paid'] == true) {
-      final ok = await confirm(
-        context,
-        'Bỏ đánh dấu ${_doneLabel(_kind).toLowerCase()}?',
-        _income
-            ? 'Bỏ xác nhận các khoản được nhận khi tích mục này (số đã ghi nhận vẫn giữ). Khoản tích riêng giữ nguyên.'
-            : 'Giao dịch "${r['name']}" của tháng này sẽ bị hủy, số dư tài khoản được hoàn lại.',
-        ok: 'Bỏ đánh dấu',
-      );
-      if (!ok || !context.mounted) return;
-      await runAction(context, () => s.api.post(s.api.f('recurring-expenses/${r['id']}/unpay'), period));
-      return;
-    }
-    if (_income && r['entered'] == true && (r['pending_count'] ?? 0) == 0) {
-      final ok = await confirm(
-        context,
-        'Hoàn tất "${r['name']}"?',
-        'Các khoản đã ghi nhận (${money(r['actual'])}) đều đã nhận. Đánh dấu khoản thu cố định này đã nhận.',
-        ok: 'Đã nhận',
-      );
-      if (!ok || !context.mounted) return;
-      await runAction(context, () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), period));
-      return;
-    }
-    final amount = TextEditingController(text: moneyInput(r['transaction']?['amount'] ?? r['amount']));
-    var date = DateTime.parse(r['transaction']?['transaction_date'] ?? r['due_date']);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          icon: Icon(kindIcon(_kind), color: _income ? AppColors.income : AppColors.expense),
-          title: Text('${_doneLabel(_kind)} ${r['name']}?'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_targetName(r) != null) KV(recurringKindLabels[_kind]!, _targetName(r)!, icon: kindIcon(_kind)),
-              if (r['account'] != null)
-                KV(
-                  _income ? 'Vào tài khoản' : 'Từ tài khoản',
-                  r['account']['name'],
-                  icon: Icons.account_balance_wallet_rounded,
-                ),
+/// Thu cố định: tích "Đã nhận" → ghi nhận khoản thu (tài khoản tăng); bỏ tích → hủy khoản thu của tháng.
+Future<void> _toggleIncome(BuildContext context, dynamic r, String kind) async {
+  final s = context.read<AppState>();
+  final period = {'year': s.year, 'month': s.monthNo};
+  if (r['paid'] == true) {
+    final ok = await confirm(
+      context,
+      'Bỏ đánh dấu ${_doneLabel(kind).toLowerCase()}?',
+      kind == 'income'
+          ? 'Bỏ xác nhận các khoản được nhận khi tích mục này (số đã ghi nhận vẫn giữ). Khoản tích riêng giữ nguyên.'
+          : 'Giao dịch "${r['name']}" của tháng này sẽ bị hủy, số dư tài khoản được hoàn lại.',
+      ok: 'Bỏ đánh dấu',
+    );
+    if (!ok || !context.mounted) return;
+    await runAction(context, () => s.api.post(s.api.f('recurring-expenses/${r['id']}/unpay'), period));
+    return;
+  }
+  if (kind == 'income' && r['entered'] == true && (r['pending_count'] ?? 0) == 0) {
+    final ok = await confirm(
+      context,
+      'Hoàn tất "${r['name']}"?',
+      'Các khoản đã ghi nhận (${money(r['actual'])}) đều đã nhận. Đánh dấu khoản thu cố định này đã nhận.',
+      ok: 'Đã nhận',
+    );
+    if (!ok || !context.mounted) return;
+    await runAction(context, () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), period));
+    return;
+  }
+  final entered = kind == 'income' && r['entered'] == true; // đã có mục con
+  final amount = TextEditingController(text: moneyInput(r['transaction']?['amount'] ?? r['amount']));
+  var date = DateTime.parse(r['transaction']?['transaction_date'] ?? r['due_date']);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        icon: Icon(kindIcon(kind), color: kind == 'income' ? AppColors.income : AppColors.expense),
+        title: Text('${_doneLabel(kind)} ${r['name']}?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_targetName(r) != null) KV(recurringKindLabels[kind]!, _targetName(r)!, icon: kindIcon(kind)),
+            if (r['account'] != null)
+              KV(
+                kind == 'income' ? 'Vào tài khoản' : 'Từ tài khoản',
+                r['account']['name'],
+                icon: Icons.account_balance_wallet_rounded,
+              ),
+            if (entered) ...[
+              // Mục cha: thực tế = tổng các mục con (sửa ở từng mục con).
+              KV(
+                'Thực tế (tổng ${r['entries_count']} mục con)',
+                money(r['actual']),
+                icon: Icons.functions_rounded,
+                bold: true,
+              ),
+              if ((r['pending_count'] ?? 0) > 0) InfoNote('Xác nhận đã nhận ${r['pending_count']} mục con đang chờ.'),
+            ] else ...[
               MoneyField(
                 controller: amount,
-                label: _income ? 'Số tiền thực nhận' : 'Số tiền thực tế',
+                label: kind == 'income' ? 'Số tiền thực nhận' : 'Số tiền thực tế',
                 icon: Icons.payments_rounded,
               ),
               DateField(
-                label: _income ? 'Ngày nhận' : 'Ngày thực hiện',
+                label: kind == 'income' ? 'Ngày nhận' : 'Ngày thực hiện',
                 value: date,
                 onChanged: (d) => set(() => date = d),
               ),
-              if (_kind == 'loan')
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: InfoNote('Lãi, phí lấy theo kỳ chưa trả gần nhất của lịch vay; phần còn lại trừ vào gốc.'),
-                ),
             ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(_doneLabel(_kind))),
           ],
         ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(_doneLabel(kind))),
+        ],
       ),
-    );
-    if (ok != true || !context.mounted) return;
-    await runAction(
-      context,
-      () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {
-        ...period,
-        'amount': parseMoney(amount.text),
-        'transaction_date': dateIso(date),
-      }),
-      success: '${_doneLabel(_kind)} ${r['name']}',
-    );
-  }
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  await runAction(
+    context,
+    () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {
+      ...period,
+      if (!entered) 'amount': parseMoney(amount.text),
+      if (!entered) 'transaction_date': dateIso(date),
+    }),
+    success: '${_doneLabel(kind)} ${r['name']}',
+  );
 }
 
 /// Bỏ qua / khôi phục một khoản kế hoạch trong tháng đang xem (các tháng khác giữ nguyên).
@@ -572,7 +586,8 @@ Future<void> _editMonth(BuildContext context, dynamic r, bool isPast) async {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Chỉ áp dụng cho tháng này; cài đặt chung và các tháng khác giữ nguyên.',
+                '"Lưu tháng này": chỉ sửa riêng tháng ${s.monthNo}. '
+                '"Áp dụng các tháng sau": sửa từ tháng ${s.monthNo} trở đi, các tháng trước giữ nguyên.',
                 style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 12),
@@ -612,7 +627,9 @@ Future<void> _editMonth(BuildContext context, dynamic r, bool isPast) async {
           if (canReset)
             TextButton(onPressed: () => Navigator.pop(ctx, 'reset'), child: const Text('Theo cài đặt chung')),
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Huỷ')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('Lưu')),
+          OutlinedButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('Lưu tháng này')),
+          if (!skipped)
+            FilledButton(onPressed: () => Navigator.pop(ctx, 'forward'), child: const Text('Áp dụng các tháng sau')),
         ],
       ),
     ),
@@ -631,6 +648,7 @@ Future<void> _editMonth(BuildContext context, dynamic r, bool isPast) async {
     () => s.api.put(s.api.f('recurring-expenses/${r['id']}/month'), {
       ...period,
       'is_skipped': skipped,
+      if (action == 'forward') 'apply_forward': true,
       if (!skipped) ...{
         'name': name.text.trim(),
         'amount': parseMoney(amount.text),
@@ -638,7 +656,9 @@ Future<void> _editMonth(BuildContext context, dynamic r, bool isPast) async {
         'note': note.text.trim().isEmpty ? null : note.text.trim(),
       },
     }),
-    success: 'Đã lưu riêng tháng ${s.monthNo}/${s.year}',
+    success: action == 'forward'
+        ? 'Đã áp dụng từ tháng ${s.monthNo}/${s.year} trở đi'
+        : 'Đã lưu riêng tháng ${s.monthNo}/${s.year}',
   );
 }
 
@@ -796,9 +816,8 @@ class _RecurringFormState extends State<_RecurringForm> {
   late String _method = widget.existing?['payment_method'] ?? 'bank';
   late int? _accountId = widget.existing?['financial_account_id'];
   late int? _cardId = widget.existing?['credit_card_id'];
-  late int? _loanId = widget.existing?['liability_id'];
   late int? _assetId = widget.existing?['asset_id'];
-  List _loans = [], _assets = [];
+  List _assets = [];
   late int _day = widget.existing?['day_of_month'] ?? DateTime.now().day;
   late DateTime _start;
   DateTime? _end;
@@ -829,7 +848,6 @@ class _RecurringFormState extends State<_RecurringForm> {
           api.get(api.f('categories'), query: {'type': widget.kind}),
           api.get(api.f('accounts')),
           api.get(api.f('credit-cards')),
-          widget.kind == 'loan' ? api.get(api.f('loans')) : Future.value([]),
           widget.kind == 'saving' ? api.get(api.f('assets'), query: {'status': 'holding'}) : Future.value({'data': []}),
         ])
         .then((r) {
@@ -838,8 +856,7 @@ class _RecurringFormState extends State<_RecurringForm> {
             _cats = r[0] as List;
             _accounts = r[1] as List;
             _cards = r[2] as List;
-            _loans = List.from(r[3] as List).where((l) => l['status'] != 'settled' && l['status'] != 'closed').toList();
-            _assets = List.from((r[4] as Map)['data']);
+            _assets = List.from((r[3] as Map)['data']);
             _accountId ??= _accounts.isNotEmpty ? _accounts.first['id'] : null;
             _cardId ??= _cards.isNotEmpty ? _cards.first['id'] : null;
             _loaded = true;
@@ -860,7 +877,6 @@ class _RecurringFormState extends State<_RecurringForm> {
       'payment_method': _target ? 'bank' : _method,
       'financial_account_id': !_target && (_method == 'credit_card' || _method == 'other') ? null : _accountId,
       'credit_card_id': (_target ? widget.kind == 'card' : _method == 'credit_card') ? _cardId : null,
-      if (widget.kind == 'loan') 'liability_id': _loanId,
       if (widget.kind == 'saving') 'asset_id': _assetId,
       'day_of_month': _day,
       'note': _note.text.trim().isEmpty ? null : _note.text.trim(),
@@ -880,39 +896,33 @@ class _RecurringFormState extends State<_RecurringForm> {
     if (r != null && mounted) Navigator.pop(context);
   }
 
-  /// Đối tượng của khoản cố định: thẻ / khoản vay / tài sản tích lũy.
+  /// Đối tượng: thẻ (kế hoạch thẻ) hoặc tài sản nhận tiền (tích lũy).
   Widget _targetField() {
-    final (List list, int? value, String label, IconData icon, String Function(dynamic) name) = switch (widget.kind) {
-      'card' => (_cards, _cardId, 'Thẻ tín dụng', Icons.credit_card_rounded, (c) => c['card_name']),
-      'loan' => (_loans, _loanId, 'Khoản vay', Icons.account_balance_rounded, (l) => l['name']),
-      _ => (_assets, _assetId, 'Tài sản tích lũy (gửi vào)', Icons.savings_rounded, (a) => a['name']),
-    };
+    if (widget.kind == 'card') {
+      return DropdownButtonFormField<int>(
+        initialValue: _cards.any((e) => e['id'] == _cardId) ? _cardId : null,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: 'Thẻ tín dụng',
+          prefixIcon: const Icon(Icons.credit_card_rounded),
+          helperText: _cards.isEmpty ? 'Chưa có — thêm thẻ ở mục Ví & Nợ trước' : null,
+        ),
+        items: [for (final e in _cards) DropdownMenuItem(value: e['id'] as int, child: Text(e['card_name']))],
+        onChanged: (v) => setState(() => _cardId = v),
+        validator: (v) => v == null ? 'Chọn thẻ tín dụng' : null,
+      );
+    }
     return DropdownButtonFormField<int>(
-      initialValue: list.any((e) => e['id'] == value) ? value : null,
+      initialValue: _assets.any((e) => e['id'] == _assetId) ? _assetId : null,
       isExpanded: true,
       decoration: InputDecoration(
-        labelText: label,
-        prefixIcon: Icon(icon),
-        helperText: list.isEmpty
-            ? 'Chưa có — thêm ở mục ${widget.kind == 'card'
-                  ? 'Thẻ'
-                  : widget.kind == 'loan'
-                  ? 'Vay'
-                  : 'Tài sản'} trước'
-            : null,
+        labelText: 'Tài sản tích lũy (gửi vào)',
+        prefixIcon: const Icon(Icons.savings_rounded),
+        helperText: _assets.isEmpty ? 'Chưa có — thêm ở mục Tài sản trước' : null,
       ),
-      items: [for (final e in list) DropdownMenuItem(value: e['id'] as int, child: Text(name(e)))],
-      onChanged: (v) => setState(() {
-        switch (widget.kind) {
-          case 'card':
-            _cardId = v;
-          case 'loan':
-            _loanId = v;
-          default:
-            _assetId = v;
-        }
-      }),
-      validator: (v) => v == null ? 'Chọn ${label.toLowerCase()}' : null,
+      items: [for (final e in _assets) DropdownMenuItem(value: e['id'] as int, child: Text(e['name']))],
+      onChanged: (v) => setState(() => _assetId = v),
+      validator: (v) => v == null ? 'Chọn tài sản tích lũy' : null,
     );
   }
 
@@ -971,8 +981,7 @@ class _RecurringFormState extends State<_RecurringForm> {
                     decoration: InputDecoration(
                       labelText: switch (widget.kind) {
                         'income' => 'Tên (vd: Lương, Cho thuê nhà)',
-                        'card' => 'Tên (vd: Thanh toán thẻ Visa)',
-                        'loan' => 'Tên (vd: Trả góp nhà)',
+                        'card' => 'Tên (vd: Chi tiêu thẻ Visa)',
                         'saving' => 'Tên (vd: Gửi tiết kiệm hàng tháng)',
                         _ => 'Tên (vd: Internet, Học phí)',
                       },
@@ -1094,7 +1103,7 @@ class _RecurringFormState extends State<_RecurringForm> {
                       onChanged: (v) => setState(() => _cardId = v),
                       validator: (v) => v == null ? 'Chọn thẻ' : null,
                     )
-                  else
+                  else if (widget.kind != 'card')
                     DropdownButtonFormField<int>(
                       initialValue: _accounts.any((a) => a['id'] == _accountId) ? _accountId : null,
                       decoration: InputDecoration(
@@ -1115,8 +1124,9 @@ class _RecurringFormState extends State<_RecurringForm> {
                   InfoNote(switch (widget.kind) {
                     'income' =>
                       'Số tiền được cộng vào Kế hoạch thu mỗi tháng. Mỗi tháng tích ✓ khi đã nhận để ghi nhận Thực tế.',
-                    'card' => 'Kế hoạch thanh toán thẻ mỗi tháng. Tích ✓ sẽ ghi thanh toán thẻ thật (trừ tài khoản, giảm dư nợ thẻ).',
-                    'loan' => 'Kế hoạch trả vay mỗi tháng. Tích ✓ sẽ ghi trả kỳ vay thật theo lịch (trừ tài khoản, giảm dư nợ).',
+                    'card' =>
+                      'Kế hoạch thẻ mỗi tháng: thay cho số tự tính từ sao kê. Thực tế = số sao kê (chi tiêu đã quẹt). '
+                          'Tích "Đã thanh toán" ở tab Thẻ khi trả thẻ.',
                     'saving' =>
                       'Kế hoạch gửi tích lũy mỗi tháng. Tích ✓ sẽ chuyển tiền từ tài khoản vào tài sản tích lũy.',
                     _ =>

@@ -41,7 +41,7 @@ class TransactionService
         $deductRemaining = (bool) ($data['deduct_remaining'] ?? true);
         unset($data['paid'], $data['deduct_account'], $data['deduct_remaining']);
 
-        $data = $this->normalize($family, $data);
+        $data = $this->withReportPeriod($family, $this->normalize($family, $data));
         $warnings = $this->duplicateWarnings($family, $data);
 
         $tx = DB::transaction(function () use ($family, $data, $pay, $deductAccount, $deductRemaining) {
@@ -51,8 +51,8 @@ class TransactionService
                     $this->post($tx);
                 } else {
                     $this->syncCardCharge($tx); // chi bằng thẻ: ghi nợ thẻ ngay khi lưu
-                    if ($pay) {
-                        $this->pay($tx, $deductAccount, $deductRemaining);
+                    if ($pay || $tx->payment_method === 'credit_card') {
+                        $this->pay($tx, $deductAccount, $deductRemaining); // chi bằng thẻ: tự động đã thanh toán
                     }
                 }
             }
@@ -103,9 +103,12 @@ class TransactionService
         if (! $tx->paid_at) {
             return $tx;
         }
+        if ($tx->payment_method === 'credit_card') {
+            throw ValidationException::withMessages(['status' => 'Chi bằng thẻ tín dụng luôn tính là đã thanh toán (trả thẻ ở Kế hoạch → Thẻ).']);
+        }
 
         return DB::transaction(function () use ($tx) {
-            $this->ledger->voidFor($tx); // chi bằng thẻ: nợ thẻ vẫn giữ (đã quẹt thẻ)
+            $this->ledger->voidFor($tx);
             $tx->update(['paid_at' => null, 'paid_deduct_account' => false, 'paid_remaining_item_id' => null]);
 
             return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
@@ -119,7 +122,9 @@ class TransactionService
         }
 
         unset($data['paid'], $data['deduct_account'], $data['deduct_remaining']);
-        $unpaidExpense = $tx->status === 'confirmed' && $tx->kind === 'expense' && ! $tx->paid_at;
+        // Chi chưa thanh toán, hoặc chi bằng thẻ (tự đã thanh toán, chưa trừ tiền) → sửa được đầy đủ.
+        $unpaidExpense = $tx->status === 'confirmed' && $tx->kind === 'expense'
+            && (! $tx->paid_at || $tx->payment_method === 'credit_card');
 
         if ($tx->status === 'confirmed' && ! $unpaidExpense) {
             // Giao dịch đã thực chi/thu chỉ cho sửa thông tin mô tả; thay đổi tiền/tài khoản phải hủy và tạo lại.
@@ -150,21 +155,30 @@ class TransactionService
             'payment_method', 'financial_account_id', 'to_account_id', 'credit_card_id', 'reference_no', 'note',
             'expense_group_id', 'recurring_expense_id',
         ]), ['recurring_period' => $tx->recurring_period?->toDateString()], $data, ['status' => $tx->status]);
-        if (array_key_exists('transaction_date', $data) && ! array_key_exists('recurring_period', $data)) {
-            $merged['recurring_period'] = null; // đổi ngày → tháng của khoản cha theo ngày mới
+        if ((array_key_exists('transaction_date', $data) || $tx->next_period) && ! array_key_exists('recurring_period', $data)) {
+            // Đổi ngày, hoặc trước đây tính vào tháng sau (thẻ) → tháng của khoản cha tính lại theo ngày/kỳ sao kê mới.
+            $merged['recurring_period'] = null;
         }
         $merged['transaction_date'] = (string) ($data['transaction_date'] ?? $tx->transaction_date->toDateString());
         if ($unpaidExpense) {
             $merged['kind'] = 'expense'; // khoản chi chưa thanh toán không đổi loại
         }
-        $normalized = $this->normalize($tx->family, $merged);
+        $normalized = $this->withReportPeriod($tx->family, $this->normalize($tx->family, $merged));
         if ($unpaidExpense) {
             $normalized['confirmed_at'] = $tx->confirmed_at;
         }
         DB::transaction(function () use ($tx, $normalized, $unpaidExpense) {
+            $wasCard = $tx->payment_method === 'credit_card';
             $tx->update($normalized);
             if ($unpaidExpense) {
-                $this->syncCardCharge($tx->fresh()); // đổi số tiền/ngày/thẻ/phương thức → nợ thẻ khớp lại
+                $fresh = $tx->fresh();
+                $this->syncCardCharge($fresh); // đổi số tiền/ngày/thẻ/phương thức → nợ thẻ khớp lại
+                if ($fresh->payment_method === 'credit_card' && ! $fresh->paid_at) {
+                    $this->pay($fresh);
+                } elseif ($wasCard && $fresh->payment_method !== 'credit_card' && $fresh->paid_at) {
+                    // Đổi từ thẻ sang tiền/tài khoản: chờ tích "Đã thanh toán" như khoản chi thường.
+                    $fresh->update(['paid_at' => null, 'paid_deduct_account' => false, 'paid_remaining_item_id' => null]);
+                }
             }
         });
 
@@ -183,6 +197,9 @@ class TransactionService
                 $this->post($tx); // khoản chi: chỉ lưu, chờ tích "Đã thanh toán"
             } else {
                 $this->syncCardCharge($tx);
+                if ($tx->payment_method === 'credit_card' && ! $tx->paid_at) {
+                    $this->pay($tx);
+                }
             }
 
             return $tx->fresh();
@@ -264,6 +281,40 @@ class TransactionService
         if ($want) {
             $this->postCardCharge($tx, (float) $tx->amount, $tx->transaction_date->toDateString());
         }
+    }
+
+    /**
+     * Gắn ngày tính báo cáo; chi bằng thẻ có sao kê tháng sau (chi sau ngày chốt) → tính vào khoản cha của tháng sau.
+     */
+    private function withReportPeriod(Family $family, array $data): array
+    {
+        $data['report_date'] = self::reportDate($family, $data);
+        if (! empty($data['recurring_expense_id']) && $data['report_date'] !== CarbonImmutable::parse($data['transaction_date'])->toDateString()) {
+            [$y, $m] = $family->periodOf(CarbonImmutable::parse($data['report_date']));
+            $data['recurring_period'] = RecurringExpense::periodKey($y, $m);
+        }
+
+        return $data;
+    }
+
+    /**
+     * Ngày tính vào báo cáo tháng: thường = ngày giao dịch.
+     * Chi bằng thẻ sau ngày chốt sao kê của tháng (theo lịch) → tính vào tháng tài chính kế tiếp (ngày đầu tháng đó).
+     */
+    public static function reportDate(Family $family, array $data): string
+    {
+        $date = CarbonImmutable::parse($data['transaction_date'])->startOfDay();
+        if (($data['kind'] ?? null) !== 'expense' || ($data['payment_method'] ?? null) !== 'credit_card'
+            || empty($data['credit_card_id']) || ! ($card = CreditCard::find($data['credit_card_id']))) {
+            return $date->toDateString();
+        }
+        if ($date->lessThanOrEqualTo($card->statementDateIn($date->year, $date->month))) {
+            return $date->toDateString();
+        }
+        [$y, $m] = $family->periodOf($date);
+        $next = CarbonImmutable::create($y, $m, 1)->addMonth();
+
+        return $family->periodRange($next->year, $next->month)[0]->toDateString();
     }
 
     private function postCardCharge(Transaction $tx, float $amount, string $date): void

@@ -71,11 +71,13 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
 
   bool get _isEdit => widget.existing != null;
 
-  /// Đã thực chi/thu thì khóa số tiền/tài khoản. Khoản chi chưa tích "Đã thanh toán" vẫn sửa được.
+  /// Đã thực chi/thu thì khóa số tiền/tài khoản. Khoản chi chưa tích "Đã thanh toán" vẫn sửa được;
+  /// chi bằng thẻ (tự đã thanh toán, chưa trừ tiền) cũng sửa được.
   bool get _locked =>
       _isEdit &&
       widget.existing['status'] == 'confirmed' &&
-      (widget.existing['kind'] != 'expense' || widget.existing['paid_at'] != null);
+      (widget.existing['kind'] != 'expense' ||
+          (widget.existing['paid_at'] != null && widget.existing['payment_method'] != 'credit_card'));
 
   Color get _color => switch (_kind) {
     'income' => AppColors.income,
@@ -418,6 +420,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         labelText: _kind == 'income' ? 'Thuộc khoản thu cố định' : 'Thuộc khoản chi cố định',
         helperText: _parentId == null
             ? null
+            : _kind == 'expense' && _method == 'credit_card'
+            ? 'Chi bằng thẻ: tự động đã thanh toán. Chi sau ngày chốt sao kê → tính vào khoản cha của tháng sau'
             : 'Chỉ ghi nhận số thực tế; tích "${_kind == 'income' ? 'Đã nhận' : 'Đã thanh toán'}" để xác nhận',
         prefixIcon: Icon(Icons.account_tree_rounded, color: cs.primary),
       ),
