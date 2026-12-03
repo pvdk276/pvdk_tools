@@ -726,8 +726,15 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                   _periodChanged();
                 },
                 validator: (v) => v == null ? 'Chọn thẻ' : null,
-              )
-      else if (_method != 'other')
+              ),
+      if (_method == 'credit_card' && _kind == 'expense' && _loaded && _nextPeriod)
+        InfoNote(
+          'Chi sau ngày chốt sao kê → tính vào tháng '
+          '${_reportPeriod.month.toString().padLeft(2, '0')}/${_reportPeriod.year}, '
+          'không tính vào tổng chi tháng này.',
+          warning: true,
+        )
+      else if (_method != 'other' && _method != 'credit_card')
         _accountDropdown(
           'Tài khoản',
           _accountId,

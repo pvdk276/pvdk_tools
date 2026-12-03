@@ -542,6 +542,12 @@ class _ParentRowState extends State<_ParentRow> {
                     '${dateVn(t['transaction_date']).substring(0, 5)} · ${paidLabel(t)}',
                     style: TextStyle(fontSize: 11, color: paid ? AppColors.income : cs.onSurfaceVariant),
                   ),
+                  // Mục con của tháng này nhưng chi ở tháng trước (thẻ, sau ngày chốt sao kê).
+                  if (t['next_period'] == true)
+                    Text(
+                      'Chi thẻ sau ngày chốt sao kê tháng trước → tính vào tháng này',
+                      style: TextStyle(fontSize: 11, color: cs.primary),
+                    ),
                 ],
               ),
             ),
