@@ -70,7 +70,7 @@ class SettingsScreen extends StatelessWidget {
             _tile(
               Icons.event_repeat_rounded,
               const Color(0xFF8B5CF6),
-              'Ngày bắt đầu tháng',
+              'Ngày bắt đầu tháng tài chính',
               'Ngày ${s.monthStartDay}',
               () => _editStartDay(context, s),
             ),
@@ -126,7 +126,7 @@ Future<void> _editStartDay(BuildContext context, AppState s) async {
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (c, set) => AlertDialog(
-        title: const Text('Ngày bắt đầu tháng'),
+        title: const Text('Ngày bắt đầu tháng tài chính'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -143,8 +143,8 @@ Future<void> _editStartDay(BuildContext context, AppState s) async {
               day == 1
                   ? 'Tháng 1 = 01/01 – 31/01 (theo tháng dương lịch).'
                   : day <= 29
-                  ? 'Tháng 1 = $day/01 – ${day - 1}/02. Tháng được đặt tên theo tháng bắt đầu.'
-                  : 'Tháng 1 bắt đầu $day/01, kết thúc trước ngày bắt đầu tháng 2. Tháng được đặt tên theo tháng bắt đầu.',
+                  ? 'Tháng tài chính 1 = $day/01 – ${day - 1}/02. Tháng được đặt tên theo tháng bắt đầu.'
+                  : 'Tháng tài chính 1 bắt đầu $day/01, kết thúc trước ngày bắt đầu tháng 2. Tháng được đặt tên theo tháng bắt đầu.',
             ),
             const InfoNote(
               'Áp dụng cho thu chi, kế hoạch, còn lại, dòng tiền và báo cáo của cả gia đình, kể cả dữ liệu cũ. '
@@ -163,7 +163,7 @@ Future<void> _editStartDay(BuildContext context, AppState s) async {
   if (ok != true || !context.mounted) return;
   try {
     await s.updateFamily({'month_start_day': day});
-    if (context.mounted) showOk(context, 'Đã cập nhật ngày bắt đầu tháng');
+    if (context.mounted) showOk(context, 'Đã cập nhật ngày bắt đầu tháng tài chính');
   } catch (e) {
     if (context.mounted) showError(context, e);
   }

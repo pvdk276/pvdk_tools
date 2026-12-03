@@ -299,7 +299,7 @@ class TransactionService
 
     /**
      * Ngày tính vào báo cáo tháng: thường = ngày giao dịch.
-     * Chi bằng thẻ sau ngày chốt sao kê của tháng (theo lịch) → tính vào tháng tài chính kế tiếp (ngày đầu tháng đó).
+     * Chi bằng thẻ sau ngày chốt sao kê trong tháng tài chính → tính vào tháng tài chính kế tiếp (ngày đầu tháng đó).
      */
     public static function reportDate(Family $family, array $data): string
     {
@@ -308,13 +308,15 @@ class TransactionService
             || empty($data['credit_card_id']) || ! ($card = CreditCard::find($data['credit_card_id']))) {
             return $date->toDateString();
         }
-        if ($date->lessThanOrEqualTo($card->statementDateIn($date->year, $date->month))) {
+        // Tháng tài chính (theo ngày bắt đầu tháng trong cài đặt): khoản chi thuộc tháng chứa ngày chốt sao kê
+        // của kỳ thẻ. Ngày chốt nằm ở tháng sau (chi sau ngày chốt trong tháng) → tính vào đầu tháng sau.
+        $own = $family->periodOf($date);
+        [$y, $m] = $family->periodOf($card->statementDateFor($date));
+        if ([$y, $m] === $own) {
             return $date->toDateString();
         }
-        [$y, $m] = $family->periodOf($date);
-        $next = CarbonImmutable::create($y, $m, 1)->addMonth();
 
-        return $family->periodRange($next->year, $next->month)[0]->toDateString();
+        return $family->periodRange($y, $m)[0]->toDateString();
     }
 
     private function postCardCharge(Transaction $tx, float $amount, string $date): void

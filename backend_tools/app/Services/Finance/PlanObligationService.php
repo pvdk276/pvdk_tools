@@ -134,7 +134,7 @@ class PlanObligationService
             return []; // kỳ đã chốt
         }
         $from = $prevClose->addDay();
-        // Các tháng (kỳ gia đình) giao với kỳ sao kê.
+        // Các tháng tài chính giao với kỳ sao kê.
         $periods = [];
         foreach ([...range(0, (int) $from->diffInDays($close), 7), (int) $from->diffInDays($close)] as $offset) {
             $p = $family->periodOf($from->addDays($offset));

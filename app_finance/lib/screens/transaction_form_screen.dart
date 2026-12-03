@@ -169,9 +169,17 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     if (_kind != 'expense' || _method != 'credit_card') return base;
     final card = _cards.firstWhere((c) => c['id'] == _cardId, orElse: () => null);
     if (card == null) return base;
-    final days = DateTime(_date.year, _date.month + 1, 0).day;
-    final close = (card['statement_day'] as int).clamp(1, days);
-    return _date.day > close ? DateTime(base.year, base.month + 1) : base;
+    // Ngày chốt của kỳ thẻ chứa ngày chi; giao dịch thuộc tháng tài chính chứa ngày chốt đó.
+    DateTime closeIn(int y, int m) {
+      final days = DateTime(y, m + 1, 0).day;
+      return DateTime(y, m, (card['statement_day'] as int).clamp(1, days));
+    }
+
+    final d = DateTime(_date.year, _date.month, _date.day);
+    var close = closeIn(d.year, d.month);
+    if (d.isAfter(close)) close = closeIn(d.year, d.month + 1);
+    final p = s.periodOf(close);
+    return p.isAfter(base) ? p : base;
   }
 
   bool get _nextPeriod => _reportPeriod != context.read<AppState>().periodOf(_date);
