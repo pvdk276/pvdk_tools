@@ -7,6 +7,7 @@ use App\Models\Finance\CreditCard;
 use App\Models\Finance\Family;
 use App\Models\Finance\Liability;
 use App\Models\Finance\LiabilitySchedule;
+use App\Services\Finance\LoanService;
 use App\Services\Finance\PlanObligationService;
 use App\Services\Finance\ReportService;
 use Illuminate\Http\Request;
@@ -76,6 +77,23 @@ class PlanController extends Controller
         $this->service->unpayLoan($schedule, $p['year'], $p['month']);
 
         return response()->noContent();
+    }
+
+    /** Kế hoạch trả trước ở một kỳ vay → lịch xem trước (áp dụng ở màn xem trước). */
+    public function prepayPlan(Request $request, Family $family, Liability $liability, LiabilitySchedule $schedule, LoanService $loans)
+    {
+        $data = $request->validate([
+            'extra_principal' => 'required|numeric|gt:0',
+            'fee_amount' => 'nullable|numeric|min:0',
+            'mode' => 'required|in:reduce_payment,reduce_term',
+        ]);
+
+        return response()->json($loans->planPrepay($liability, $schedule, $data), 201);
+    }
+
+    public function cancelPrepayPlan(Family $family, Liability $liability, LiabilitySchedule $schedule, LoanService $loans)
+    {
+        return $loans->cancelPrepayPlan($liability, $schedule);
     }
 
     private function period(Request $request): array

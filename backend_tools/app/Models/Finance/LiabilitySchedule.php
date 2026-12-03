@@ -15,6 +15,8 @@ class LiabilitySchedule extends FinanceModel
         'planned_interest' => 'decimal:2',
         'planned_fee' => 'decimal:2',
         'planned_total' => 'decimal:2',
+        'prepay_principal' => 'decimal:2',
+        'prepay_fee' => 'decimal:2',
         'actual_principal' => 'decimal:2',
         'actual_interest' => 'decimal:2',
         'actual_fee' => 'decimal:2',

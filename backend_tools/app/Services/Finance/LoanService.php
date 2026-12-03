@@ -165,6 +165,9 @@ class LoanService
         if ($future->contains('is_manual', true)) {
             $warnings[] = 'Có kỳ tương lai đã chỉnh sửa thủ công; các giá trị này sẽ bị tính lại.';
         }
+        if ($future->contains(fn (LiabilitySchedule $r) => (float) $r->prepay_principal > 0)) {
+            $warnings[] = 'Có kế hoạch trả trước ở kỳ tương lai; lịch mới sẽ không còn khoản trả trước này.';
+        }
         if ($kept->contains('status', 'partial')) {
             $warnings[] = 'Có kỳ đang thanh toán một phần; kỳ này được giữ nguyên, không bị ghi đè.';
         }
@@ -217,7 +220,7 @@ class LoanService
         $version = DB::transaction(function () use ($loan, $kept, $newRows, $data, $method, $params, $current) {
             $keptRows = $kept->map(fn (LiabilitySchedule $r) => $r->only([
                 'period_no', 'due_date', 'interest_days', 'applied_rate', 'opening_principal', 'planned_principal', 'planned_interest',
-                'planned_fee', 'planned_total', 'actual_principal', 'actual_interest', 'actual_fee', 'paid_date',
+                'planned_fee', 'planned_total', 'prepay_principal', 'prepay_fee', 'actual_principal', 'actual_interest', 'actual_fee', 'paid_date',
                 'closing_principal', 'status', 'is_manual', 'note',
             ]))->map(fn ($r) => array_merge($r, [
                 'due_date' => $r['due_date']->toDateString(),
@@ -298,7 +301,7 @@ class LoanService
         $version = DB::transaction(function () use ($loan, $kept, $newRows, $bankOfficial, $reason, $current) {
             $keptRows = $kept->map(fn ($r) => collect($r->getAttributes())
                 ->only(['period_no', 'due_date', 'interest_days', 'applied_rate', 'opening_principal', 'planned_principal',
-                    'planned_interest', 'planned_fee', 'planned_total', 'actual_principal', 'actual_interest',
+                    'planned_interest', 'planned_fee', 'planned_total', 'prepay_principal', 'prepay_fee', 'actual_principal', 'actual_interest',
                     'actual_fee', 'paid_date', 'closing_principal', 'status', 'is_manual', 'note'])->all())
                 ->values()->all();
 
@@ -540,7 +543,7 @@ class LoanService
             $kept = $rows->where('period_no', '<', $next)->whereIn('status', ['paid', 'partial'])
                 ->map(fn (LiabilitySchedule $r) => collect($r->getAttributes())->only(['period_no', 'due_date', 'interest_days',
                     'applied_rate', 'opening_principal', 'planned_principal', 'planned_interest', 'planned_fee', 'planned_total',
-                    'actual_principal', 'actual_interest', 'actual_fee', 'paid_date', 'closing_principal', 'status', 'is_manual',
+                    'prepay_principal', 'prepay_fee', 'actual_principal', 'actual_interest', 'actual_fee', 'paid_date', 'closing_principal', 'status', 'is_manual',
                     'note'])->all())->values()->all();
 
             // Dư nợ gốc theo ngân hàng đã gồm các lần trả đã ghi trên app → cộng lại để dư nợ trên app khớp ngân hàng.
@@ -663,7 +666,170 @@ class LoanService
         });
     }
 
+    /**
+     * Kế hoạch trả nợ trước hạn ở một kỳ: kỳ đó trả gốc + lãi của tháng + gốc trả thêm (+ phí trả trước),
+     * các kỳ sau tính lại từ dư nợ mới (giảm tiền hàng tháng hoặc rút ngắn kỳ hạn).
+     * Tạo lịch xem trước; áp dụng xong thì kế hoạch các tháng phản ánh lịch mới. Tiền chỉ bị trừ khi tích "Đã thanh toán".
+     */
+    public function planPrepay(Liability $loan, LiabilitySchedule $row, array $data): array
+    {
+        $current = $loan->appliedVersion()->firstOrFail();
+        if ($row->schedule_version_id !== $current->id || $row->isLocked()) {
+            throw ValidationException::withMessages(['schedule' => 'Chỉ lập kế hoạch trả trước cho kỳ chưa thanh toán của lịch đang áp dụng.']);
+        }
+        if ((float) $row->prepay_principal > 0) {
+            throw ValidationException::withMessages(['schedule' => 'Kỳ này đã có kế hoạch trả trước. Hãy hủy kế hoạch cũ trước.']);
+        }
+        if ($loan->repayment_method === 'custom') {
+            throw ValidationException::withMessages(['schedule' => 'Lịch tùy chỉnh không tự tính lại được: hãy nhập lại lịch trả nợ.']);
+        }
+        $rows = $current->rows()->get();
+        $later = $rows->where('period_no', '>', $row->period_no)->values();
+        if ($later->contains(fn (LiabilitySchedule $r) => $r->isLocked())) {
+            throw ValidationException::withMessages(['schedule' => 'Có kỳ sau đã thanh toán, không lập kế hoạch trả trước cho kỳ này được.']);
+        }
+        if ($later->contains(fn (LiabilitySchedule $r) => (float) $r->prepay_principal > 0)) {
+            throw ValidationException::withMessages(['schedule' => 'Kỳ sau đã có kế hoạch trả trước. Hãy hủy kế hoạch đó trước.']);
+        }
+        $extra = round((float) $data['extra_principal'], 2);
+        $maxExtra = (float) $row->closing_principal;
+        if ($extra <= 0 || $extra > $maxExtra + 0.001) {
+            throw ValidationException::withMessages(['extra_principal' => 'Số trả thêm phải lớn hơn 0 và không vượt dư nợ sau kỳ ('.number_format($maxExtra).').']);
+        }
+        $fee = isset($data['fee_amount'])
+            ? round((float) $data['fee_amount'], 2)
+            : round($extra * (float) $loan->prepayment_fee_rate / 100, 0);
+        $mode = $data['mode'] ?? 'reduce_payment';
+
+        $target = $this->rowAttrs($row);
+        $target['planned_principal'] = round((float) $row->planned_principal + $extra, 2);
+        $target['planned_fee'] = round((float) $row->planned_fee + $fee, 2);
+        $target['planned_total'] = round($target['planned_principal'] + (float) $row->planned_interest + $target['planned_fee'], 2);
+        $target['closing_principal'] = round((float) $row->closing_principal - $extra, 2);
+        $target['prepay_principal'] = $extra;
+        $target['prepay_fee'] = $fee;
+
+        $params = ['mode' => $mode];
+        $newRows = [];
+        if ($target['closing_principal'] > 0.001) {
+            $next = $later->first();
+            $params = [
+                'principal' => $target['closing_principal'],
+                'annual_rate' => (float) $loan->annual_interest_rate,
+                'rate_periods' => $loan->rateSchedule(),
+                'method' => $loan->repayment_method,
+                'interest_method' => $loan->interest_method,
+                'day_count' => $loan->day_count,
+                'accrual_start' => $row->due_date->toDateString(),
+                'first_due_date' => $next?->due_date?->toDateString()
+                    ?? $this->calculator->dueDate($row->due_date->toImmutable(), 1, $loan->payment_day)->toDateString(),
+                'payment_day' => $loan->payment_day,
+                'mode' => $mode,
+                'start_period_no' => $row->period_no + 1,
+            ];
+            if ($mode === 'reduce_payment') {
+                $params['periods'] = max(1, $later->count());
+                $params['maturity_date'] = $loan->maturity_date?->toDateString() ?? $later->last()?->due_date?->toDateString();
+            } else {
+                $params['fixed_amount'] = (float) ($loan->repayment_method === 'annuity' ? $next?->planned_total : $next?->planned_principal)
+                    ?: (float) $row->planned_principal;
+            }
+            $newRows = $this->calc(fn () => $this->calculator->calculate($params));
+        }
+
+        $plan = [
+            'period_no' => $row->period_no,
+            'due_date' => $row->due_date->toDateString(),
+            'regular_principal' => (float) $row->planned_principal,
+            'interest' => (float) $row->planned_interest,
+            'extra_principal' => $extra,
+            'fee' => $fee,
+            'total' => $target['planned_total'],
+            'mode' => $mode,
+        ];
+
+        $version = DB::transaction(function () use ($loan, $rows, $row, $target, $newRows, $params, $current, $plan) {
+            $before = $rows->where('period_no', '<', $row->period_no)->map(fn ($r) => $this->rowAttrs($r))->values()->all();
+
+            return $this->storeVersion($loan, array_merge($before, [$target], $newRows), [
+                'reason' => 'Kế hoạch trả trước kỳ '.$row->period_no.': trả thêm '.number_format($plan['extra_principal']),
+                'calculation_method' => $loan->repayment_method,
+                'effective_date' => $plan['due_date'],
+                'input_snapshot' => collect($params)->except(['maturity_date'])->all() + [
+                    'base_version_id' => $current->id,
+                    'repayment_method' => $loan->repayment_method,
+                    'prepay_plan' => $plan + ['schedule_period_no' => $row->period_no],
+                ],
+            ]);
+        });
+
+        return [
+            'version' => $version->load('rows'),
+            'comparison' => $this->compare($current, $version),
+            'warnings' => [],
+            'prepay_plan' => $plan,
+        ];
+    }
+
+    /**
+     * Hủy kế hoạch trả trước của một kỳ (chưa thanh toán): kỳ đó và các kỳ sau trở lại như lịch trước khi lập kế hoạch.
+     * Áp dụng ngay, lưu thành phiên bản mới.
+     */
+    public function cancelPrepayPlan(Liability $loan, LiabilitySchedule $row): LoanScheduleVersion
+    {
+        $current = $loan->appliedVersion()->firstOrFail();
+        if ($row->schedule_version_id !== $current->id || (float) $row->prepay_principal <= 0) {
+            throw ValidationException::withMessages(['schedule' => 'Kỳ này không có kế hoạch trả trước.']);
+        }
+        if ($row->isLocked()) {
+            throw ValidationException::withMessages(['schedule' => 'Kỳ đã thanh toán: hãy bỏ đánh dấu thanh toán trước.']);
+        }
+        $rows = $current->rows()->get();
+        $later = $rows->where('period_no', '>', $row->period_no);
+        if ($later->contains(fn (LiabilitySchedule $r) => $r->isLocked() || (float) $r->prepay_principal > 0)) {
+            throw ValidationException::withMessages(['schedule' => 'Các kỳ sau đã thanh toán hoặc có kế hoạch trả trước khác: hãy hủy kế hoạch kỳ sau trước.']);
+        }
+        // Lịch gốc: phiên bản trước khi lập kế hoạch cho kỳ này.
+        $planVersion = $loan->versions()->where('version_number', '<=', $current->version_number)
+            ->whereIn('status', ['applied', 'superseded'])->orderByDesc('version_number')->get()
+            ->first(fn (LoanScheduleVersion $v) => ($v->input_snapshot['prepay_plan']['schedule_period_no'] ?? null) === $row->period_no);
+        $baseId = $planVersion?->input_snapshot['base_version_id'] ?? null;
+        $base = $baseId ? LoanScheduleVersion::find($baseId) : null;
+        if (! $base) {
+            throw ValidationException::withMessages(['schedule' => 'Không tìm thấy lịch trước khi lập kế hoạch. Hãy dùng "Tính toán lại" ở màn khoản vay.']);
+        }
+        $restore = $base->rows()->where('period_no', '>=', $row->period_no)->get();
+
+        return DB::transaction(function () use ($loan, $current, $rows, $row, $restore) {
+            $before = $rows->where('period_no', '<', $row->period_no)->map(fn ($r) => $this->rowAttrs($r))->values()->all();
+            $after = $restore->map(fn ($r) => array_merge($this->rowAttrs($r), [
+                'status' => 'unpaid', 'actual_principal' => 0, 'actual_interest' => 0, 'actual_fee' => 0, 'paid_date' => null,
+                'prepay_principal' => 0, 'prepay_fee' => 0,
+            ]))->values()->all();
+
+            $version = $this->storeVersion($loan, array_merge($before, $after), [
+                'reason' => 'Hủy kế hoạch trả trước kỳ '.$row->period_no,
+                'calculation_method' => $loan->repayment_method,
+                'effective_date' => now()->toDateString(),
+                'input_snapshot' => ['base_version_id' => $current->id, 'repayment_method' => $loan->repayment_method],
+            ]);
+            $current->update(['status' => 'superseded']);
+            $version->update(['status' => 'applied', 'applied_at' => now()]);
+            $this->relinkPayments($current, $version);
+
+            return $version->fresh('rows');
+        });
+    }
+
     // ---------------------------------------------------------------------
+
+    /** Các trường của một kỳ để sao chép sang phiên bản lịch mới. */
+    private function rowAttrs(LiabilitySchedule $r): array
+    {
+        return collect($r->getAttributes())->only(['period_no', 'due_date', 'interest_days', 'applied_rate', 'opening_principal',
+            'planned_principal', 'planned_interest', 'planned_fee', 'planned_total', 'prepay_principal', 'prepay_fee',
+            'actual_principal', 'actual_interest', 'actual_fee', 'paid_date', 'closing_principal', 'status', 'is_manual', 'note'])->all();
+    }
 
     private function storeVersion(Liability $loan, array $rows, array $attrs): LoanScheduleVersion
     {
@@ -691,7 +857,8 @@ class LoanService
 
             return [
                 'outstanding_principal' => (float) ($future->first()?->opening_principal ?? 0),
-                'monthly_payment' => (float) ($future->first()?->planned_total ?? 0),
+                // Kỳ có trả trước không phải số trả hàng tháng thông thường.
+                'monthly_payment' => (float) ($future->first(fn ($r) => (float) $r->prepay_principal <= 0)?->planned_total ?? 0),
                 'total_remaining_interest' => round((float) $future->sum('planned_interest'), 2),
                 'remaining_periods' => $future->count(),
                 'end_date' => $v->rows()->max('due_date'),

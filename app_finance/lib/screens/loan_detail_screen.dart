@@ -208,7 +208,8 @@ class LoanDetailScreen extends StatelessWidget {
           subtitle: Text(
             'Gốc ${money(r['planned_principal'])} · Lãi ${money(r['planned_interest'])}'
             '${r['applied_rate'] != null ? ' (${toNum(r['applied_rate'])}%)' : ''}'
-            '${toNum(r['planned_fee']) > 0 ? ' · Phí ${money(r['planned_fee'])}' : ''}',
+            '${toNum(r['planned_fee']) > 0 ? ' · Phí ${money(r['planned_fee'])}' : ''}'
+            '${toNum(r['prepay_principal']) > 0 ? '\nGồm trả trước ${money(r['prepay_principal'])}' : ''}',
           ),
           trailing: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -939,7 +940,7 @@ class LoanPreviewScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Xem trước lịch trả nợ')),
+      appBar: AppBar(title: Text(result == null ? 'Lịch trả nợ dự kiến' : 'Xem trước lịch trả nợ')),
       body: AsyncView(
         watchMonth: false,
         load: () => s.api.get(s.api.f('loans/$loanId/versions/$versionId')),
@@ -948,6 +949,7 @@ class LoanPreviewScreen extends StatelessWidget {
           final cmp = result?['comparison'];
           final warnings = List<String>.from(result?['warnings'] ?? []);
           final prepayment = result?['prepayment'];
+          final plan = result?['prepay_plan'];
           final isPreview = v['status'] == 'preview';
           return ListView(
             padding: const EdgeInsets.only(bottom: 24),
@@ -985,6 +987,19 @@ class LoanPreviewScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+              if (plan != null)
+                SectionCard(
+                  title: 'Kế hoạch trả trước kỳ ${plan['period_no']} (${dateVn(plan['due_date'])})',
+                  child: Column(
+                    children: [
+                      KV('Gốc của tháng', money(plan['regular_principal'])),
+                      KV('Lãi của tháng', money(plan['interest'])),
+                      KV('Gốc trả thêm', money(plan['extra_principal'])),
+                      if (toNum(plan['fee']) > 0) KV('Phí trả trước hạn', money(plan['fee'])),
+                      KV('Tổng kỳ này', money(plan['total']), bold: true),
+                    ],
+                  ),
+                ),
               if (cmp != null) _comparison(context, cmp),
               SectionCard(
                 title: 'Lịch mới (${rows.length} kỳ)',
@@ -997,7 +1012,10 @@ class LoanPreviewScreen extends StatelessWidget {
                         contentPadding: EdgeInsets.zero,
                         leading: Text('${r['period_no']}'),
                         title: Text(dateVn(r['due_date'])),
-                        subtitle: Text('Gốc ${money(r['planned_principal'])} · Lãi ${money(r['planned_interest'])}'),
+                        subtitle: Text(
+                          'Gốc ${money(r['planned_principal'])} · Lãi ${money(r['planned_interest'])}'
+                          '${toNum(r['prepay_principal']) > 0 ? '\nGồm trả trước ${money(r['prepay_principal'])}' : ''}',
+                        ),
                         trailing: Text(
                           r['status'] == 'unpaid'
                               ? money(r['planned_total'])
@@ -1034,7 +1052,8 @@ class LoanPreviewScreen extends StatelessWidget {
                               context,
                               'Xác nhận áp dụng?',
                               'Lịch hiện tại được lưu vào lịch sử và lịch mới sẽ được áp dụng.'
-                                  '${prepayment != null ? '\nTài khoản sẽ bị trừ ${money(prepayment['total_paid'])}.' : ''}',
+                                  '${prepayment != null ? '\nTài khoản sẽ bị trừ ${money(prepayment['total_paid'])}.' : ''}'
+                                  '${plan != null ? '\nKế hoạch các tháng cập nhật theo lịch mới; tiền chỉ bị trừ khi tích "Đã thanh toán".' : ''}',
                             );
                             if (!ok || !context.mounted) return;
                             final r = await runAction(

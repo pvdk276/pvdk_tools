@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import 'loan_detail_screen.dart';
 import 'planning_screens.dart';
 
 class BudgetScreen extends StatelessWidget {
@@ -430,7 +431,8 @@ class _ObligationTab extends StatelessWidget {
                   ? 'Kế hoạch = chi tiêu trên thẻ của kỳ sao kê đến hạn trả trong tháng (chi tháng này, trả tháng sau), '
                         'cộng các khoản chi cố định trả bằng thẻ chưa chi, theo ngày chi dự kiến (sau ngày chốt sao kê → kỳ sau). '
                         'Chi bằng thẻ ghi nợ thẻ ngay khi lưu, không trừ Còn lại lúc mua — chỉ trừ khi tích "Đã thanh toán" ở đây.'
-                  : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ. Tích "Đã thanh toán" ghi trả kỳ vay và trừ Còn lại.',
+                  : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ. Tích "Đã thanh toán" ghi trả kỳ vay và trừ Còn lại. '
+                        'Menu ⋮ của từng kỳ: lập kế hoạch trả trước thêm (xem lịch dự kiến trước khi áp dụng) hoặc xem lịch trả.',
             ),
             PlanSection(
               title: _card ? 'Thanh toán thẻ' : 'Trả vay',
@@ -509,9 +511,16 @@ class _ObligationTab extends StatelessWidget {
                     ],
                     if (!_card)
                       (
-                        'Gốc ${moneyShort(i['principal'])} · Lãi ${moneyShort(i['interest'])}'
-                            '${toNum(i['fee']) > 0 ? ' · Phí ${moneyShort(i['fee'])}' : ''}',
+                        'Gốc ${moneyShort(toNum(i['principal']) - toNum(i['prepay_principal']))}'
+                            ' · Lãi ${moneyShort(i['interest'])}'
+                            '${toNum(i['fee']) - toNum(i['prepay_fee']) > 0 ? ' · Phí ${moneyShort(toNum(i['fee']) - toNum(i['prepay_fee']))}' : ''}',
                         null,
+                      ),
+                    if (!_card && toNum(i['prepay_principal']) > 0)
+                      (
+                        '+ Trả trước ${moneyShort(i['prepay_principal'])}'
+                            '${toNum(i['prepay_fee']) > 0 ? ' (phí ${moneyShort(i['prepay_fee'])})' : ''}',
+                        AppColors.income,
                       ),
                     if (outside) ('Đã trả ngoài kế hoạch', AppColors.income),
                   ]),
@@ -523,11 +532,161 @@ class _ObligationTab extends StatelessWidget {
               money(i['payment']?['amount'] ?? i['amount'], symbol: false),
               style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
             ),
+            if (!_card)
+              PopupMenuButton<String>(
+                tooltip: 'Thêm',
+                icon: const Icon(Icons.more_vert_rounded, size: 20),
+                padding: EdgeInsets.zero,
+                onSelected: (v) => switch (v) {
+                  'prepay' => _planPrepay(context, i),
+                  'cancel_prepay' => _cancelPrepay(context, i),
+                  _ => _schedule(context, i),
+                },
+                itemBuilder: (_) => [
+                  if (!paid && toNum(i['prepay_principal']) == 0)
+                    const PopupMenuItem(
+                      value: 'prepay',
+                      child: ListTile(leading: Icon(Icons.fast_forward_rounded), title: Text('Trả trước thêm kỳ này')),
+                    ),
+                  if (!paid && toNum(i['prepay_principal']) > 0)
+                    const PopupMenuItem(
+                      value: 'cancel_prepay',
+                      child: ListTile(leading: Icon(Icons.undo_rounded), title: Text('Hủy kế hoạch trả trước')),
+                    ),
+                  const PopupMenuItem(
+                    value: 'schedule',
+                    child: ListTile(leading: Icon(Icons.calendar_month_rounded), title: Text('Xem lịch trả dự kiến')),
+                  ),
+                ],
+              ),
           ],
         ),
       ),
     );
   }
+
+  /// Kế hoạch trả trước ở kỳ này: trả thêm gốc cùng gốc + lãi của tháng → xem trước lịch mới rồi áp dụng.
+  Future<void> _planPrepay(BuildContext context, dynamic i) async {
+    final s = context.read<AppState>();
+    final extra = TextEditingController();
+    final fee = TextEditingController();
+    var mode = 'reduce_payment';
+    final key = GlobalKey<FormState>();
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(c).viewInsets.bottom + 16),
+          child: SingleChildScrollView(
+            child: Form(
+              key: key,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Trả trước thêm · ${i['name']}', style: Theme.of(c).textTheme.titleLarge),
+                  const SizedBox(height: 4),
+                  KV('Kỳ ${i['period_no']} · hạn ${dateVn(i['due_date'])}', money(i['amount'])),
+                  KV('Gốc + lãi của tháng', '${moneyShort(i['principal'])} + ${moneyShort(i['interest'])}'),
+                  KV('Dư nợ sau kỳ', money(i['closing_principal'])),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: MoneyField(
+                          controller: extra,
+                          label: 'Số gốc trả thêm',
+                          icon: Icons.fast_forward_rounded,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => set(() => extra.text = moneyInput(i['closing_principal'])),
+                        child: const Text('Tất toán'),
+                      ),
+                    ],
+                  ),
+                  MoneyField(
+                    controller: fee,
+                    label: 'Phí trả trước hạn',
+                    required: false,
+                    helper: 'Để trống để tính theo tỷ lệ phí đã cấu hình ở khoản vay',
+                  ),
+                  const SizedBox(height: 8),
+                  Text('Sau khi trả trước', style: Theme.of(c).textTheme.labelLarge),
+                  RadioGroup<String>(
+                    groupValue: mode,
+                    onChanged: (v) => set(() => mode = v!),
+                    child: const Column(
+                      children: [
+                        RadioListTile(
+                          value: 'reduce_payment',
+                          title: Text('Giảm số tiền trả hàng tháng'),
+                          subtitle: Text('Giữ nguyên ngày đáo hạn'),
+                        ),
+                        RadioListTile(
+                          value: 'reduce_term',
+                          title: Text('Rút ngắn thời hạn vay'),
+                          subtitle: Text('Giữ mức trả hàng tháng'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const InfoNote(
+                    'Kỳ này sẽ trả: gốc + lãi của tháng + gốc trả thêm (+ phí). Xem trước lịch mới rồi áp dụng; '
+                    'tiền chỉ bị trừ khi tích "Đã thanh toán" ở kế hoạch.',
+                  ),
+                  FilledButton(
+                    onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+                    child: const Padding(padding: EdgeInsets.all(12), child: Text('Xem lịch trả dự kiến')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final res = await runAction(
+      context,
+      () => s.api.post(s.api.f(_path(i, 'prepay-plan')), {
+        'extra_principal': parseMoney(extra.text),
+        if (fee.text.isNotEmpty) 'fee_amount': parseMoney(fee.text),
+        'mode': mode,
+      }),
+    );
+    if (res != null && context.mounted) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LoanPreviewScreen(loanId: i['liability_id'], versionId: res['version']['id'], result: res),
+        ),
+      );
+    }
+  }
+
+  Future<void> _cancelPrepay(BuildContext context, dynamic i) async {
+    final s = context.read<AppState>();
+    final ok = await confirm(
+      context,
+      'Hủy kế hoạch trả trước?',
+      'Kỳ ${i['period_no']} và các kỳ sau của "${i['name']}" trở lại như lịch trước khi lập kế hoạch.',
+      ok: 'Hủy kế hoạch',
+    );
+    if (!ok || !context.mounted) return;
+    await runAction(
+      context,
+      () => s.api.post(s.api.f(_path(i, 'prepay-plan/cancel'))),
+      success: 'Đã hủy kế hoạch trả trước',
+    );
+  }
+
+  void _schedule(BuildContext context, dynamic i) => Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => LoanPreviewScreen(loanId: i['liability_id'], versionId: i['version_id']),
+    ),
+  );
 
   String _path(dynamic i, String action) => _card
       ? 'plan/cards/${i['credit_card_id']}/$action'

@@ -161,6 +161,10 @@ class PlanObligationService
                     'interest' => (float) $row->planned_interest,
                     'fee' => (float) $row->planned_fee,
                     'amount' => (float) $row->planned_total,
+                    'prepay_principal' => (float) $row->prepay_principal,
+                    'prepay_fee' => (float) $row->prepay_fee,
+                    'closing_principal' => (float) $row->closing_principal,
+                    'version_id' => $loan->appliedVersion->id,
                     'paid' => $payment !== null || in_array($row->status, ['paid', 'locked'], true),
                     'paid_outside' => $payment === null && in_array($row->status, ['paid', 'locked'], true),
                     'payment' => $payment ? ['id' => $payment->id, 'amount' => (float) $payment->total_paid,
@@ -246,7 +250,9 @@ class PlanObligationService
                 'principal_paid' => $principal,
                 'interest_paid' => $interest,
                 'fee_paid' => $fee,
-                'note' => 'Trả theo kế hoạch',
+                'note' => (float) $row->prepay_principal > 0
+                    ? 'Trả theo kế hoạch (gồm trả trước '.number_format((float) $row->prepay_principal).')'
+                    : 'Trả theo kế hoạch',
             ]);
             $p->update(['recurring_period' => $key]);
 
