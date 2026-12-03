@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Finance;
 
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Asset;
+use App\Models\Finance\AssetSale;
+use App\Services\Finance\AssetSaleService;
 use App\Models\Finance\Family;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +24,7 @@ class AssetController extends Controller
                 'original_value' => round($assets->sum('original_value'), 2),
                 'current_value' => round($assets->sum('current_value'), 2),
                 'profit' => round($assets->sum('profit'), 2),
+                'realized_profit' => round($assets->sum('realized_profit'), 2),
             ],
         ];
     }
@@ -43,15 +46,52 @@ class AssetController extends Controller
 
     public function show(Family $family, Asset $asset)
     {
-        return $asset->toArray() + ['valuations' => $asset->valuations()->orderByDesc('valuation_date')->get()];
+        return $this->detail($asset);
+    }
+
+    /** Bán tài sản (một phần hoặc toàn bộ). */
+    public function sell(Request $request, Family $family, Asset $asset, AssetSaleService $service)
+    {
+        $data = $request->validate([
+            'sale_date' => 'required|date',
+            'quantity' => 'required|numeric|gt:0',
+            'unit_price' => 'required|numeric|min:0',
+            'total_amount' => 'nullable|numeric|min:0',
+            'financial_account_id' => 'nullable|integer',
+            'note' => 'nullable|string|max:500',
+        ]);
+        $service->sell($asset, $data);
+
+        return response()->json($this->detail($asset->fresh()), 201);
+    }
+
+    /** Hoàn tác một lần bán. */
+    public function cancelSale(Family $family, Asset $asset, AssetSale $sale, AssetSaleService $service)
+    {
+        abort_unless($sale->asset_id === $asset->id, 404);
+        $service->cancel($sale);
+
+        return $this->detail($asset->fresh());
+    }
+
+    private function detail(Asset $asset): array
+    {
+        return $asset->toArray() + [
+            'valuations' => $asset->valuations()->orderByDesc('valuation_date')->orderByDesc('id')->get(),
+            'sales' => $asset->sales()->with('account:id,name')->orderByDesc('sale_date')->orderByDesc('id')->get(),
+        ];
     }
 
     public function update(Request $request, Family $family, Asset $asset)
     {
         $rules = collect($this->rules())->except(['quantity', 'current_unit_price'])
             ->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
-        $rules['status'] = 'sometimes|in:holding,sold';
-        $asset->update($request->validate($rules));
+        $data = $request->validate($rules + ['status' => 'sometimes|in:holding,sold', 'sold_at' => 'nullable|date']);
+        // Đánh dấu bán thủ công (không qua "Bán"): giữ ngày bán để tính tích lũy các tháng trước.
+        if (isset($data['status'])) {
+            $data['sold_at'] = $data['status'] === 'sold' ? ($data['sold_at'] ?? $asset->sold_at?->toDateString() ?? now()->toDateString()) : null;
+        }
+        $asset->update($data);
 
         return $asset;
     }
@@ -80,7 +120,7 @@ class AssetController extends Controller
             ]);
             $this->snapshot($asset, $data['valuation_date'], $data['note'] ?? null);
 
-            return $asset->fresh()->toArray() + ['valuations' => $asset->valuations()->orderByDesc('valuation_date')->get()];
+            return $this->detail($asset->fresh());
         });
     }
 

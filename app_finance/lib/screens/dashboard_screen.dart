@@ -134,10 +134,29 @@ class DashboardScreen extends StatelessWidget {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            MoneyField(controller: planned, label: 'Kế hoạch', required: false, icon: Icons.flag_rounded),
-            MoneyField(controller: actual, label: 'Thực tế', required: false, icon: Icons.check_circle_outline_rounded),
-            const SizedBox(height: 8),
-            KV('Tổng tài sản hiện có', money(a['assets_total']), icon: Icons.account_balance_rounded),
+            KV(
+              'Tài sản tích lũy đến cuối tháng',
+              money(a['assets_total']),
+              icon: Icons.account_balance_rounded,
+              bold: true,
+            ),
+            const SizedBox(height: 4),
+            MoneyField(
+              controller: planned,
+              label: 'Kế hoạch (mục tiêu)',
+              required: false,
+              icon: Icons.flag_rounded,
+              helper: a['planned_carried'] == true
+                  ? 'Đang lấy theo tháng trước: ${money(a['planned'])}'
+                  : 'Để trống = lấy theo tháng trước',
+            ),
+            MoneyField(
+              controller: actual,
+              label: 'Thực tế (nhập tay)',
+              required: false,
+              icon: Icons.check_circle_outline_rounded,
+              helper: 'Để trống = tổng tài sản tích lũy',
+            ),
           ],
         ),
         actions: [

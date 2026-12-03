@@ -104,23 +104,66 @@ class ReportService
         ];
     }
 
-    /** Tích lũy kế hoạch/thực tế của tháng (người dùng nhập), kèm tổng tài sản hiện có để tham khảo. */
+    /**
+     * Tích lũy lũy kế đến cuối tháng (mục 18.1):
+     *  - Thực tế  = tổng giá trị tài sản tích lũy (danh sách Tài sản) tính đến cuối tháng;
+     *               nếu người dùng nhập tay số thực tế cho tháng thì dùng số đó.
+     *  - Kế hoạch = mục tiêu nhập tay; tháng không nhập thì lấy kế hoạch của tháng trước gần nhất.
+     */
     public function accumulation(Family $family, int $year, int $month, ?array $netWorth = null): array
     {
         $period = $family->period($year, $month);
-        $planned = $period->accumulation_planned !== null ? round((float) $period->accumulation_planned, 2) : null;
-        $actual = $period->accumulation_actual !== null ? round((float) $period->accumulation_actual, 2) : null;
-        $netWorth ??= $this->netWorth($family);
+        $plannedInput = $period->accumulation_planned !== null ? round((float) $period->accumulation_planned, 2) : null;
+        $actualInput = $period->accumulation_actual !== null ? round((float) $period->accumulation_actual, 2) : null;
+
+        $planned = $plannedInput ?? $family->periods()
+            ->whereRaw('year * 12 + month < ?', [$year * 12 + $month])
+            ->whereNotNull('accumulation_planned')
+            ->orderByRaw('year * 12 + month desc')->value('accumulation_planned');
+        $planned = $planned !== null ? round((float) $planned, 2) : null;
+
+        $assetsTotal = $this->assetsValueAt($family, $family->periodRange($year, $month)[1]);
+        $actual = $actualInput ?? $assetsTotal;
 
         return [
             'planned' => $planned ?? 0.0,
-            'actual' => $actual ?? 0.0,
-            'difference' => round(($actual ?? 0) - ($planned ?? 0), 2),
-            'planned_input' => $planned,
-            'actual_input' => $actual,
-            'assets_total' => $netWorth['assets'],
-            'scope' => 'Do người dùng tự nhập theo tháng. Tổng tài sản tích lũy hiện có chỉ để tham khảo',
+            'actual' => $actual,
+            'difference' => round($actual - ($planned ?? 0), 2),
+            'planned_input' => $plannedInput,
+            'actual_input' => $actualInput,
+            'planned_carried' => $plannedInput === null && $planned !== null,
+            'assets_total' => $assetsTotal,
+            'scope' => 'Lũy kế từ trước đến cuối tháng: thực tế = tổng giá trị tài sản tích lũy (mục Tài sản), '
+                .'trừ khi bạn nhập tay số thực tế cho tháng. Kế hoạch nhập tay, tháng không nhập lấy theo tháng trước',
         ];
+    }
+
+    /**
+     * Tổng giá trị tài sản tích lũy (tính vào tài sản ròng) tại một ngày.
+     * Tháng hiện tại/tương lai: giá hiện tại. Tháng đã qua: số lượng còn nắm giữ tại ngày đó (đã trừ các lần bán)
+     * × đơn giá định giá gần nhất trước ngày đó (không có thì giá gốc).
+     */
+    public function assetsValueAt(Family $family, CarbonImmutable $date): float
+    {
+        $assets = $family->assets()->where('include_in_net_worth', true)->with(['valuations', 'sales'])->get();
+        if ($date->greaterThanOrEqualTo(now()->startOfDay())) {
+            return round((float) $assets->where('status', 'holding')->sum(fn ($a) => $a->current_value), 2);
+        }
+
+        $day = $date->toDateString();
+
+        return round((float) $assets
+            ->filter(fn ($a) => ($a->acquired_at?->toDateString() ?? $a->created_at->toDateString()) <= $day)
+            // Đánh dấu đã bán thủ công trước đây (không có lần bán) → hết nắm giữ từ ngày bán.
+            ->reject(fn ($a) => $a->sold_at && $a->sold_at->toDateString() <= $day
+                && $a->sales->where('status', 'confirmed')->isEmpty())
+            ->sum(function ($a) use ($day) {
+                $v = $a->valuations->filter(fn ($v) => $v->valuation_date->toDateString() <= $day)
+                    ->sortBy(fn ($v) => $v->valuation_date->toDateString().sprintf('%010d', $v->id))->last();
+                $price = $v ? (float) $v->unit_price : (float) $a->original_unit_price;
+
+                return AssetSaleService::quantityAt($a, $day) * $price;
+            }), 2);
     }
 
     /**

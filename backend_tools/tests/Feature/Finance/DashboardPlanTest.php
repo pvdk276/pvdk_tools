@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Finance;
 
+use Illuminate\Support\Carbon;
+
 /** Mục 18.1: Dashboard Kế hoạch/Thực tế/Chênh lệch, checkbox Đã thanh toán, Tích lũy, chi cha – con. */
 class DashboardPlanTest extends FinanceTestCase
 {
@@ -117,6 +119,34 @@ class DashboardPlanTest extends FinanceTestCase
         $this->assertSame(5_000_000.0, (float) $acc['planned']);
         $this->assertSame(4_000_000.0, (float) $acc['actual']);
         $this->assertNull($this->dashboard(2027, 1)['accumulation']['actual_input']);
+    }
+
+    /** Tích lũy lũy kế: thực tế = tổng tài sản tích lũy tính đến cuối tháng; kế hoạch chuyển từ tháng trước. */
+    public function test_accumulation_is_cumulative_from_assets(): void
+    {
+        Carbon::setTestNow('2026-12-15');
+        $gold = $this->api('post', 'assets', [
+            'name' => 'Vàng SJC', 'asset_type' => 'gold', 'quantity' => 5,
+            'original_unit_price' => 8_000_000, 'acquired_at' => '2026-09-10',
+        ])->assertCreated()->json('id');
+        $this->api('post', "assets/{$gold}/valuations", ['valuation_date' => '2026-11-20', 'unit_price' => 9_000_000])->assertOk();
+        $this->api('post', 'assets', [
+            'name' => 'Tiết kiệm 6 tháng', 'asset_type' => 'term_deposit', 'quantity' => 1,
+            'original_unit_price' => 100_000_000, 'acquired_at' => '2026-12-01',
+        ])->assertCreated();
+
+        $acc = fn (int $y, int $m) => $this->dashboard($y, $m)['accumulation'];
+        $this->assertSame(0.0, (float) $acc(2026, 8)['actual']);            // chưa có tài sản
+        $this->assertSame(40_000_000.0, (float) $acc(2026, 10)['actual']);   // vàng theo giá gốc
+        $this->assertSame(45_000_000.0, (float) $acc(2026, 11)['actual']);   // định giá 20/11
+        $this->assertSame(145_000_000.0, (float) $acc(2026, 12)['actual']);  // + tiết kiệm, giá hiện tại
+
+        // Kế hoạch nhập tháng 11 → tháng 12 lấy theo; nhập tay thực tế chỉ áp dụng tháng đó.
+        $this->api('put', 'accumulation', ['year' => 2026, 'month' => 11, 'planned_amount' => 150_000_000])->assertOk();
+        $this->assertSame(150_000_000.0, (float) $acc(2026, 12)['planned']);
+        $this->assertTrue($acc(2026, 12)['planned_carried']);
+        $this->assertSame(-5_000_000.0, (float) $acc(2026, 12)['difference']);
+        Carbon::setTestNow();
     }
 
     public function test_expense_groups_are_parent_child_with_parent_total(): void

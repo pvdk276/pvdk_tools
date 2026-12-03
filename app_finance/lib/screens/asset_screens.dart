@@ -55,6 +55,12 @@ class AssetsTab extends StatelessWidget {
                                   '${profit >= 0 ? '+' : ''}${moneyShort(profit)}',
                                   color: moneyColor(context, profit),
                                 ),
+                                if (toNum(t['realized_profit']) != 0)
+                                  IconText(
+                                    Icons.sell_rounded,
+                                    'Đã chốt ${toNum(t['realized_profit']) > 0 ? '+' : ''}${moneyShort(t['realized_profit'])}',
+                                    color: moneyColor(context, toNum(t['realized_profit'])),
+                                  ),
                               ],
                             ),
                           ],
@@ -109,17 +115,32 @@ class AssetsTab extends StatelessWidget {
         a['name'],
         style: TextStyle(fontWeight: FontWeight.w600, decoration: sold ? TextDecoration.lineThrough : null),
       ),
-      subtitle: Text('${_qty(a['quantity'])} ${a['unit'] ?? ''}', style: const TextStyle(fontSize: 12)),
+      subtitle: Text(
+        [
+          sold
+              ? 'Đã bán${a['sold_at'] != null ? ' ${dateVn(a['sold_at'])}' : ''}'
+              : '${_qty(a['quantity'])} ${a['unit'] ?? ''}',
+          if (!sold && toNum(a['sold_quantity']) > 0) 'đã bán ${_qty(a['sold_quantity'])}',
+        ].join(' · '),
+        style: const TextStyle(fontSize: 12),
+      ),
       trailing: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Text(money(a['current_value']), style: const TextStyle(fontWeight: FontWeight.w800)),
-          IconText(
-            profit >= 0 ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
-            rate != null ? '${toNum(rate).toStringAsFixed(1)}%' : moneyShort(profit),
-            color: profit == 0 ? cs.outline : (profit > 0 ? AppColors.income : AppColors.expense),
-          ),
+          if (sold)
+            IconText(
+              Icons.sell_rounded,
+              '${toNum(a['realized_profit']) >= 0 ? '+' : ''}${moneyShort(a['realized_profit'])}',
+              color: moneyColor(context, toNum(a['realized_profit'])),
+            )
+          else
+            IconText(
+              profit >= 0 ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
+              rate != null ? '${toNum(rate).toStringAsFixed(1)}%' : moneyShort(profit),
+              color: profit == 0 ? cs.outline : (profit > 0 ? AppColors.income : AppColors.expense),
+            ),
         ],
       ),
       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AssetDetailScreen(id: a['id']))),
@@ -152,6 +173,8 @@ class _AssetFormScreenState extends State<AssetFormScreen> {
   late DateTime _acquired = DateTime.tryParse(widget.existing?['acquired_at'] ?? '') ?? DateTime.now();
   late bool _include = widget.existing?['include_in_net_worth'] ?? true;
   late bool _sold = widget.existing?['status'] == 'sold';
+  late DateTime _soldAt = DateTime.tryParse(widget.existing?['sold_at'] ?? '') ?? DateTime.now();
+  bool get _hasSales => toNum(widget.existing?['sold_quantity']) > 0;
 
   bool get _isEdit => widget.existing != null;
 
@@ -167,7 +190,8 @@ class _AssetFormScreenState extends State<AssetFormScreen> {
       'acquired_at': dateIso(_acquired),
       'include_in_net_worth': _include,
       'note': _note.text.trim().isEmpty ? null : _note.text.trim(),
-      if (_isEdit) 'status': _sold ? 'sold' : 'holding',
+      if (_isEdit && !_hasSales) 'status': _sold ? 'sold' : 'holding',
+      if (_isEdit && !_hasSales && _sold) 'sold_at': dateIso(_soldAt),
     };
     final r = await runAction(
       context,
@@ -227,13 +251,16 @@ class _AssetFormScreenState extends State<AssetFormScreen> {
               value: _include,
               onChanged: (v) => setState(() => _include = v),
             ),
-            if (_isEdit)
+            if (_isEdit && !_hasSales) ...[
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Đã bán'),
+                title: const Text('Đã bán hết (không ghi giá bán)'),
+                subtitle: const Text('Muốn ghi giá bán, bán một phần: dùng nút "Bán" ở màn chi tiết'),
                 value: _sold,
                 onChanged: (v) => setState(() => _sold = v),
               ),
+              if (_sold) DateField(label: 'Ngày bán', value: _soldAt, onChanged: (d) => setState(() => _soldAt = d)),
+            ],
             TextFormField(
               controller: _note,
               decoration: const InputDecoration(labelText: 'Ghi chú'),
@@ -282,15 +309,49 @@ class AssetDetailScreen extends StatelessWidget {
                   KV('Giá trị hiện tại', money(a['current_value']), bold: true),
                   KV('Lãi/lỗ', money(a['profit']), color: moneyColor(context, toNum(a['profit']))),
                   if (a['profit_rate'] != null) KV('Tỷ suất', '${toNum(a['profit_rate']).toStringAsFixed(2)}%'),
+                  if (toNum(a['sold_quantity']) > 0) ...[
+                    const Divider(height: 16),
+                    KV('Đã bán', '${_qty(a['sold_quantity'])} ${a['unit'] ?? ''}', icon: Icons.sell_rounded),
+                    KV(
+                      'Lãi/lỗ đã chốt',
+                      '${toNum(a['realized_profit']) > 0 ? '+' : ''}${money(a['realized_profit'])}',
+                      color: moneyColor(context, toNum(a['realized_profit'])),
+                      bold: true,
+                    ),
+                  ],
+                  if (a['sold_at'] != null) KV('Ngày bán hết', dateVn(a['sold_at']), icon: Icons.event_busy_rounded),
                   const SizedBox(height: 8),
-                  FilledButton.icon(
-                    icon: const Icon(Icons.trending_up),
-                    label: const Text('Cập nhật giá'),
-                    onPressed: () => _revalue(context, a),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          icon: const Icon(Icons.trending_up),
+                          label: const Text('Cập nhật giá'),
+                          onPressed: () => _revalue(context, a),
+                        ),
+                      ),
+                      if (toNum(a['quantity']) > 0) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            icon: const Icon(Icons.sell_rounded),
+                            label: const Text('Bán'),
+                            onPressed: () => _sell(context, a),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ),
             ),
+            if (List.from(a['sales'] ?? []).isNotEmpty)
+              SectionCard(
+                title: 'Lịch sử bán',
+                icon: Icons.sell_rounded,
+                padding: const EdgeInsets.fromLTRB(14, 14, 4, 4),
+                child: Column(children: [for (final sale in List.from(a['sales'])) _saleTile(context, a, sale)]),
+              ),
             SectionCard(
               title: 'Lịch sử định giá',
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
@@ -312,6 +373,143 @@ class AssetDetailScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _saleTile(BuildContext context, dynamic a, dynamic sale) {
+    final cancelled = sale['status'] == 'cancelled';
+    final profit = toNum(sale['profit']);
+    final cs = Theme.of(context).colorScheme;
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      title: Text(
+        '${dateVn(sale['sale_date'])} · ${_qty(sale['quantity'])} ${a['unit'] ?? ''} × ${money(sale['unit_price'], symbol: false)}',
+        style: TextStyle(
+          decoration: cancelled ? TextDecoration.lineThrough : null,
+          color: cancelled ? cs.outline : null,
+        ),
+      ),
+      subtitle: Text(
+        [
+          'Thu ${money(sale['total_amount'])}',
+          '${profit >= 0 ? 'Lãi' : 'Lỗ'} ${money(profit.abs())}',
+          if (sale['account'] != null) '→ ${sale['account']['name']}',
+          if (cancelled) 'Đã hoàn tác',
+          if (sale['note'] != null) sale['note'],
+        ].join(' · '),
+      ),
+      trailing: cancelled
+          ? null
+          : IconButton(
+              tooltip: 'Hoàn tác lần bán',
+              icon: const Icon(Icons.undo_rounded),
+              onPressed: () async {
+                final ok = await confirm(
+                  context,
+                  'Hoàn tác lần bán?',
+                  'Trả lại ${_qty(sale['quantity'])} ${a['unit'] ?? ''}'
+                      '${sale['account'] != null ? ' và trừ ${money(sale['total_amount'])} khỏi ${sale['account']['name']}' : ''}.',
+                  ok: 'Hoàn tác',
+                );
+                if (!ok || !context.mounted) return;
+                final s = context.read<AppState>();
+                await runAction(context, () => s.api.post(s.api.f('assets/$id/sales/${sale['id']}/cancel')));
+              },
+            ),
+    );
+  }
+
+  /// Bán một phần hoặc toàn bộ: ngày bán, số lượng, đơn giá bán, tài khoản nhận tiền (không bắt buộc).
+  Future<void> _sell(BuildContext context, dynamic a) async {
+    final s = context.read<AppState>();
+    List accounts = [];
+    try {
+      accounts = List.from(await s.api.get(s.api.f('accounts')));
+    } catch (_) {}
+    if (!context.mounted) return;
+    final held = toNum(a['quantity']);
+    final qty = TextEditingController(text: _qty(held));
+    final price = TextEditingController(text: moneyInput(a['current_unit_price']));
+    final note = TextEditingController();
+    var date = DateTime.now();
+    int? accountId;
+    final key = GlobalKey<FormState>();
+    double q() => double.tryParse(qty.text.replaceAll(',', '.')) ?? 0;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) {
+          final total = q() * (parseMoney(price.text) ?? 0);
+          final profit = total - q() * toNum(a['original_unit_price']);
+          return AlertDialog(
+            icon: const Icon(Icons.sell_rounded),
+            title: Text('Bán ${a['name']}'),
+            content: Form(
+              key: key,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DateField(label: 'Ngày bán', value: date, onChanged: (d) => set(() => date = d)),
+                    TextFormField(
+                      controller: qty,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText: 'Số lượng bán',
+                        helperText: 'Đang giữ ${_qty(held)} ${a['unit'] ?? ''} — bán một phần hoặc toàn bộ',
+                      ),
+                      onChanged: (_) => set(() {}),
+                      validator: (_) => q() <= 0 || q() > held + 1e-9 ? 'Từ 0 đến ${_qty(held)}' : null,
+                    ),
+                    Focus(
+                      onFocusChange: (_) => set(() {}),
+                      child: MoneyField(controller: price, label: 'Đơn giá bán', allowZero: true),
+                    ),
+                    DropdownButtonFormField<int?>(
+                      initialValue: accountId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Nhận tiền vào'),
+                      items: [
+                        const DropdownMenuItem<int?>(value: null, child: Text('— Không ghi vào tài khoản —')),
+                        for (final acc in accounts)
+                          DropdownMenuItem<int?>(value: acc['id'] as int, child: Text(acc['name'])),
+                      ],
+                      onChanged: (v) => set(() => accountId = v),
+                    ),
+                    TextField(
+                      controller: note,
+                      decoration: const InputDecoration(labelText: 'Ghi chú'),
+                    ),
+                    const SizedBox(height: 10),
+                    KV('Thu về', money(total), bold: true),
+                    KV(profit >= 0 ? 'Lãi' : 'Lỗ', money(profit.abs()), color: moneyColor(context, profit)),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+              FilledButton(
+                onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+                child: const Text('Bán'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await runAction(
+      context,
+      () => s.api.post(s.api.f('assets/$id/sales'), {
+        'sale_date': dateIso(date),
+        'quantity': q(),
+        'unit_price': parseMoney(price.text) ?? 0,
+        'financial_account_id': accountId,
+        'note': note.text.trim().isEmpty ? null : note.text.trim(),
+      }),
+      success: 'Đã ghi nhận bán',
     );
   }
 

@@ -14,12 +14,33 @@ class Asset extends FinanceModel
         'original_unit_price' => 'decimal:2',
         'current_unit_price' => 'decimal:2',
         'acquired_at' => 'date:Y-m-d',
+        'sold_at' => 'date:Y-m-d',
         'include_in_net_worth' => 'boolean',
     ];
 
-    protected $appends = ['original_value', 'current_value', 'profit', 'profit_rate'];
+    protected $appends = ['original_value', 'current_value', 'profit', 'profit_rate', 'sold_quantity', 'realized_profit'];
 
     public function valuations(): HasMany { return $this->hasMany(AssetValuation::class); }
+    public function sales(): HasMany { return $this->hasMany(AssetSale::class); }
+
+    /** Tổng số lượng đã bán (không tính lần bán đã hoàn tác). */
+    public function getSoldQuantityAttribute(): float
+    {
+        return round((float) $this->confirmedSales()->sum('quantity'), 6);
+    }
+
+    /** Lãi/lỗ đã thực hiện qua các lần bán. */
+    public function getRealizedProfitAttribute(): float
+    {
+        return round((float) $this->confirmedSales()->sum('profit'), 2);
+    }
+
+    private function confirmedSales()
+    {
+        return $this->relationLoaded('sales')
+            ? $this->sales->where('status', 'confirmed')
+            : $this->sales()->where('status', 'confirmed');
+    }
 
     public function getOriginalValueAttribute(): float
     {
