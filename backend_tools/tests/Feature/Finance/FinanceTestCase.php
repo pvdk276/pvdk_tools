@@ -51,7 +51,7 @@ abstract class FinanceTestCase extends TestCase
             'last_four_digits' => '1234',
             'credit_limit' => 50_000_000,
             'statement_day' => 20,
-            'due_days_after_statement' => 15,
+            'payment_due_day' => 5,
         ])->assertCreated()->json('id');
     }
 

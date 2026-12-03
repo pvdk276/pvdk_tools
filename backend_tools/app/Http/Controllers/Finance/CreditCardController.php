@@ -120,7 +120,7 @@ class CreditCardController extends Controller
             'last_four_digits' => 'nullable|digits:4', // không lưu số thẻ đầy đủ/CVV/PIN
             'credit_limit' => 'required|numeric|min:0',
             'statement_day' => 'required|integer|min:1|max:31',
-            'due_days_after_statement' => 'nullable|integer|min:0|max:60',
+            'payment_due_day' => 'required|integer|min:1|max:31',
             'interest_rate' => 'nullable|numeric|min:0|max:100',
             'opening_debt' => 'nullable|numeric|min:0',
             'note' => 'nullable|string|max:500',

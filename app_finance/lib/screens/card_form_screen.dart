@@ -22,7 +22,7 @@ class _CardFormScreenState extends State<CardFormScreen> {
   late final _last4 = TextEditingController(text: widget.existing?['last_four_digits'] ?? '');
   late final _limit = TextEditingController(text: moneyInput(widget.existing?['credit_limit']));
   late final _statementDay = TextEditingController(text: '${widget.existing?['statement_day'] ?? 20}');
-  late final _dueDays = TextEditingController(text: '${widget.existing?['due_days_after_statement'] ?? 15}');
+  late final _dueDay = TextEditingController(text: '${widget.existing?['payment_due_day'] ?? 5}');
   late final _rate = TextEditingController(
     text: widget.existing?['interest_rate'] != null ? '${toNum(widget.existing['interest_rate'])}' : '',
   );
@@ -41,7 +41,7 @@ class _CardFormScreenState extends State<CardFormScreen> {
       'last_four_digits': _last4.text.trim().isEmpty ? null : _last4.text.trim(),
       'credit_limit': parseMoney(_limit.text) ?? 0,
       'statement_day': int.parse(_statementDay.text),
-      'due_days_after_statement': int.parse(_dueDays.text),
+      'payment_due_day': int.parse(_dueDay.text),
       'interest_rate': _rate.text.trim().isEmpty ? null : double.tryParse(_rate.text.replaceAll(',', '.')),
       'opening_debt': parseMoney(_openingDebt.text) ?? 0,
       if (widget.existing != null) 'status': _active ? 'active' : 'inactive',
@@ -120,11 +120,14 @@ class _CardFormScreenState extends State<CardFormScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: TextFormField(
-                    controller: _dueDays,
+                    controller: _dueDay,
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(labelText: 'Số ngày đến hạn sau chốt'),
-                    validator: (v) => int.tryParse(v ?? '') == null ? 'Bắt buộc' : null,
+                    decoration: const InputDecoration(labelText: 'Ngày thanh toán sao kê'),
+                    validator: (v) {
+                      final n = int.tryParse(v ?? '');
+                      return n == null || n < 1 || n > 31 ? '1–31' : null;
+                    },
                   ),
                 ),
               ],

@@ -62,8 +62,17 @@ class CreditCard extends FinanceModel
         return $this->statementDateIn($prev->year, $prev->month);
     }
 
+    /** Hạn thanh toán: ngày thanh toán sao kê đầu tiên sau ngày chốt (kẹp theo số ngày của tháng). */
     public function dueDateFor(CarbonInterface $statementDate): CarbonImmutable
     {
-        return CarbonImmutable::parse($statementDate)->addDays($this->due_days_after_statement);
+        $close = CarbonImmutable::parse($statementDate)->startOfDay();
+        $day = (int) ($this->payment_due_day ?: 1);
+        $due = $close->startOfMonth()->day(min($day, $close->daysInMonth));
+        if ($due->lessThanOrEqualTo($close)) {
+            $next = $close->startOfMonth()->addMonth();
+            $due = $next->day(min($day, $next->daysInMonth));
+        }
+
+        return $due;
     }
 }
