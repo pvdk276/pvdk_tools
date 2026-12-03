@@ -700,7 +700,21 @@ Future<T?> runAction<T>(BuildContext context, Future<T> Function() action, {Stri
     final r = await action();
     if (context.mounted) {
       context.read<AppState>().changed();
-      if (success != null) showOk(context, success);
+      final warnings = r is Map && r['warnings'] is List ? List<String>.from(r['warnings']) : const <String>[];
+      if (warnings.isNotEmpty) {
+        // Cảnh báo từ máy chủ (VD có thể ghi trùng khoản chi ↔ gửi tích lũy): đã lưu, chỉ nhắc kiểm tra.
+        await showDialog<void>(
+          context: context,
+          builder: (c) => AlertDialog(
+            icon: const Icon(Icons.warning_amber_rounded, color: AppColors.warning),
+            title: const Text('Kiểm tra trùng'),
+            content: Text(warnings.join('\n\n')),
+            actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Đã hiểu'))],
+          ),
+        );
+      } else if (success != null) {
+        showOk(context, success);
+      }
     }
     return r;
   } catch (e) {

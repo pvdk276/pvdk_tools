@@ -30,7 +30,8 @@ class StockPortfolioController extends Controller
         ]);
         $recurring->contribute($asset, (int) $data['financial_account_id'], (float) $data['amount'], $data['trade_date'], [], $data['note'] ?? 'Nạp tiền');
 
-        return $this->detail($asset);
+        return $this->detail($asset) + ['warnings' => app(\App\Services\Finance\DuplicateGuard::class)->savingVsExpense(
+            $family, $data['trade_date'], (float) $data['amount'], (int) $data['financial_account_id'])];
     }
 
     public function cancelDeposit(Family $family, Asset $asset, AssetContribution $contribution, RecurringExpenseService $recurring)

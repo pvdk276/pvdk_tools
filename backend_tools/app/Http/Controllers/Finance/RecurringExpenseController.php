@@ -6,6 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\RecurringExpense;
 use App\Services\Finance\RecurringExpenseService;
+use App\Services\Finance\DuplicateGuard;
+use App\Models\Finance\AssetContribution;
+use App\Models\Finance\Transaction;
 use Illuminate\Http\Request;
 
 class RecurringExpenseController extends Controller
@@ -32,14 +35,18 @@ class RecurringExpenseController extends Controller
 
     public function store(Request $request, Family $family)
     {
-        return response()->json($this->service->create($family, $request->validate($this->rules())), 201);
+        $item = $this->service->create($family, $request->validate($this->rules()));
+
+        return response()->json($item->toArray() + ['warnings' => app(DuplicateGuard::class)->recurring($family, $item)], 201);
     }
 
     public function update(Request $request, Family $family, RecurringExpense $recurringExpense)
     {
         $rules = collect($this->rules())->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
 
-        return $this->service->update($recurringExpense, $request->validate($rules));
+        $item = $this->service->update($recurringExpense, $request->validate($rules));
+
+        return $item->toArray() + ['warnings' => app(DuplicateGuard::class)->recurring($family, $item)];
     }
 
     public function stop(Request $request, Family $family, RecurringExpense $recurringExpense)
@@ -91,7 +98,19 @@ class RecurringExpenseController extends Controller
             'deduct_remaining' => 'nullable|boolean',
         ]);
 
-        return response()->json($this->service->pay($recurringExpense, $data['year'], $data['month'], $data), 201);
+        $result = $this->service->pay($recurringExpense, $data['year'], $data['month'], $data);
+        // Cảnh báo trùng khoản chi ↔ gửi tích lũy.
+        $guard = app(DuplicateGuard::class);
+        $warnings = match (true) {
+            $result instanceof AssetContribution => $guard->savingVsExpense($family, $result->contribution_date->toDateString(),
+                (float) $result->amount, $result->financial_account_id),
+            $result instanceof Transaction && $result->kind === 'expense' => $guard->expenseVsSaving($family,
+                $result->transaction_date->toDateString(), (float) $result->amount, $result->financial_account_id),
+            default => [],
+        };
+        $body = $result instanceof \Illuminate\Database\Eloquent\Model ? $result->toArray() : $result;
+
+        return response()->json(is_array($body) ? $body + ['warnings' => $warnings] : $body, 201);
     }
 
     public function unpay(Request $request, Family $family, RecurringExpense $recurringExpense)

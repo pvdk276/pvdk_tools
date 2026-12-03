@@ -499,6 +499,12 @@ class TransactionService
             $warnings[] = 'Mã giao dịch/số hóa đơn này đã được ghi nhận trước đó.';
         }
 
+        // Khoản chi trùng với gửi tích lũy (cùng khoản tiền ghi hai cách → trừ hai lần vào Còn lại).
+        if ($data['kind'] === 'expense') {
+            $warnings = [...$warnings, ...app(DuplicateGuard::class)->expenseVsSaving(
+                $family, (string) $data['transaction_date'], (float) $data['amount'], $data['financial_account_id'] ?? null)];
+        }
+
         return $warnings;
     }
 }
