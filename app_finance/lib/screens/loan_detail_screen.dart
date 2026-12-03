@@ -349,7 +349,6 @@ class LoanDetailScreen extends StatelessWidget {
     final original = TextEditingController(text: moneyInput(l['original_principal']));
     final tracking = TextEditingController(text: moneyInput(l['tracking_principal']));
     final rate = TextEditingController(text: '${toNum(l['annual_interest_rate'])}');
-    final payDay = TextEditingController(text: '${l['payment_day']}');
     final note = TextEditingController(text: l['note'] ?? '');
     final feeRate = TextEditingController(
       text: l['prepayment_fee_rate'] != null ? '${toNum(l['prepayment_fee_rate'])}' : '',
@@ -442,11 +441,10 @@ class LoanDetailScreen extends StatelessWidget {
                   ],
                   onChanged: (v) => set(() => dayCount = v!),
                 ),
-                DateField(label: 'Ngày trả kỳ đầu', value: firstPayment, onChanged: (d) => set(() => firstPayment = d)),
-                TextField(
-                  controller: payDay,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Ngày trả hàng tháng'),
+                DateField(
+                  label: 'Ngày trả kỳ đầu (trả hàng tháng ngày ${firstPayment.day})',
+                  value: firstPayment,
+                  onChanged: (d) => set(() => firstPayment = d),
                 ),
                 DateField(label: 'Ngày đáo hạn', value: maturity, onChanged: (d) => set(() => maturity = d)),
                 Align(
@@ -478,7 +476,8 @@ class LoanDetailScreen extends StatelessWidget {
                   decoration: const InputDecoration(labelText: 'Ghi chú'),
                 ),
                 const InfoNote(
-                  'Lịch trả nợ hiện tại không tự đổi. Sau khi sửa, nhấn "Tính toán lại" hoặc "Khớp với ngân hàng".',
+                  'Lưu sẽ tạo lại lịch trả nợ theo thông tin mới (kỳ đánh số từ ngày trả kỳ đầu). '
+                  'Nếu đã ghi nhận thanh toán trên app, hãy dùng "Khớp với ngân hàng".',
                 ),
               ],
             ),
@@ -491,7 +490,7 @@ class LoanDetailScreen extends StatelessWidget {
       ),
     );
     if (ok != true || !context.mounted) return;
-    await runAction(
+    final res = await runAction(
       context,
       () => s.api.put(s.api.f('loans/$id'), {
         'name': name.text.trim(),
@@ -507,7 +506,6 @@ class LoanDetailScreen extends StatelessWidget {
         'interest_method': interestMethod,
         'day_count': dayCount,
         'first_payment_date': dateIso(firstPayment),
-        'payment_day': int.tryParse(payDay.text.trim()) ?? l['payment_day'],
         if (!maturity.isBefore(firstPayment)) 'term_periods': periodsUntil(firstPayment, maturity),
         'maturity_date': dateIso(maturity),
         'prepayment_fee_rate': feeRate.text.trim().isEmpty ? null : dec(feeRate),
@@ -516,6 +514,7 @@ class LoanDetailScreen extends StatelessWidget {
       }),
       success: 'Đã lưu',
     );
+    if (res is Map && res['warning'] != null && context.mounted) showError(context, res['warning']);
   }
 
   /// Khớp với ngân hàng chỉ từ: ngày trả kỳ tới, số tiền kỳ tới, ngày đáo hạn. Không cần biết số kỳ.

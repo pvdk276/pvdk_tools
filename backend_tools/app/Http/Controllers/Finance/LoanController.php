@@ -9,6 +9,8 @@ use App\Models\Finance\LiabilitySchedule;
 use App\Models\Finance\LoanScheduleVersion;
 use App\Services\Finance\LoanService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Carbon\CarbonImmutable;
 
 class LoanController extends Controller
 {
@@ -93,9 +95,25 @@ class LoanController extends Controller
             'status' => 'sometimes|in:active,settled,paused,closed',
             'note' => 'nullable|string|max:1000',
         ]);
+        // Ngày trả hàng tháng luôn theo ngày của kỳ trả đầu tiên.
+        if (isset($data['first_payment_date'])) {
+            $data['payment_day'] = CarbonImmutable::parse($data['first_payment_date'])->day;
+        }
         $liability->update($data);
 
-        return $this->summary($liability->fresh());
+        // Thông tin tính lịch thay đổi → tạo lại lịch ngay (khi chưa có thanh toán ghi trên app).
+        $scheduleFields = ['original_principal', 'tracking_principal', 'tracking_start_date', 'annual_interest_rate', 'day_count',
+            'interest_method', 'repayment_method', 'payment_day', 'first_payment_date', 'term_periods', 'maturity_date'];
+        $warning = null;
+        if ($liability->wasChanged($scheduleFields)) {
+            try {
+                $this->service->rebuild($liability->fresh());
+            } catch (ValidationException $e) {
+                $warning = collect($e->errors())->flatten()->first();
+            }
+        }
+
+        return $this->summary($liability->fresh()) + ['warning' => $warning];
     }
 
     /** Khớp với ngân hàng: ngày + số tiền kỳ tới + ngày đáo hạn → lịch mới áp dụng ngay; các kỳ trước xem như đã trả. */

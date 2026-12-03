@@ -43,7 +43,11 @@ class Liability extends FinanceModel
     public function outstandingPrincipal(): float
     {
         $paid = (float) $this->payments()->where('status', 'confirmed')->sum('principal_paid');
+        // Kỳ "đã trả trước khi theo dõi trên app" (khóa): gốc đã trả nhưng không có giao dịch.
+        $version = $this->appliedVersion()->first();
+        $locked = $version ? (float) LiabilitySchedule::where('schedule_version_id', $version->id)->where('status', 'locked')
+            ->sum('planned_principal') : 0.0;
 
-        return round(max(0, (float) $this->tracking_principal - $paid), 2);
+        return round(max(0, (float) $this->tracking_principal - $paid - $locked), 2);
     }
 }

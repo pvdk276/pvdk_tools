@@ -33,7 +33,8 @@ class LoanService
         return DB::transaction(function () use ($family, $data) {
             $data['tracking_principal'] ??= $data['original_principal'];
             $data['tracking_start_date'] ??= $data['disbursed_at'];
-            $data['payment_day'] ??= CarbonImmutable::parse($data['first_payment_date'])->day;
+            // Ngày trả hàng tháng = ngày của kỳ trả đầu tiên.
+            $data['payment_day'] = CarbonImmutable::parse($data['first_payment_date'])->day;
             $data['interest_method'] ??= 'reducing_balance';
 
             $loan = $family->liabilities()->create(
@@ -50,22 +51,7 @@ class LoanService
                     'loan_disbursement', $loan, "Giải ngân {$loan->name}");
             }
 
-            $rows = $loan->repayment_method === 'custom'
-                ? $this->customRows($data['custom_rows'] ?? [], (float) $loan->tracking_principal)
-                : $this->calc(fn () => $this->calculator->calculate([
-                    'principal' => $loan->tracking_principal,
-                    'annual_rate' => $loan->annual_interest_rate,
-                    'rate_periods' => $loan->rateSchedule(),
-                    'method' => $loan->repayment_method,
-                    'interest_method' => $loan->interest_method,
-                    'day_count' => $loan->day_count,
-                    'accrual_start' => $loan->tracking_start_date->toDateString(),
-                    'first_due_date' => $loan->first_payment_date->toDateString(),
-                    'payment_day' => $loan->payment_day,
-                    'periods' => $loan->term_periods,
-                    'maturity_date' => $loan->maturity_date?->toDateString(),
-                    'mode' => 'reduce_payment',
-                ]));
+            $rows = $this->buildRows($loan, $data['custom_rows'] ?? []);
 
             $version = $this->storeVersion($loan, $rows, [
                 'reason' => 'Tạo khoản vay',
@@ -405,6 +391,80 @@ class LoanService
     }
 
     /**
+     * Lịch trả nợ từ thông tin khoản vay.
+     *  - Kỳ được đánh số từ ngày trả kỳ đầu (first_payment_date), mỗi tháng vào ngày trả hàng tháng.
+     *  - Khoản vay đang trả dở: bắt đầu tính từ kỳ đầu tiên đến hạn sau ngày bắt đầu theo dõi
+     *    với dư nợ gốc lúc bắt đầu theo dõi; số kỳ còn lại = tổng số kỳ − số kỳ đã qua.
+     *  - Kỳ đến hạn trước ngày tạo khoản vay trên app: xem như đã trả (khóa, không tạo giao dịch).
+     */
+    public function buildRows(Liability $loan, array $customRows = []): array
+    {
+        if ($loan->repayment_method === 'custom') {
+            return $this->customRows($customRows, (float) $loan->tracking_principal);
+        }
+        $first = CarbonImmutable::parse($loan->first_payment_date);
+        $start = CarbonImmutable::parse($loan->tracking_start_date);
+        $payDay = (int) $loan->payment_day;
+        $k = 0;
+        // Kỳ đến hạn đúng ngày bắt đầu theo dõi vẫn tính (dư nợ lúc bắt đầu theo dõi là trước khi trả kỳ đó).
+        while ($k < $loan->term_periods - 1 && $this->calculator->dueDate($first, $k, $payDay)->lessThan($start)) {
+            $k++;
+        }
+        $rows = $this->calc(fn () => $this->calculator->calculate([
+            'principal' => $loan->tracking_principal,
+            'annual_rate' => $loan->annual_interest_rate,
+            'rate_periods' => $loan->rateSchedule(),
+            'method' => $loan->repayment_method,
+            'interest_method' => $loan->interest_method,
+            'day_count' => $loan->day_count,
+            // Khoản vay đang trả dở: lãi kỳ đầu tính từ kỳ trước (ngân hàng tính đủ kỳ); khoản vay mới: từ ngày giải ngân.
+            'accrual_start' => ($k > 0 ? $this->calculator->dueDate($first, $k - 1, $payDay) : $start)->toDateString(),
+            'first_due_date' => $this->calculator->dueDate($first, $k, $payDay)->toDateString(),
+            'payment_day' => $payDay,
+            'periods' => max(1, $loan->term_periods - $k),
+            'start_period_no' => $k + 1,
+            'maturity_date' => $loan->maturity_date?->toDateString(),
+            'mode' => 'reduce_payment',
+        ]));
+        $cutoff = CarbonImmutable::parse($loan->created_at ?? now())->toDateString();
+        foreach ($rows as &$r) {
+            if ($r['due_date'] < $cutoff) {
+                $r['status'] = 'locked';
+                $r['note'] = 'Đã trả trước khi theo dõi trên app';
+            }
+        }
+
+        return $rows;
+    }
+
+    /** Tạo lại toàn bộ lịch theo thông tin khoản vay và áp dụng ngay (chỉ khi chưa ghi nhận thanh toán nào). */
+    public function rebuild(Liability $loan, string $reason = 'Cập nhật thông tin khoản vay'): LoanScheduleVersion
+    {
+        if ($loan->payments()->where('status', 'confirmed')->exists()) {
+            throw ValidationException::withMessages(['schedule' => 'Khoản vay đã có thanh toán ghi trên app: hãy dùng "Khớp với ngân hàng" hoặc "Tính toán lại".']);
+        }
+        if ($loan->repayment_method === 'custom') {
+            throw ValidationException::withMessages(['schedule' => 'Lịch tùy chỉnh: hãy nhập lại lịch trả nợ.']);
+        }
+        $rows = $this->buildRows($loan);
+
+        return DB::transaction(function () use ($loan, $rows, $reason) {
+            $current = $loan->appliedVersion()->first();
+            $version = $this->storeVersion($loan, $rows, [
+                'reason' => $reason,
+                'calculation_method' => $loan->repayment_method,
+                'effective_date' => $loan->tracking_start_date->toDateString(),
+                'input_snapshot' => $this->snapshot($loan),
+            ]);
+            $loan->versions()->where('status', 'preview')->update(['status' => 'cancelled']);
+            $current?->update(['status' => 'superseded']);
+            $version->update(['status' => 'applied', 'applied_at' => now()]);
+
+            return $version->fresh('rows');
+        });
+    }
+
+    /**
      * Khớp khoản vay với ngân hàng chỉ từ: ngày trả kỳ tới, số tiền phải trả kỳ tới (gốc + lãi), ngày đáo hạn.
      *  - Số kỳ còn lại = số tháng từ kỳ tới đến đáo hạn (tính cả hai đầu).
      *  - Kỳ tới là kỳ nào trong lịch: theo tháng của ngày trả kỳ tới (không cần biết số kỳ).
@@ -427,9 +487,11 @@ class LoanService
             throw ValidationException::withMessages(['maturity_date' => 'Ngày đáo hạn phải từ tháng của kỳ trả tới trở đi.']);
         }
 
-        // Kỳ tới ứng với kỳ nào của lịch hiện tại (theo tháng đến hạn).
-        $match = $rows->first(fn (LiabilitySchedule $r) => $r->due_date->format('Y-m') === $askedDue->format('Y-m'));
-        $asked = $match?->period_no ?? $rows->filter(fn (LiabilitySchedule $r) => $r->due_date->lessThan($askedDue->startOfMonth()))->count() + 1;
+        // Kỳ tới là kỳ số mấy: đếm theo tháng từ ngày trả kỳ đầu của hợp đồng.
+        $first = CarbonImmutable::parse($loan->first_payment_date);
+        $asked = $askedDue->greaterThanOrEqualTo($first->startOfMonth())
+            ? ($askedDue->year * 12 + $askedDue->month) - ($first->year * 12 + $first->month) + 1
+            : 1;
 
         $rateSchedule = $loan->rateSchedule();
         $rate = isset($data['annual_interest_rate'])
@@ -444,7 +506,8 @@ class LoanService
         }
 
         // Kỳ đã ghi nhận thanh toán trên app được giữ nguyên; lịch mới bắt đầu sau kỳ đã trả cuối cùng.
-        $next = max($asked, (int) $rows->filter(fn (LiabilitySchedule $r) => $r->isLocked())->max('period_no') + 1);
+        $recorded = $rows->whereIn('status', ['paid', 'partial']);
+        $next = max($asked, (int) $recorded->max('period_no') + 1);
         $shift = $next - $asked;
         if ($shift > 0) {
             $outstanding = round($outstanding - (float) $rows->whereBetween('period_no', [$asked, $next - 1])->sum('actual_principal'), 0);
@@ -469,22 +532,18 @@ class LoanService
         $newRows = $this->calc(fn () => $this->calculator->calculate($params));
 
         return DB::transaction(function () use ($loan, $current, $rows, $next, $newRows, $params, $method, $rate, $paymentDay, $outstanding, $periods) {
-            $kept = $rows->where('period_no', '<', $next)->map(function (LiabilitySchedule $r) {
-                $a = collect($r->getAttributes())->only(['period_no', 'due_date', 'interest_days', 'applied_rate', 'opening_principal',
-                    'planned_principal', 'planned_interest', 'planned_fee', 'planned_total', 'actual_principal', 'actual_interest',
-                    'actual_fee', 'paid_date', 'closing_principal', 'status', 'is_manual', 'note'])->all();
-                if (! $r->isLocked()) {
-                    $a['status'] = 'locked';
-                    $a['note'] = $a['note'] ?: 'Đã trả trước khi theo dõi trên app';
-                }
-
-                return $a;
-            })->values()->all();
+            // Chỉ giữ các kỳ đã ghi nhận thanh toán trên app; các kỳ trước kỳ tới coi như đã trả, không cần lưu.
+            $kept = $rows->where('period_no', '<', $next)->whereIn('status', ['paid', 'partial'])
+                ->map(fn (LiabilitySchedule $r) => collect($r->getAttributes())->only(['period_no', 'due_date', 'interest_days',
+                    'applied_rate', 'opening_principal', 'planned_principal', 'planned_interest', 'planned_fee', 'planned_total',
+                    'actual_principal', 'actual_interest', 'actual_fee', 'paid_date', 'closing_principal', 'status', 'is_manual',
+                    'note'])->all())->values()->all();
 
             // Dư nợ gốc theo ngân hàng đã gồm các lần trả đã ghi trên app → cộng lại để dư nợ trên app khớp ngân hàng.
             $paid = (float) $loan->payments()->where('status', 'confirmed')->sum('principal_paid');
             $loan->update([
                 'tracking_principal' => round($outstanding + $paid, 2),
+                'tracking_start_date' => $params['accrual_start'],
                 'annual_interest_rate' => $rate,
                 'repayment_method' => $method,
                 'interest_method' => $params['interest_method'],
