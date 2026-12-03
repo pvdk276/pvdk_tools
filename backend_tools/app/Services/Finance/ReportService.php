@@ -96,6 +96,11 @@ class ReportService
             'due_soon' => $this->dueSoon($family),
             'over_budget' => $this->overBudget($family, $year, $month),
             'trend' => $this->trend($family, $year, $month, 6),
+            // 10 giao dịch nhập gần nhất (theo thời điểm tạo), không phụ thuộc tháng đang xem.
+            'recent_transactions' => $family->transactions()->with([
+                'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name',
+                'group:id,name', 'performer:id,name', 'recurringExpense:id,name',
+            ])->orderByDesc('created_at')->orderByDesc('id')->limit(10)->get(),
         ];
     }
 

@@ -506,10 +506,19 @@ class _ParentRowState extends State<_ParentRow> {
                   child: TextButton.icon(
                     icon: const Icon(Icons.add_rounded, size: 18),
                     label: Text(k == 'income' ? 'Thêm khoản thu con' : 'Thêm khoản chi con'),
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => TransactionFormScreen(initialParent: r)),
-                    ),
+                    onPressed: () {
+                      // Mục con thuộc tháng tài chính đang xem: ngày mặc định là hôm nay nếu nằm trong tháng đó,
+                      // không thì lấy ngày dự kiến của khoản cha.
+                      final (start, end) = context.read<AppState>().periodRange;
+                      final today = DateUtils.dateOnly(DateTime.now());
+                      final date = today.isBefore(start) || today.isAfter(end) ? DateTime.parse(r['due_date']) : today;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => TransactionFormScreen(initialParent: r, initialDate: date),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],

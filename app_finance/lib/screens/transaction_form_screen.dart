@@ -17,6 +17,7 @@ class TransactionFormScreen extends StatefulWidget {
     this.initialKind = 'expense',
     this.initialGroupId,
     this.initialParent,
+    this.initialDate,
     this.initialCategoryId,
   });
 
@@ -25,6 +26,9 @@ class TransactionFormScreen extends StatefulWidget {
 
   /// Mở từ một khoản cố định trong kế hoạch tháng: giao dịch mới thuộc khoản cố định này (khoản cha).
   final Map? initialParent;
+
+  /// Ngày mặc định khi thêm mới (VD thêm mục con của khoản cha ở tháng tài chính đang xem).
+  final DateTime? initialDate;
 
   /// Mở từ một danh mục có kế hoạch trong tháng.
   final int? initialCategoryId;
@@ -107,6 +111,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _performerId = e['performed_by'];
       _parentId = e['recurring_expense_id'];
     }
+    if (e == null && widget.initialDate != null) _date = widget.initialDate!;
     final p = widget.initialParent;
     if (e == null && p != null) {
       _kind = p['kind'] ?? 'expense';
@@ -204,10 +209,16 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           ...List.from((r[0] as Map)['items'] ?? []),
           ...List.from((r[1] as Map)['items'] ?? []),
         ].where((i) => i['is_skipped'] != true).toList();
-        // Giao dịch đang gắn khoản cố định không có trong tháng này vẫn hiển thị được.
-        final cur = widget.existing?['recurring_expense'];
+        // Khoản cha đã chọn không áp dụng cho tháng tài chính này → bỏ chọn (tránh gắn vào khoản cha không tồn tại).
         if (_parentId != null && !_parents.any((i) => i['id'] == _parentId)) {
-          _parents.add({'id': _parentId, 'kind': _kind, 'name': cur?['name'] ?? 'Khoản cố định #$_parentId'});
+          final name =
+              widget.existing?['recurring_expense']?['name'] ?? widget.initialParent?['name'] ?? 'Khoản cố định';
+          _parentId = null;
+          showError(
+            context,
+            '"$name" không áp dụng cho tháng tài chính ${period.month.toString().padLeft(2, '0')}/${period.year} '
+            '— đổi ngày hoặc chọn khoản cha khác.',
+          );
         }
       });
     } catch (e) {

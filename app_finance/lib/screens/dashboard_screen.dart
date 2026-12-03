@@ -121,6 +121,7 @@ class DashboardScreen extends StatelessWidget {
               ),
             ),
             _Unpaid(List.from(d['unpaid_expenses'] ?? [])),
+            _Recent(List.from(d['recent_transactions'] ?? [])),
             if (d['by_member'] != null) _ByMember(d['by_member']),
             _DueSoon(d['due_soon']),
             _OverBudget(List.from(d['over_budget'])),
@@ -512,6 +513,31 @@ class _Unpaid extends StatelessWidget {
           style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.warning),
         ),
       ),
+      child: Column(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const Divider(indent: 68),
+            TransactionTile(items[i], showDate: true),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 10 giao dịch nhập gần nhất (theo thời điểm tạo).
+class _Recent extends StatelessWidget {
+  const _Recent(this.items);
+
+  final List items;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return SectionCard(
+      title: 'Giao dịch gần đây',
+      icon: Icons.history_rounded,
+      padding: const EdgeInsets.fromLTRB(4, 16, 4, 4),
       child: Column(
         children: [
           for (var i = 0; i < items.length; i++) ...[

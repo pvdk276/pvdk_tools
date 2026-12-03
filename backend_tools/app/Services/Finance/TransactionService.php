@@ -9,6 +9,7 @@ use App\Models\Finance\ExpenseGroup;
 use App\Models\Finance\Family;
 use App\Models\Finance\FinancialAccount;
 use App\Models\Finance\RecurringExpense;
+use App\Models\Finance\RecurringExpenseMonth;
 use App\Models\Finance\Transaction;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -143,6 +144,8 @@ class TransactionService
                     'recurring_expense_id' => $data['recurring_expense_id'],
                     'recurring_period' => $data['recurring_period'] ?? null,
                     'transaction_date' => $tx->transaction_date->toDateString(),
+                    'payment_method' => $tx->payment_method,
+                    'credit_card_id' => $tx->credit_card_id,
                 ]);
             }
             $tx->update($allowed);
@@ -419,11 +422,22 @@ class TransactionService
             throw ValidationException::withMessages(['recurring_expense_id' => $kind === 'income' ? 'Khoản thu cố định không hợp lệ.' : 'Khoản chi cố định không hợp lệ.']);
         }
         if (! empty($data['recurring_period'])) {
-            return [$item->id, CarbonImmutable::parse($data['recurring_period'])->startOfMonth()->toDateString()];
+            $key = CarbonImmutable::parse($data['recurring_period'])->startOfMonth();
+            [$y, $m] = [$key->year, $key->month];
+        } else {
+            // Tháng tài chính ghi nhận (chi thẻ sau ngày chốt → tháng sau), khớp withReportPeriod.
+            [$y, $m] = $family->periodOf(CarbonImmutable::parse(self::reportDate($family, ['kind' => $kind] + $data)));
         }
-        [$y, $m] = $family->periodOf(CarbonImmutable::parse($data['transaction_date']));
+        // Khoản cha phải áp dụng cho tháng tài chính đó (đang hiệu lực hoặc đã chốt riêng tháng đó).
+        $key = RecurringExpense::periodKey($y, $m);
+        $applies = RecurringExpense::whereKey($item->id)->activeIn($y, $m)->exists()
+            || RecurringExpenseMonth::where('recurring_expense_id', $item->id)->whereDate('period', $key)->exists();
+        if (! $applies) {
+            throw ValidationException::withMessages(['recurring_expense_id' => sprintf(
+                '"%s" không áp dụng cho tháng tài chính %02d/%d — đổi ngày hoặc chọn khoản cha khác.', $item->name, $m, $y)]);
+        }
 
-        return [$item->id, RecurringExpense::periodKey($y, $m)];
+        return [$item->id, $key];
     }
 
     /** Thành viên thực hiện phải thuộc gia đình. */
