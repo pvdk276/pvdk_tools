@@ -416,6 +416,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       isExpanded: true,
       decoration: InputDecoration(
         labelText: _kind == 'income' ? 'Thuộc khoản thu cố định' : 'Thuộc khoản chi cố định',
+        helperText: _parentId == null
+            ? null
+            : 'Chỉ ghi nhận số thực tế; tích "${_kind == 'income' ? 'Đã nhận' : 'Đã thanh toán'}" để xác nhận',
         prefixIcon: Icon(Icons.account_tree_rounded, color: cs.primary),
       ),
       items: [

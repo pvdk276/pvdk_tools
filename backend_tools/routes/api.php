@@ -101,6 +101,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::get('transactions/{transaction}', [TransactionController::class, 'show']);
         Route::put('transactions/{transaction}', [TransactionController::class, 'update']);
         Route::post('transactions/{transaction}/confirm', [TransactionController::class, 'confirm']);
+        Route::post('transactions/{transaction}/unconfirm', [TransactionController::class, 'unconfirm']);
         Route::post('transactions/{transaction}/cancel', [TransactionController::class, 'cancel']);
         Route::post('transactions/{transaction}/pay', [TransactionController::class, 'pay']);
         Route::post('transactions/{transaction}/unpay', [TransactionController::class, 'unpay']);

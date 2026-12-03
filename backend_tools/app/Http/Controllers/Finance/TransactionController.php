@@ -41,6 +41,11 @@ class TransactionController extends Controller
         $data = $this->validated($request);
         $makeRecurring = (bool) ($data['make_recurring'] ?? false) && in_array($data['kind'], ['expense', 'income'], true);
         unset($data['make_recurring']);
+        // Nhập thu thuộc khoản cố định (kế hoạch): chỉ ghi nhận số thực tế; tích "Đã nhận" mới xác nhận vào tài khoản.
+        // (Khoản chi luôn chỉ được lưu; tích "Đã thanh toán" mới xác nhận thanh toán.)
+        if (! $makeRecurring && $data['kind'] === 'income' && ! empty($data['recurring_expense_id'])) {
+            $data['status'] = 'draft';
+        }
 
         // Ô "Chi cố định hàng tháng": tạo khoản cố định và gắn giao dịch này là khoản đã chi của tháng.
         [$tx, $warnings] = $makeRecurring
@@ -98,6 +103,12 @@ class TransactionController extends Controller
     public function unpay(Family $family, Transaction $transaction)
     {
         return $this->service->unpay($transaction);
+    }
+
+    /** Bỏ tích "Đã nhận" khoản thu: về trạng thái chờ, giữ số đã ghi nhận. */
+    public function unconfirm(Family $family, Transaction $transaction)
+    {
+        return $this->service->unconfirm($transaction);
     }
 
     public function cancel(Request $request, Family $family, Transaction $transaction)

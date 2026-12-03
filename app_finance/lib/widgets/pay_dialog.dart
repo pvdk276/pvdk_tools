@@ -70,10 +70,17 @@ Future<bool?> askPaid(
   return ok == true ? deductAccount : null;
 }
 
-/// Khoản chi có thể tích "Đã thanh toán": đã lưu (không nháp, không hủy).
-bool canMarkPaid(dynamic tx) => tx['kind'] == 'expense' && tx['status'] == 'confirmed';
+/// Tích được: khoản chi đã lưu (không nháp, không hủy); khoản thu thuộc khoản cố định (ghi nhận → tích "Đã nhận").
+bool canMarkPaid(dynamic tx) =>
+    (tx['kind'] == 'expense' && tx['status'] == 'confirmed') ||
+    (tx['kind'] == 'income' && tx['recurring_expense_id'] != null && tx['status'] != 'cancelled');
 
-bool isPaid(dynamic tx) => tx['paid_at'] != null;
+/// Chi: đã tích "Đã thanh toán". Thu: đã xác nhận nhận tiền.
+bool isPaid(dynamic tx) => tx['kind'] == 'income' ? tx['status'] == 'confirmed' : tx['paid_at'] != null;
+
+String paidLabel(dynamic tx) => tx['kind'] == 'income'
+    ? (isPaid(tx) ? 'Đã nhận' : 'Chưa nhận')
+    : (isPaid(tx) ? 'Đã thanh toán' : 'Chưa thanh toán');
 
 String txSource(dynamic tx) =>
     tx['payment_method'] == 'credit_card' ? (tx['credit_card']?['card_name'] ?? '') : (tx['account']?['name'] ?? '');
@@ -81,6 +88,26 @@ String txSource(dynamic tx) =>
 Future<void> togglePaid(BuildContext context, dynamic tx, {VoidCallback? done}) async {
   final s = context.read<AppState>();
   final id = tx['id'];
+  if (tx['kind'] == 'income') {
+    // Thu đã ghi nhận theo kế hoạch: tích "Đã nhận" mới cộng vào tài khoản.
+    final received = isPaid(tx);
+    final ok = await confirm(
+      context,
+      received ? 'Bỏ đánh dấu đã nhận?' : 'Đã nhận ${money(tx['amount'])}?',
+      received
+          ? 'Số dư tài khoản giảm lại; khoản thu vẫn được ghi nhận (chờ nhận).'
+          : 'Cộng vào tài khoản ${tx['account']?['name'] ?? ''}.',
+      ok: received ? 'Bỏ đánh dấu' : 'Đã nhận',
+    );
+    if (!ok || !context.mounted) return;
+    await runAction(
+      context,
+      () => s.api.post(s.api.f('transactions/$id/${received ? 'unconfirm' : 'confirm'}')),
+      success: received ? null : 'Đã nhận',
+    );
+    done?.call();
+    return;
+  }
   if (isPaid(tx)) {
     final ok = await confirm(
       context,
@@ -121,7 +148,7 @@ class PaidCheckbox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: isPaid(tx) ? 'Đã thanh toán' : 'Chưa thanh toán — tích để thanh toán',
+    message: isPaid(tx) ? paidLabel(tx) : '${paidLabel(tx)} — tích để xác nhận',
     child: Checkbox(
       value: isPaid(tx),
       onChanged: (_) => togglePaid(context, tx, done: done),

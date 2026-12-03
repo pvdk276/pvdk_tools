@@ -9,6 +9,7 @@ import '../state/app_state.dart';
 import '../widgets/common.dart';
 import '../widgets/pay_dialog.dart';
 import 'expense_group_screens.dart';
+import 'planning_screens.dart';
 import 'transaction_form_screen.dart';
 
 Color kindColor(BuildContext context, String? kind) => switch (kind) {
@@ -328,7 +329,11 @@ class _MonthPlan extends StatelessWidget {
             icon: categoryIcon(i['category']?['name'], type: k),
             color: colorFor(i['category']?['name']),
             title: i['name'],
-            sub: 'Cố định${(i['entries_count'] ?? 0) > 0 ? ' · ${i['entries_count']} giao dịch' : ''}',
+            sub: [
+              'Cố định',
+              if ((i['entries_count'] ?? 0) > 0) '${i['entries_count']} ghi nhận',
+              if ((i['pending_count'] ?? 0) > 0) '${i['pending_count']} chờ ${k == 'income' ? 'nhận' : 'thanh toán'}',
+            ].join(' · '),
             actual: toNum(i['actual']),
             planned: toNum(i['amount']),
             done: i['paid'] == true,
@@ -397,7 +402,6 @@ class _MonthPlan extends StatelessWidget {
     required Widget Function() open,
   }) {
     final cs = Theme.of(context).colorScheme;
-    final over = k == 'expense' && actual > planned + 0.5;
     return ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14),
@@ -416,20 +420,7 @@ class _MonthPlan extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                money(actual, symbol: false),
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: over ? AppColors.expense : (actual > 0 ? kindColor(context, k) : cs.onSurfaceVariant),
-                ),
-              ),
-              Text('/ ${money(planned, symbol: false)}', style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-            ],
-          ),
+          PlanActualAmounts(planned: planned, actual: actual > 0 ? actual : null, done: done, expense: k == 'expense'),
           const SizedBox(width: 4),
           Icon(
             done ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
@@ -601,7 +592,7 @@ class TransactionTile extends StatelessWidget {
                   decoration: cancelled ? TextDecoration.lineThrough : null,
                 ),
               ),
-              if (unpaid) const Text('Chưa thanh toán', style: TextStyle(fontSize: 11, color: AppColors.warning)),
+              if (unpaid) Text(paidLabel(tx), style: const TextStyle(fontSize: 11, color: AppColors.warning)),
             ],
           ),
           if (canMarkPaid(tx)) PaidCheckbox(tx),
@@ -678,7 +669,7 @@ class TransactionDetailScreen extends StatelessWidget {
                             size: 16,
                             color: isPaid(tx) ? AppColors.income : AppColors.warning,
                           ),
-                          label: Text(isPaid(tx) ? 'Đã thanh toán' : 'Chưa thanh toán'),
+                          label: Text(paidLabel(tx)),
                           visualDensity: VisualDensity.compact,
                         ),
                     ],
@@ -694,7 +685,7 @@ class TransactionDetailScreen extends StatelessWidget {
                     if (tx['group'] != null)
                       KV('Thuộc khoản chi', tx['group']['name'], icon: Icons.folder_open_rounded),
                     if (tx['recurring_expense'] != null)
-                      KV('Chi cố định', tx['recurring_expense']['name'], icon: Icons.repeat_rounded),
+                      KV('Khoản cố định', tx['recurring_expense']['name'], icon: Icons.repeat_rounded),
                     if (cat != null) KV('Danh mục', cat, icon: categoryIcon(cat, type: kind)),
                     if (kind == 'expense')
                       KV(
@@ -731,9 +722,16 @@ class TransactionDetailScreen extends StatelessWidget {
                     child: CheckboxListTile(
                       value: isPaid(tx),
                       onChanged: (_) => togglePaid(context, tx, done: reload),
-                      title: const Text('Đã thanh toán', style: TextStyle(fontWeight: FontWeight.w700)),
+                      title: Text(
+                        kind == 'income' ? 'Đã nhận' : 'Đã thanh toán',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                       subtitle: Text(
-                        isPaid(tx)
+                        kind == 'income'
+                            ? (isPaid(tx)
+                                  ? 'Đã cộng vào tài khoản.'
+                                  : 'Đã ghi nhận số thực tế, chưa cộng vào tài khoản. Tích để xác nhận đã nhận.')
+                            : isPaid(tx)
                             ? 'Đã tính vào thực tế đã chi${tx['paid_remaining_item_id'] != null ? ', đã trừ Còn lại' : ''}'
                                   '${tx['paid_deduct_account'] == true ? ', đã trừ tài khoản/ghi nợ thẻ' : ''}'
                             : 'Đã lưu, chưa tính vào thực tế. Tích để thanh toán.',

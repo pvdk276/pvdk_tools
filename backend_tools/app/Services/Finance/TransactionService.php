@@ -174,6 +174,21 @@ class TransactionService
         });
     }
 
+    /** Bỏ xác nhận khoản thu (bỏ tích "Đã nhận"): hoàn bút toán tài khoản, giữ lại số đã ghi nhận ở trạng thái chờ. */
+    public function unconfirm(Transaction $tx): Transaction
+    {
+        if ($tx->status !== 'confirmed' || $tx->kind !== 'income') {
+            throw ValidationException::withMessages(['status' => 'Chỉ bỏ xác nhận được khoản thu đã nhận.']);
+        }
+
+        return DB::transaction(function () use ($tx) {
+            $this->ledger->voidFor($tx);
+            $tx->update(['status' => 'draft', 'confirmed_at' => null]);
+
+            return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
+        });
+    }
+
     /** Hủy giao dịch: đảo bút toán tài khoản và dư nợ thẻ, giữ lại lịch sử. */
     public function cancel(Transaction $tx, ?string $reason = null): Transaction
     {

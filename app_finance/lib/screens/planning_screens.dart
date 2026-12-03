@@ -346,9 +346,9 @@ class RecurringChecklist extends StatelessWidget {
                       if ((r['entries_count'] ?? 0) > 1)
                         IconText(Icons.account_tree_rounded, '${r['entries_count']} giao dịch', size: 11),
                       if (!paid && r['entered'] == true)
-                        const IconText(
+                        IconText(
                           Icons.pending_actions_rounded,
-                          'Đã nhập, chưa thanh toán',
+                          _income ? 'Đã ghi nhận, chưa nhận' : 'Đã ghi nhận, chưa thanh toán',
                           size: 11,
                           color: AppColors.warning,
                         ),
@@ -367,22 +367,11 @@ class RecurringChecklist extends StatelessWidget {
                 ],
               ),
             ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  money(
-                    (r['entries_count'] ?? 0) > 1 ? r['actual'] : (r['transaction']?['amount'] ?? r['amount']),
-                    symbol: false,
-                  ),
-                  style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
-                ),
-                if ((r['entries_count'] ?? 0) > 1 || (paid && toNum(r['actual']) != toNum(r['amount'])))
-                  Text(
-                    'KH ${money(r['amount'], symbol: false)}',
-                    style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
-                  ),
-              ],
+            PlanActualAmounts(
+              planned: r['amount'],
+              actual: r['entered'] == true ? r['actual'] : null,
+              done: paid,
+              expense: !_income,
             ),
             IconButton(
               tooltip: 'Sửa riêng tháng này',
@@ -403,7 +392,8 @@ class RecurringChecklist extends StatelessWidget {
       final ok = await confirm(
         context,
         'Bỏ đánh dấu đã thanh toán?',
-        'Hoàn lại Còn lại thực tế và số dư tài khoản (nếu đã trừ). Khoản chi "${r['name']}" vẫn được lưu.',
+        'Hoàn lại các giao dịch được thanh toán khi tích mục này (Còn lại, số dư tài khoản). '
+            'Giao dịch con đã tích riêng giữ nguyên; khoản chi vẫn được lưu.',
         ok: 'Bỏ đánh dấu',
       );
       if (!ok || !context.mounted) return;
@@ -413,8 +403,23 @@ class RecurringChecklist extends StatelessWidget {
       );
       return;
     }
+    if (r['entered'] == true && (r['pending_count'] ?? 0) == 0) {
+      // Các giao dịch con đã thanh toán riêng: chỉ đánh dấu hoàn tất mục cha.
+      final ok = await confirm(
+        context,
+        'Hoàn tất "${r['name']}"?',
+        'Các giao dịch đã ghi nhận (${money(r['actual'])}) đều đã thanh toán. Đánh dấu khoản cố định này đã thanh toán.',
+        ok: 'Đã thanh toán',
+      );
+      if (!ok || !context.mounted) return;
+      await runAction(
+        context,
+        () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {'year': s.year, 'month': s.monthNo}),
+      );
+      return;
+    }
     final entered = r['transaction'];
-    final many = (r['entries_count'] ?? 0) > 1;
+    final many = (r['pending_count'] ?? 0) > 1;
     final amount = TextEditingController(text: moneyInput(entered?['amount'] ?? r['amount']));
     var date = DateTime.parse(entered?['transaction_date'] ?? r['due_date']);
     final card = r['payment_method'] == 'credit_card';
@@ -426,7 +431,7 @@ class RecurringChecklist extends StatelessWidget {
       isCard: card,
       fields: (set) => [
         if (many)
-          InfoNote('Thanh toán tất cả ${r['entries_count']} giao dịch đã nhập của khoản này.')
+          InfoNote('Thanh toán ${r['pending_count']} giao dịch đang chờ của khoản này.')
         else
           MoneyField(controller: amount, label: 'Số tiền thực tế', icon: Icons.payments_rounded),
         if (entered == null) DateField(label: 'Ngày chi', value: date, onChanged: (d) => set(() => date = d)),
@@ -455,14 +460,23 @@ class RecurringChecklist extends StatelessWidget {
         context,
         'Bỏ đánh dấu ${_doneLabel(_kind).toLowerCase()}?',
         _income
-            ? ((r['entries_count'] ?? 0) > 1
-                  ? 'Hủy cả ${r['entries_count']} khoản thu đã ghi của "${r['name']}" tháng này; số dư tài khoản giảm lại.'
-                  : 'Khoản thu "${r['name']}" của tháng này sẽ bị hủy, số dư tài khoản giảm lại.')
+            ? 'Bỏ xác nhận các khoản được nhận khi tích mục này (số đã ghi nhận vẫn giữ). Khoản tích riêng giữ nguyên.'
             : 'Giao dịch "${r['name']}" của tháng này sẽ bị hủy, số dư tài khoản được hoàn lại.',
         ok: 'Bỏ đánh dấu',
       );
       if (!ok || !context.mounted) return;
       await runAction(context, () => s.api.post(s.api.f('recurring-expenses/${r['id']}/unpay'), period));
+      return;
+    }
+    if (_income && r['entered'] == true && (r['pending_count'] ?? 0) == 0) {
+      final ok = await confirm(
+        context,
+        'Hoàn tất "${r['name']}"?',
+        'Các khoản đã ghi nhận (${money(r['actual'])}) đều đã nhận. Đánh dấu khoản thu cố định này đã nhận.',
+        ok: 'Đã nhận',
+      );
+      if (!ok || !context.mounted) return;
+      await runAction(context, () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), period));
       return;
     }
     final amount = TextEditingController(text: moneyInput(r['transaction']?['amount'] ?? r['amount']));
@@ -1192,4 +1206,49 @@ Future<void> editAccumulation(BuildContext context, dynamic a) async {
       'actual_amount': parseMoney(actual.text),
     }),
   );
+}
+
+/// Hai cột rõ ràng: Kế hoạch / Thực tế (thực tế = số đã ghi nhận; chưa có thì "—").
+class PlanActualAmounts extends StatelessWidget {
+  const PlanActualAmounts({super.key, required this.planned, this.actual, this.done = false, this.expense = true});
+
+  final dynamic planned;
+  final dynamic actual;
+  final bool done;
+  final bool expense;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final a = actual == null ? null : toNum(actual);
+    final over = a != null && expense && a > toNum(planned) + 0.5;
+    Widget line(String label, String value, {Color? color, bool bold = false}) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant)),
+        const SizedBox(width: 4),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: bold ? 14 : 12,
+            fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+            color: color,
+          ),
+        ),
+      ],
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        line('KH', money(planned, symbol: false), color: cs.onSurfaceVariant),
+        line(
+          'TT',
+          a == null ? '—' : money(a, symbol: false),
+          bold: true,
+          color: a == null ? cs.outline : (over ? AppColors.expense : (done ? AppColors.income : null)),
+        ),
+      ],
+    );
+  }
 }
