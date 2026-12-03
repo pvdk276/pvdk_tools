@@ -444,6 +444,13 @@ class _ObligationTab extends StatelessWidget {
               empty: _card
                   ? 'Không có kỳ thẻ nào đến hạn thanh toán trong tháng.'
                   : 'Không có kỳ vay nào đến hạn trong tháng.',
+              footer: _card
+                  ? null
+                  : TextButton.icon(
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Thêm trả trước'),
+                      onPressed: () => _addPrepay(context, items),
+                    ),
               children: [for (final i in items) _item(context, i)],
             ),
             if (extraItems.isNotEmpty)
@@ -663,6 +670,78 @@ class _ObligationTab extends StatelessWidget {
         ),
       );
     }
+  }
+
+  /// "+ Thêm trả trước": chọn khoản vay → kỳ của tháng này (nếu có), không thì kỳ chưa trả gần nhất.
+  Future<void> _addPrepay(BuildContext context, List items) async {
+    final s = context.read<AppState>();
+    List loans = [];
+    try {
+      loans = List.from(await s.api.get(s.api.f('loans'))).where((l) => l['status'] == 'active').toList();
+    } catch (_) {}
+    if (!context.mounted) return;
+    dynamic candidate(dynamic l) {
+      final here = items.where((i) => i['liability_id'] == l['id'] && i['paid'] != true).toList();
+      if (here.isNotEmpty) return here.first;
+      final n = l['next_due'];
+      if (n == null) return null;
+      return {
+        'liability_id': l['id'],
+        'schedule_id': n['id'],
+        'version_id': n['schedule_version_id'],
+        'name': l['name'],
+        'period_no': n['period_no'],
+        'due_date': n['due_date'],
+        'principal': n['planned_principal'],
+        'interest': n['planned_interest'],
+        'fee': n['planned_fee'],
+        'amount': n['planned_total'],
+        'prepay_principal': n['prepay_principal'] ?? 0,
+        'prepay_fee': n['prepay_fee'] ?? 0,
+        'closing_principal': n['closing_principal'],
+      };
+    }
+
+    final options = [for (final l in loans) ?candidate(l)];
+    if (options.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Không có khoản vay nào còn kỳ chưa trả.')));
+      return;
+    }
+    final picked = options.length == 1
+        ? options.first
+        : await showModalBottomSheet<dynamic>(
+            context: context,
+            builder: (c) => SafeArea(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  const ListTile(
+                    title: Text('Trả trước cho khoản vay', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                  for (final o in options)
+                    ListTile(
+                      leading: const Icon(Icons.account_balance_rounded),
+                      title: Text(o['name']),
+                      subtitle: Text(
+                        'Kỳ ${o['period_no']} · hạn ${dateVn(o['due_date'])}'
+                        '${toNum(o['prepay_principal']) > 0 ? ' · đã có trả trước ${moneyShort(o['prepay_principal'])}' : ''}',
+                      ),
+                      trailing: Text(money(o['amount'], symbol: false)),
+                      onTap: () => Navigator.pop(c, o),
+                    ),
+                ],
+              ),
+            ),
+          );
+    if (picked == null || !context.mounted) return;
+    if (toNum(picked['prepay_principal']) > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Kỳ này đã có kế hoạch trả trước. Hủy kế hoạch cũ (menu ⋮) rồi lập lại.')),
+      );
+      return;
+    }
+    await _planPrepay(context, picked);
   }
 
   Future<void> _cancelPrepay(BuildContext context, dynamic i) async {
