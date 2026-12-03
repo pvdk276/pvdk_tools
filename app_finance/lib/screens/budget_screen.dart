@@ -94,13 +94,16 @@ class _BudgetTab extends StatelessWidget {
         final q = {'year': s.year, 'month': s.monthNo};
         return [
           await s.api.get(s.api.f('budgets'), query: {...q, 'type': type}),
-          if (_expense) await s.api.get(s.api.f('recurring-expenses'), query: q),
+          await s.api.get(s.api.f('recurring-expenses'), query: {...q, 'kind': type}),
         ];
       },
       builder: (context, data, reload) {
         final lines = List.from(data[0]);
         final planned = lines.fold<double>(0, (a, l) => a + toNum(l['planned_amount']));
         final actual = lines.fold<double>(0, (a, l) => a + toNum(l['actual_amount']));
+        final extraPlanned = lines.fold<double>(0, (a, l) => a + toNum(l['extra_planned']));
+        final extraActual = lines.fold<double>(0, (a, l) => a + toNum(l['extra_actual']));
+        final label = _expense ? 'Chi' : 'Thu';
         return ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
@@ -117,22 +120,27 @@ class _BudgetTab extends StatelessWidget {
                           Navigator.push(context, MaterialPageRoute(builder: (_) => PlanScreen(type: type))),
                     ),
                   ),
-                  if (_expense) ...[
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.repeat_rounded),
-                        label: const Text('Chi cố định'),
-                        onPressed: () =>
-                            Navigator.push(context, MaterialPageRoute(builder: (_) => const RecurringScreen())),
-                      ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.repeat_rounded),
+                      label: Text('$label cố định'),
+                      onPressed: () =>
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => RecurringScreen(kind: type))),
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
-            if (_expense) RecurringChecklist(data[1]),
-            GroupHeader(_expense ? 'Theo danh mục' : 'Theo nguồn thu'),
+            // Phía trên: cố định hàng tháng. Phía dưới: phát sinh thêm theo danh mục.
+            RecurringChecklist(data[1]),
+            GroupHeader(
+              '$label phát sinh thêm',
+              trailing: Text(
+                '${moneyShort(extraActual)} / ${moneyShort(extraPlanned)}',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: color),
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Card(
@@ -217,10 +225,10 @@ class _BudgetTab extends StatelessWidget {
     );
   }
 
+  /// Dòng phát sinh thêm theo danh mục (không gồm khoản cố định).
   Widget _line(BuildContext context, dynamic l) {
-    final p = toNum(l['planned_amount']);
-    final a = toNum(l['actual_amount']);
-    final rec = toNum(l['recurring_amount']);
+    final p = toNum(l['extra_planned']);
+    final a = toNum(l['extra_actual'] ?? l['actual_amount']);
     final over = _expense && a > p && (p > 0 || a > 0);
     final name = l['category_name'] as String;
     final c = colorFor(name);
@@ -315,16 +323,10 @@ class _BudgetTab extends StatelessWidget {
                         color: AppColors.warning,
                       ),
                     ),
-                  if (rec > 0 || l['note'] != null)
+                  if (l['note'] != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
-                      child: Wrap(
-                        spacing: 10,
-                        children: [
-                          if (rec > 0) IconText(Icons.repeat_rounded, '${moneyShort(rec)} cố định', size: 11),
-                          if (l['note'] != null) IconText(Icons.notes_rounded, l['note'], size: 11),
-                        ],
-                      ),
+                      child: IconText(Icons.notes_rounded, l['note'], size: 11),
                     ),
                 ],
               ),
@@ -337,7 +339,6 @@ class _BudgetTab extends StatelessWidget {
 
   Future<void> _edit(BuildContext context, dynamic l) async {
     final s = context.read<AppState>();
-    final rec = toNum(l['recurring_amount']);
     final amount = TextEditingController(text: moneyInput(l['extra_planned'] ?? l['planned_amount']));
     final note = TextEditingController(text: l['note'] ?? '');
     final key = GlobalKey<FormState>();
@@ -352,10 +353,9 @@ class _BudgetTab extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (rec > 0) KV('Chi cố định', money(rec), icon: Icons.repeat_rounded),
               MoneyField(
                 controller: amount,
-                label: rec > 0 ? 'Kế hoạch thêm' : 'Kế hoạch',
+                label: 'Kế hoạch phát sinh thêm',
                 allowZero: true,
                 icon: Icons.flag_rounded,
               ),
@@ -364,7 +364,18 @@ class _BudgetTab extends StatelessWidget {
                 decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
               ),
               const SizedBox(height: 8),
-              KV('Thực tế', money(l['actual_amount']), icon: Icons.check_circle_rounded, bold: true),
+              KV(
+                'Thực tế phát sinh thêm',
+                money(l['extra_actual'] ?? l['actual_amount']),
+                icon: Icons.check_circle_rounded,
+                bold: true,
+              ),
+              if (toNum(l['recurring_amount']) > 0 || toNum(l['recurring_actual']) > 0)
+                KV(
+                  _expense ? 'Chi cố định (KH / TT)' : 'Thu cố định (KH / TT)',
+                  '${moneyShort(l['recurring_amount'])} / ${moneyShort(l['recurring_actual'])}',
+                  icon: Icons.repeat_rounded,
+                ),
             ],
           ),
         ),

@@ -36,12 +36,16 @@ class RecurringExpenseService
 
     public function create(Family $family, array $data): RecurringExpense
     {
-        $this->assertRefs($family, $data);
+        $kind = ($data['kind'] ?? 'expense') === 'income' ? 'income' : 'expense';
+        $this->assertRefs($family, $data, $kind);
         [$y, $m] = isset($data['start_year'], $data['start_month'])
             ? [(int) $data['start_year'], (int) $data['start_month']]
             : $family->periodOf(now());
+        $start = RecurringExpense::periodKey($y, $m);
+        $end = $this->endPeriod($data, $start);
 
         return $family->recurringExpenses()->create([
+            'kind' => $kind,
             'name' => $data['name'],
             'category_id' => $data['category_id'],
             'amount' => $data['amount'],
@@ -49,7 +53,8 @@ class RecurringExpenseService
             'financial_account_id' => ($data['payment_method'] ?? 'bank') === 'credit_card' ? null : ($data['financial_account_id'] ?? null),
             'credit_card_id' => ($data['payment_method'] ?? null) === 'credit_card' ? ($data['credit_card_id'] ?? null) : null,
             'day_of_month' => $data['day_of_month'] ?? 1,
-            'start_period' => RecurringExpense::periodKey($y, $m),
+            'start_period' => $start,
+            'end_period' => $end,
             'note' => $data['note'] ?? null,
         ]);
     }
@@ -57,13 +62,36 @@ class RecurringExpenseService
     /** Sửa cài đặt chung: chốt các tháng trước trước khi sửa → chỉ áp dụng từ tháng hiện tại trở đi. */
     public function update(RecurringExpense $item, array $data): RecurringExpense
     {
-        $this->assertRefs($item->family_id, $data + $item->only(['category_id', 'payment_method', 'financial_account_id', 'credit_card_id']));
+        $this->assertRefs($item->family_id, $data + $item->only(['category_id', 'payment_method', 'financial_account_id', 'credit_card_id']), $item->kind);
         $this->freezePast($item);
-        $item->update(collect($data)->only([
+        $values = collect($data)->only([
             'name', 'category_id', 'amount', 'payment_method', 'financial_account_id', 'credit_card_id', 'day_of_month', 'note',
-        ])->all());
+        ])->all();
+        // Thời hạn: gửi end_year/end_month = null → không thời hạn.
+        if (array_key_exists('end_year', $data) || array_key_exists('end_month', $data)) {
+            $values['end_period'] = $this->endPeriod($data, $item->start_period->toDateString());
+            if ($values['end_period']) {
+                RecurringExpenseMonth::where('recurring_expense_id', $item->id)
+                    ->whereDate('period', '>', $values['end_period'])->delete();
+            }
+        }
+        $item->update($values);
 
         return $item->fresh(['category', 'account', 'creditCard']);
+    }
+
+    /** Tháng cuối áp dụng (thời hạn) từ end_year/end_month; null = không thời hạn. */
+    private function endPeriod(array $data, string $start): ?string
+    {
+        if (empty($data['end_year']) || empty($data['end_month'])) {
+            return null;
+        }
+        $end = RecurringExpense::periodKey((int) $data['end_year'], (int) $data['end_month']);
+        if ($end < $start) {
+            throw ValidationException::withMessages(['end_month' => 'Tháng kết thúc phải từ tháng bắt đầu trở đi.']);
+        }
+
+        return $end;
     }
 
     /** Ngừng áp dụng từ tháng (năm, tháng) trở đi; lịch sử các tháng trước giữ nguyên. */
@@ -80,17 +108,18 @@ class RecurringExpenseService
     }
 
     /** Danh sách khoản cố định của tháng (theo dữ liệu riêng của tháng) kèm trạng thái đã chi. */
-    public function forPeriod(Family $family, int $year, int $month): array
+    public function forPeriod(Family $family, int $year, int $month, string $kind = 'expense'): array
     {
         $key = RecurringExpense::periodKey($year, $month);
-        $items = $this->itemsFor($family, $year, $month, withSkipped: true);
+        $items = $this->itemsFor($family, $year, $month, withSkipped: true, kind: $kind);
         $active = $items->where('is_skipped', false);
 
         $entered = Transaction::whereIn('recurring_expense_id', $items->pluck('id'))
             ->whereDate('recurring_period', $key)
             ->where('status', '!=', 'cancelled')
             ->get()->keyBy('recurring_expense_id');
-        $paid = $entered->filter(fn ($t) => $t->status === 'confirmed' && $t->paid_at !== null);
+        // Chi: đã tích "Đã thanh toán". Thu: đã ghi nhận (xác nhận) là đã nhận.
+        $paid = $entered->filter(fn ($t) => $t->status === 'confirmed' && ($t->kind === 'income' || $t->paid_at !== null));
 
         $list = $items->map(fn (array $r) => $r + [
             'due_date' => $this->dueDate($family, $r['day_of_month'], $year, $month)->toDateString(),
@@ -100,6 +129,7 @@ class RecurringExpenseService
         ])->values();
 
         return [
+            'kind' => $kind,
             'items' => $list,
             'planned_total' => round((float) $active->sum('amount'), 2),
             'paid_total' => round((float) $paid->sum('amount'), 2),
@@ -114,7 +144,7 @@ class RecurringExpenseService
      *
      * @return Collection<int, array<string, mixed>>
      */
-    public function itemsFor(Family $family, int $year, int $month, bool $withSkipped = false): Collection
+    public function itemsFor(Family $family, int $year, int $month, bool $withSkipped = false, ?string $kind = 'expense'): Collection
     {
         if ($this->isPast($family, $year, $month)) {
             $this->freezeMonth($family, $year, $month);
@@ -125,6 +155,7 @@ class RecurringExpenseService
         $templates = RecurringExpense::withTrashed()->where('family_id', $family->id)
             ->where(fn ($q) => $q->whereIn('id', $rows->keys())
                 ->orWhere(fn ($q) => $q->whereNull('deleted_at')->activeIn($year, $month)))
+            ->when($kind, fn ($q) => $q->where('kind', $kind))
             ->get()->keyBy('id');
 
         $items = $templates->map(function (RecurringExpense $t) use ($rows) {
@@ -133,6 +164,7 @@ class RecurringExpenseService
 
             return collect(self::MONTH_FIELDS)->mapWithKeys(fn ($f) => [$f => $src->{$f}])->all() + [
                 'id' => $t->id,
+                'kind' => $t->kind,
                 'amount' => round((float) $src->amount, 2),
                 'start_period' => $t->start_period?->toDateString(),
                 'end_period' => $t->end_period?->toDateString(),
@@ -158,7 +190,7 @@ class RecurringExpenseService
     public function updateMonth(RecurringExpense $item, int $year, int $month, array $data): array
     {
         $family = Family::findOrFail($item->family_id);
-        $current = $this->itemsFor($family, $year, $month, withSkipped: true)->firstWhere('id', $item->id);
+        $current = $this->itemsFor($family, $year, $month, withSkipped: true, kind: $item->kind)->firstWhere('id', $item->id);
         if (! $current) {
             throw ValidationException::withMessages(['period' => 'Khoản cố định không áp dụng cho tháng này.']);
         }
@@ -168,7 +200,7 @@ class RecurringExpenseService
         } else {
             $values['credit_card_id'] = null;
         }
-        $this->assertRefs($family, $values);
+        $this->assertRefs($family, $values, $item->kind);
 
         RecurringExpenseMonth::updateOrCreate(
             ['recurring_expense_id' => $item->id, 'period' => RecurringExpense::periodKey($year, $month)],
@@ -179,7 +211,7 @@ class RecurringExpenseService
             ],
         );
 
-        return $this->itemsFor($family, $year, $month, withSkipped: true)->firstWhere('id', $item->id);
+        return $this->itemsFor($family, $year, $month, withSkipped: true, kind: $item->kind)->firstWhere('id', $item->id);
     }
 
     /** Bỏ sửa riêng → theo cài đặt chung. Chỉ cho tháng hiện tại/tương lai (tháng đã qua giữ bản chốt). */
@@ -245,9 +277,12 @@ class RecurringExpenseService
     {
         $family = Family::findOrFail($item->family_id);
         $key = RecurringExpense::periodKey($year, $month);
-        $eff = $this->itemsFor($family, $year, $month)->firstWhere('id', $item->id);
+        $eff = $this->itemsFor($family, $year, $month, kind: $item->kind)->firstWhere('id', $item->id);
         if (! $eff) {
             throw ValidationException::withMessages(['period' => 'Khoản cố định không áp dụng cho tháng này.']);
+        }
+        if ($item->kind === 'income') {
+            return $this->receive($family, $item, $eff, $key, $year, $month, $data);
         }
         $deductAccount = (bool) ($data['deduct_account'] ?? true);
         $deductRemaining = (bool) ($data['deduct_remaining'] ?? true);
@@ -290,14 +325,53 @@ class RecurringExpenseService
         return $tx;
     }
 
-    /** Bỏ tích: hoàn tài khoản và Còn lại; khoản chi của tháng vẫn được lưu (chưa thanh toán). */
+    /** Tích "Đã nhận" thu cố định: ghi nhận khoản thu của tháng (tài khoản tăng). */
+    private function receive(Family $family, RecurringExpense $item, array $eff, string $key, int $year, int $month, array $data): Transaction
+    {
+        $existing = $item->transactions()->whereDate('recurring_period', $key)->where('status', '!=', 'cancelled')->first();
+        if ($existing?->status === 'confirmed') {
+            throw ValidationException::withMessages(['period' => 'Tháng này đã nhận khoản thu này.']);
+        }
+        if ($existing) {
+            return DB::transaction(function () use ($existing, $data) {
+                if (isset($data['amount']) && (float) $data['amount'] !== (float) $existing->amount) {
+                    $existing = $this->transactions->update($existing, ['amount' => $data['amount']]);
+                }
+
+                return $this->transactions->confirm($existing);
+            });
+        }
+
+        [$tx] = $this->transactions->create($family, [
+            'kind' => 'income',
+            'category_id' => $eff['category_id'],
+            'transaction_date' => $data['transaction_date'] ?? $this->dueDate($family, $eff['day_of_month'], $year, $month)->toDateString(),
+            'amount' => $data['amount'] ?? $eff['amount'],
+            'description' => $eff['name'],
+            'payment_method' => $data['payment_method'] ?? $eff['payment_method'],
+            'financial_account_id' => $data['financial_account_id'] ?? $eff['financial_account_id'],
+            'note' => $data['note'] ?? null,
+            'recurring_expense_id' => $item->id,
+            'recurring_period' => $key,
+        ]);
+
+        return $tx;
+    }
+
+    /**
+     * Bỏ tích. Chi: hoàn tài khoản và Còn lại; khoản chi của tháng vẫn được lưu (chưa thanh toán).
+     * Thu: hủy khoản thu đã ghi nhận của tháng (tài khoản giảm lại).
+     */
     public function unpay(RecurringExpense $item, int $year, int $month): void
     {
         $tx = $item->transactions()->whereDate('recurring_period', RecurringExpense::periodKey($year, $month))
             ->where('status', '!=', 'cancelled')->first();
-        if ($tx) {
-            $this->transactions->unpay($tx);
+        if (! $tx) {
+            return;
         }
+        $item->kind === 'income'
+            ? $this->transactions->cancel($tx, 'Bỏ tích "Đã nhận" thu cố định')
+            : $this->transactions->unpay($tx);
     }
 
     /**
@@ -309,8 +383,10 @@ class RecurringExpenseService
         return DB::transaction(function () use ($family, $txData) {
             $date = CarbonImmutable::parse($txData['transaction_date']);
             [$y, $m] = $family->periodOf($date);
+            $income = ($txData['kind'] ?? 'expense') === 'income';
             $item = $this->create($family, [
-                'name' => $txData['description'] ?: Category::find($txData['category_id'])?->name ?? 'Chi cố định',
+                'kind' => $income ? 'income' : 'expense',
+                'name' => $txData['description'] ?: Category::find($txData['category_id'])?->name ?? ($income ? 'Thu cố định' : 'Chi cố định'),
                 'category_id' => $txData['category_id'],
                 'amount' => $txData['amount'],
                 'payment_method' => $txData['payment_method'] ?? 'bank',
@@ -342,13 +418,16 @@ class RecurringExpenseService
         return $date->greaterThan($end) ? $end : $date;
     }
 
-    private function assertRefs(Family|int $family, array $data): void
+    private function assertRefs(Family|int $family, array $data, string $kind = 'expense'): void
     {
         $fid = $family instanceof Family ? $family->id : $family;
-        if (isset($data['category_id']) && ! Category::where('family_id', $fid)->where('type', 'expense')->whereKey($data['category_id'])->exists()) {
-            throw ValidationException::withMessages(['category_id' => 'Danh mục chi không hợp lệ.']);
+        if (isset($data['category_id']) && ! Category::where('family_id', $fid)->where('type', $kind)->whereKey($data['category_id'])->exists()) {
+            throw ValidationException::withMessages(['category_id' => $kind === 'income' ? 'Danh mục thu không hợp lệ.' : 'Danh mục chi không hợp lệ.']);
         }
         $method = $data['payment_method'] ?? 'bank';
+        if ($kind === 'income' && $method === 'credit_card') {
+            throw ValidationException::withMessages(['payment_method' => 'Thu cố định không nhận qua thẻ tín dụng.']);
+        }
         if ($method === 'credit_card') {
             if (empty($data['credit_card_id']) || ! CreditCard::where('family_id', $fid)->whereKey($data['credit_card_id'])->exists()) {
                 throw ValidationException::withMessages(['credit_card_id' => 'Vui lòng chọn thẻ tín dụng hợp lệ.']);

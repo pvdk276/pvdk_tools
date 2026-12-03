@@ -79,4 +79,27 @@ class RecurringMonthTest extends FinanceTestCase
         $this->assertSame(410_000.0, (float) $this->item(2027, 2)['amount']);
         $this->api('delete', "recurring-expenses/{$id}/month?year=2027&month=1")->assertUnprocessable();
     }
+
+    /** Thời hạn: chỉ áp dụng từ tháng bắt đầu đến tháng kết thúc; sửa được thời hạn. */
+    public function test_recurring_with_end_month(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-10'));
+        $id = $this->api('post', 'recurring-expenses', [
+            'name' => 'Trả góp', 'category_id' => $this->categoryId('expense', 'Internet'), 'amount' => 1_000_000,
+            'payment_method' => 'bank', 'financial_account_id' => $this->bankId, 'day_of_month' => 5,
+            'start_year' => 2026, 'start_month' => 12, 'end_year' => 2027, 'end_month' => 2,
+        ])->assertCreated()->json('id');
+        $this->assertNotNull($this->item(2027, 2));
+        $this->assertNull($this->item(2027, 3));
+
+        // Kéo dài đến 4/2027, sau đó bỏ thời hạn.
+        $this->api('put', "recurring-expenses/{$id}", ['end_year' => 2027, 'end_month' => 4])->assertOk();
+        $this->assertNotNull($this->item(2027, 4));
+        $this->assertNull($this->item(2027, 5));
+        $this->api('put', "recurring-expenses/{$id}", ['end_year' => null, 'end_month' => null])->assertOk();
+        $this->assertNotNull($this->item(2028, 6));
+
+        // Tháng kết thúc trước tháng bắt đầu → lỗi.
+        $this->api('put', "recurring-expenses/{$id}", ['end_year' => 2026, 'end_month' => 11])->assertUnprocessable();
+    }
 }

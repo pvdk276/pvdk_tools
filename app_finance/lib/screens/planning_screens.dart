@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
@@ -147,7 +148,7 @@ class _PlanScreenState extends State<PlanScreen> {
                   child: InfoNote(
                     expense
                         ? 'Nhập số dự kiến cho từng danh mục. Khoản chi cố định (🔁) đã tự cộng sẵn — chỉ nhập phần dự kiến thêm.'
-                        : 'Nhập số thu dự kiến cho từng danh mục trong tháng.',
+                        : 'Nhập số thu dự kiến cho từng danh mục. Khoản thu cố định (🔁, vd Lương) đã tự cộng sẵn — chỉ nhập phần thu thêm.',
                   ),
                 ),
                 Padding(
@@ -206,11 +207,13 @@ class _PlanScreenState extends State<PlanScreen> {
   }
 }
 
-/// Checklist chi cố định của tháng (dùng trong tab Ngân sách → Chi).
+/// Checklist thu/chi cố định của tháng (tab Kế hoạch → Chi / Thu, phần trên).
 class RecurringChecklist extends StatelessWidget {
   const RecurringChecklist(this.data, {super.key});
 
   final dynamic data;
+
+  bool get _income => data['kind'] == 'income';
 
   @override
   Widget build(BuildContext context) {
@@ -218,7 +221,7 @@ class RecurringChecklist extends StatelessWidget {
     final active = items.where((r) => r['is_skipped'] != true).length;
     final cs = Theme.of(context).colorScheme;
     return SectionCard(
-      title: 'Chi cố định',
+      title: _income ? 'Thu cố định' : 'Chi cố định',
       icon: Icons.repeat_rounded,
       padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
       trailing: Row(
@@ -229,9 +232,12 @@ class RecurringChecklist extends StatelessWidget {
             style: TextStyle(fontWeight: FontWeight.w800, color: cs.primary),
           ),
           IconButton(
-            tooltip: 'Quản lý chi cố định',
+            tooltip: _income ? 'Quản lý thu cố định' : 'Quản lý chi cố định',
             icon: const Icon(Icons.settings_rounded, size: 20),
-            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RecurringScreen())),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => RecurringScreen(kind: data['kind'] ?? 'expense')),
+            ),
           ),
         ],
       ),
@@ -239,7 +245,9 @@ class RecurringChecklist extends StatelessWidget {
           ? Padding(
               padding: const EdgeInsets.only(right: 8, bottom: 8),
               child: Text(
-                'Chưa có. Khi thêm khoản chi, tích "Chi cố định hàng tháng" hoặc bấm ⚙ để thêm.',
+                _income
+                    ? 'Chưa có. Bấm ⚙ để thêm khoản thu hàng tháng (vd Lương).'
+                    : 'Chưa có. Khi thêm khoản chi, tích "Chi cố định hàng tháng" hoặc bấm ⚙ để thêm.',
                 style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
               ),
             )
@@ -254,7 +262,7 @@ class RecurringChecklist extends StatelessWidget {
                       Expanded(child: IconText(Icons.flag_rounded, 'Kế hoạch ${money(data['planned_total'])}')),
                       IconText(
                         Icons.check_circle_rounded,
-                        'Đã thanh toán ${money(data['paid_total'])}',
+                        '${_income ? 'Đã nhận' : 'Đã thanh toán'} ${money(data['paid_total'])}',
                         color: AppColors.income,
                       ),
                     ],
@@ -312,6 +320,12 @@ class RecurringChecklist extends StatelessWidget {
                           color: AppColors.warning,
                         ),
                       if (skipped) const IconText(Icons.block_rounded, 'Bỏ tháng này', size: 11),
+                      if (r['end_period'] != null)
+                        IconText(
+                          Icons.hourglass_bottom_rounded,
+                          _termLabel(r, DateTime(context.read<AppState>().year, context.read<AppState>().monthNo))!,
+                          size: 11,
+                        ),
                       if (!skipped && r['is_custom'] == true)
                         IconText(Icons.edit_note_rounded, 'Sửa riêng tháng này', size: 11, color: cs.primary),
                     ],
@@ -337,6 +351,7 @@ class RecurringChecklist extends StatelessWidget {
 
   Future<void> _toggle(BuildContext context, dynamic r) async {
     final s = context.read<AppState>();
+    if (_income) return _toggleIncome(context, r);
     if (r['paid'] == true) {
       final ok = await confirm(
         context,
@@ -377,6 +392,57 @@ class RecurringChecklist extends StatelessWidget {
         'deduct_account': deduct,
       }),
       success: 'Đã thanh toán ${r['name']}',
+    );
+  }
+
+  /// Thu cố định: tích "Đã nhận" → ghi nhận khoản thu (tài khoản tăng); bỏ tích → hủy khoản thu của tháng.
+  Future<void> _toggleIncome(BuildContext context, dynamic r) async {
+    final s = context.read<AppState>();
+    final period = {'year': s.year, 'month': s.monthNo};
+    if (r['paid'] == true) {
+      final ok = await confirm(
+        context,
+        'Bỏ đánh dấu đã nhận?',
+        'Khoản thu "${r['name']}" của tháng này sẽ bị hủy, số dư tài khoản giảm lại.',
+        ok: 'Bỏ đánh dấu',
+      );
+      if (!ok || !context.mounted) return;
+      await runAction(context, () => s.api.post(s.api.f('recurring-expenses/${r['id']}/unpay'), period));
+      return;
+    }
+    final amount = TextEditingController(text: moneyInput(r['transaction']?['amount'] ?? r['amount']));
+    var date = DateTime.parse(r['transaction']?['transaction_date'] ?? r['due_date']);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          icon: const Icon(Icons.south_west_rounded, color: AppColors.income),
+          title: Text('Đã nhận ${r['name']}?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (r['account'] != null)
+                KV('Vào tài khoản', r['account']['name'], icon: Icons.account_balance_wallet_rounded),
+              MoneyField(controller: amount, label: 'Số tiền thực nhận', icon: Icons.payments_rounded),
+              DateField(label: 'Ngày nhận', value: date, onChanged: (d) => set(() => date = d)),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đã nhận')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await runAction(
+      context,
+      () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {
+        ...period,
+        'amount': parseMoney(amount.text),
+        'transaction_date': dateIso(date),
+      }),
+      success: 'Đã nhận ${r['name']}',
     );
   }
 }
@@ -422,7 +488,10 @@ Future<void> _editMonth(BuildContext context, dynamic r, bool isPast) async {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
                   initialValue: day,
-                  decoration: const InputDecoration(labelText: 'Ngày chi', prefixIcon: Icon(Icons.event_rounded)),
+                  decoration: InputDecoration(
+                    labelText: r['kind'] == 'income' ? 'Ngày nhận' : 'Ngày chi',
+                    prefixIcon: const Icon(Icons.event_rounded),
+                  ),
                   items: [for (var d = 1; d <= 31; d++) DropdownMenuItem(value: d, child: Text('Ngày $d'))],
                   onChanged: (v) => set(() => day = v ?? day),
                 ),
@@ -469,29 +538,53 @@ Future<void> _editMonth(BuildContext context, dynamic r, bool isPast) async {
   );
 }
 
-/// Quản lý các khoản chi cố định.
+/// Số tháng từ [from] đến [to] (tính cả hai đầu).
+int _monthsBetween(DateTime from, DateTime to) => (to.year - from.year) * 12 + to.month - from.month + 1;
+
+/// Thời hạn của khoản cố định: "Đến 03/2027 · còn 4 tháng" / "Đã kết thúc 03/2027".
+String? _termLabel(dynamic r, DateTime current) {
+  final end = DateTime.tryParse(r['end_period']?.toString() ?? '');
+  if (end == null) return null;
+  final left = _monthsBetween(current, end);
+  return left <= 0 ? 'Đã kết thúc ${monthVn(end)}' : 'Đến ${monthVn(end)} · còn $left tháng';
+}
+
+/// Quản lý các khoản thu/chi cố định.
 class RecurringScreen extends StatelessWidget {
-  const RecurringScreen({super.key});
+  const RecurringScreen({super.key, this.kind = 'expense'});
+
+  final String kind; // expense | income
+
+  String get _label => kind == 'income' ? 'Thu' : 'Chi';
 
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Chi cố định hàng tháng')),
+      appBar: AppBar(title: Text('$_label cố định hàng tháng')),
       floatingActionButton: FloatingActionButton(
         tooltip: 'Thêm khoản cố định',
-        onPressed: () => showRecurringForm(context),
+        onPressed: () => showRecurringForm(context, kind: kind),
         child: const Icon(Icons.add_rounded),
       ),
       body: AsyncView(
         watchMonth: false,
-        load: () => s.api.get(s.api.f('recurring-expenses/all')),
+        load: () => s.api.get(s.api.f('recurring-expenses/all'), query: {'kind': kind}),
         builder: (context, data, reload) {
           final list = List.from(data);
           if (list.isEmpty) {
-            return ListView(children: const [EmptyState('Chưa có khoản cố định', icon: Icons.repeat_rounded)]);
+            return ListView(
+              children: [
+                EmptyState(
+                  kind == 'income' ? 'Chưa có khoản thu cố định (vd Lương)' : 'Chưa có khoản chi cố định',
+                  icon: Icons.repeat_rounded,
+                ),
+              ],
+            );
           }
-          final total = list.where((r) => r['end_period'] == null).fold<double>(0, (t, r) => t + toNum(r['amount']));
+          final now = DateTime(s.year, s.monthNo);
+          bool ended(r) => r['end_period'] != null && DateTime.parse(r['end_period']).isBefore(now);
+          final total = list.where((r) => !ended(r)).fold<double>(0, (t, r) => t + toNum(r['amount']));
           return ListView(
             padding: const EdgeInsets.only(bottom: 96),
             children: [
@@ -530,7 +623,9 @@ class RecurringScreen extends StatelessWidget {
   }
 
   Widget _tile(BuildContext context, dynamic r) {
-    final stopped = r['end_period'] != null;
+    final s = context.read<AppState>();
+    final now = DateTime(s.year, s.monthNo);
+    final stopped = r['end_period'] != null && DateTime.parse(r['end_period']).isBefore(now);
     final cat = r['category']?['name'];
     final cs = Theme.of(context).colorScheme;
     return ListTile(
@@ -549,27 +644,34 @@ class RecurringScreen extends StatelessWidget {
             r['credit_card']?['card_name'] ?? r['account']?['name'] ?? '',
             size: 11,
           ),
-          if (stopped)
+          if (r['end_period'] != null)
             IconText(
-              Icons.stop_circle_rounded,
-              'Ngừng sau ${monthVn(r['end_period'])}',
+              stopped ? Icons.stop_circle_rounded : Icons.hourglass_bottom_rounded,
+              _termLabel(r, now)!,
               size: 11,
-              color: AppColors.expense,
+              color: stopped ? AppColors.expense : null,
             ),
         ],
       ),
       trailing: Text(money(r['amount'], symbol: false), style: const TextStyle(fontWeight: FontWeight.w800)),
-      onTap: () => showRecurringForm(context, existing: r),
+      onTap: () => showRecurringForm(context, existing: r, kind: kind),
     );
   }
 }
 
-Future<void> showRecurringForm(BuildContext context, {dynamic existing}) async {
-  await Navigator.push(context, MaterialPageRoute(builder: (_) => _RecurringForm(existing: existing)));
+Future<void> showRecurringForm(BuildContext context, {dynamic existing, String kind = 'expense'}) async {
+  await Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => _RecurringForm(existing: existing, kind: existing?['kind'] ?? kind),
+    ),
+  );
 }
 
 class _RecurringForm extends StatefulWidget {
-  const _RecurringForm({this.existing});
+  const _RecurringForm({this.existing, this.kind = 'expense'});
+
+  final String kind;
 
   final dynamic existing;
 
@@ -587,17 +689,31 @@ class _RecurringFormState extends State<_RecurringForm> {
   late int? _accountId = widget.existing?['financial_account_id'];
   late int? _cardId = widget.existing?['credit_card_id'];
   late int _day = widget.existing?['day_of_month'] ?? DateTime.now().day;
+  late DateTime _start;
+  DateTime? _end;
+  final _months = TextEditingController();
   List _cats = [], _accounts = [], _cards = [];
   bool _loaded = false;
 
   bool get _isEdit => widget.existing != null;
+  bool get _income => widget.kind == 'income';
+
+  void _setEnd(DateTime? end) {
+    _end = end;
+    if (end != null) _months.text = '${_monthsBetween(_start, end)}';
+  }
 
   @override
   void initState() {
     super.initState();
-    final api = context.read<AppState>().api;
+    final st = context.read<AppState>();
+    final start = DateTime.tryParse(widget.existing?['start_period']?.toString() ?? '');
+    _start = start != null ? DateTime(start.year, start.month) : DateTime(st.year, st.monthNo);
+    final end = DateTime.tryParse(widget.existing?['end_period']?.toString() ?? '');
+    _setEnd(end == null ? null : DateTime(end.year, end.month));
+    final api = st.api;
     Future.wait([
-          api.get(api.f('categories'), query: {'type': 'expense'}),
+          api.get(api.f('categories'), query: {'type': widget.kind}),
           api.get(api.f('accounts')),
           api.get(api.f('credit-cards')),
         ])
@@ -629,8 +745,11 @@ class _RecurringFormState extends State<_RecurringForm> {
       'credit_card_id': _method == 'credit_card' ? _cardId : null,
       'day_of_month': _day,
       'note': _note.text.trim().isEmpty ? null : _note.text.trim(),
+      if (!_isEdit) 'kind': widget.kind,
       if (!_isEdit) 'start_year': s.year,
       if (!_isEdit) 'start_month': s.monthNo,
+      'end_year': _end?.year,
+      'end_month': _end?.month,
     };
     final r = await runAction(
       context,
@@ -645,10 +764,10 @@ class _RecurringFormState extends State<_RecurringForm> {
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
-    final stopped = widget.existing?['end_period'] != null;
+    final stopped = _end != null && _end!.isBefore(DateTime(s.year, s.monthNo));
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isEdit ? 'Sửa chi cố định' : 'Chi cố định mới'),
+        title: Text('${_isEdit ? 'Sửa' : 'Thêm'} ${_income ? 'thu' : 'chi'} cố định'),
         actions: [
           if (_isEdit && !stopped)
             IconButton(
@@ -694,9 +813,9 @@ class _RecurringFormState extends State<_RecurringForm> {
                 children: [
                   TextFormField(
                     controller: _name,
-                    decoration: const InputDecoration(
-                      labelText: 'Tên (vd: Internet, Học phí)',
-                      prefixIcon: Icon(Icons.label_rounded),
+                    decoration: InputDecoration(
+                      labelText: _income ? 'Tên (vd: Lương, Cho thuê nhà)' : 'Tên (vd: Internet, Học phí)',
+                      prefixIcon: const Icon(Icons.label_rounded),
                     ),
                     validator: (v) => (v ?? '').trim().isEmpty ? 'Bắt buộc' : null,
                   ),
@@ -723,19 +842,71 @@ class _RecurringFormState extends State<_RecurringForm> {
                   ),
                   DropdownButtonFormField<int>(
                     initialValue: _day,
-                    decoration: const InputDecoration(
-                      labelText: 'Ngày chi trong tháng',
-                      prefixIcon: Icon(Icons.event_rounded),
+                    decoration: InputDecoration(
+                      labelText: _income ? 'Ngày nhận trong tháng' : 'Ngày chi trong tháng',
+                      prefixIcon: const Icon(Icons.event_rounded),
                     ),
                     menuMaxHeight: 320,
                     items: [for (var d = 1; d <= 31; d++) DropdownMenuItem(value: d, child: Text('Ngày $d'))],
                     onChanged: (v) => setState(() => _day = v!),
                   ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const Icon(Icons.hourglass_bottom_rounded),
+                    title: const Text('Có thời hạn'),
+                    subtitle: Text(
+                      _end == null
+                          ? 'Không thời hạn — áp dụng hàng tháng đến khi ngừng'
+                          : 'Từ ${monthVn(_start)} đến ${monthVn(_end)} · ${_monthsBetween(_start, _end!)} tháng',
+                    ),
+                    value: _end != null,
+                    onChanged: (v) => setState(() => _setEnd(v ? DateTime(_start.year, _start.month + 11) : null)),
+                  ),
+                  if (_end != null)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _months,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                            decoration: const InputDecoration(labelText: 'Số tháng', suffixText: 'tháng'),
+                            onChanged: (v) {
+                              final n = int.tryParse(v) ?? 0;
+                              if (n > 0 && n <= 600) setState(() => _end = DateTime(_start.year, _start.month + n - 1));
+                            },
+                            validator: (v) => (int.tryParse(v ?? '') ?? 0) < 1 ? 'Ít nhất 1 tháng' : null,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: DropdownButtonFormField<DateTime>(
+                            key: ValueKey('end-$_end'),
+                            initialValue: _end,
+                            decoration: const InputDecoration(labelText: 'Đến tháng'),
+                            menuMaxHeight: 320,
+                            items: [
+                              for (
+                                var i = 0;
+                                i < 120 || DateTime(_start.year, _start.month + i - 1).isBefore(_end!);
+                                i++
+                              )
+                                DropdownMenuItem(
+                                  value: DateTime(_start.year, _start.month + i),
+                                  child: Text(monthVn(DateTime(_start.year, _start.month + i))),
+                                ),
+                            ],
+                            onChanged: (v) => setState(() => _setEnd(v)),
+                          ),
+                        ),
+                      ],
+                    ),
                   const SizedBox(height: 16),
                   Wrap(
                     spacing: 8,
                     children: [
-                      for (final m in ['cash', 'bank', 'ewallet', 'credit_card'])
+                      for (final m in ['cash', 'bank', 'ewallet', if (!_income) 'credit_card'])
                         ChoiceChip(
                           avatar: Icon(paymentMethodIcons[m], size: 18),
                           label: Text(paymentMethodLabels[m]!),
@@ -772,8 +943,10 @@ class _RecurringFormState extends State<_RecurringForm> {
                     decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
                   ),
                   const SizedBox(height: 12),
-                  const InfoNote(
-                    'Số tiền được cộng vào Dự kiến mỗi tháng. Mỗi tháng tích ✓ khi đã chi để ghi nhận Thực tế.',
+                  InfoNote(
+                    _income
+                        ? 'Số tiền được cộng vào Kế hoạch thu mỗi tháng. Mỗi tháng tích ✓ khi đã nhận để ghi nhận Thực tế.'
+                        : 'Số tiền được cộng vào Kế hoạch chi mỗi tháng. Mỗi tháng tích ✓ khi đã chi để ghi nhận Thực tế.',
                   ),
                 ],
               ),

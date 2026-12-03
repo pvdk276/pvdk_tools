@@ -45,6 +45,10 @@ class MemberTest extends FinanceTestCase
         $this->assertSame(350_000.0, (float) $by['total']['expense']);
         $this->assertSame(5_000_000.0, (float) $by['total']['income']);
         $this->assertNull(collect($by['items'])->firstWhere('id', null));
+        $this->assertSame(1, $lan['count'] - 1); // 1 chi + 1 thu
+        $this->assertSame(250_000.0, (float) $lan['top_expense'][0]['amount']);
+        $this->assertSame(5_000_000.0, (float) $lan['top_income'][0]['amount']);
+        $this->assertEqualsWithDelta(71.4, $lan['expense_share'], 0.1);
 
         // Giao dịch đã xác nhận vẫn đổi được thành viên.
         $id = collect($list)->firstWhere('amount', '250000.00')['id'];

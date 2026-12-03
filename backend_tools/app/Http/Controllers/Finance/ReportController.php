@@ -37,6 +37,14 @@ class ReportController extends Controller
         return $report;
     }
 
+    /** Báo cáo năm: kế hoạch – thực tế – chênh lệch (năm quá khứ hoặc tương lai). */
+    public function year(Request $request, Family $family)
+    {
+        $data = $request->validate(['year' => 'required|integer|min:2000|max:2100']);
+
+        return $this->reports->yearReport($family, $data['year']);
+    }
+
     public function netWorth(Family $family)
     {
         return $this->reports->netWorth($family);

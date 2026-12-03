@@ -43,6 +43,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
 
         Route::get('dashboard', [ReportController::class, 'dashboard']);
         Route::get('reports/period', [ReportController::class, 'period']);
+        Route::get('reports/year', [ReportController::class, 'year']);
         Route::get('reports/net-worth', [ReportController::class, 'netWorth']);
 
         Route::get('categories', [CategoryController::class, 'index']);

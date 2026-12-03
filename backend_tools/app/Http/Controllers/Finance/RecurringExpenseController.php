@@ -17,13 +17,15 @@ class RecurringExpenseController extends Controller
     {
         $data = $this->period($request);
 
-        return $this->service->forPeriod($family, $data['year'], $data['month']);
+        $kind = $request->query('kind') === 'income' ? 'income' : 'expense';
+
+        return $this->service->forPeriod($family, $data['year'], $data['month'], $kind);
     }
 
     /** Tất cả khoản cố định (kể cả đã ngừng) để quản lý. */
-    public function all(Family $family)
+    public function all(Request $request, Family $family)
     {
-        return $family->recurringExpenses()->with(['category:id,name', 'account:id,name,type', 'creditCard:id,card_name'])
+        return $family->recurringExpenses()->where('kind', $request->query('kind') === 'income' ? 'income' : 'expense')->with(['category:id,name', 'account:id,name,type', 'creditCard:id,card_name'])
             ->orderByRaw('end_period IS NOT NULL')->orderBy('day_of_month')->get();
     }
 
@@ -49,7 +51,7 @@ class RecurringExpenseController extends Controller
     /** Sửa riêng một tháng (kể cả tháng đã qua), có thể bỏ khoản này trong tháng. */
     public function updateMonth(Request $request, Family $family, RecurringExpense $recurringExpense)
     {
-        $rules = collect($this->rules())->except(['start_year', 'start_month'])
+        $rules = collect($this->rules())->except(['kind', 'start_year', 'start_month', 'end_year', 'end_month'])
             ->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
         $data = $request->validate($rules + [
             'year' => 'required|integer|min:2000|max:2100',
@@ -106,6 +108,7 @@ class RecurringExpenseController extends Controller
     private function rules(): array
     {
         return [
+            'kind' => 'nullable|in:expense,income',
             'name' => 'required|string|max:150',
             'category_id' => 'required|integer',
             'amount' => 'required|numeric|gt:0',
@@ -115,6 +118,8 @@ class RecurringExpenseController extends Controller
             'day_of_month' => 'nullable|integer|min:1|max:31',
             'start_year' => 'nullable|integer|min:2000|max:2100',
             'start_month' => 'nullable|integer|min:1|max:12',
+            'end_year' => 'nullable|integer|min:2000|max:2100', // thời hạn: tháng cuối áp dụng
+            'end_month' => 'nullable|integer|min:1|max:12',
             'note' => 'nullable|string|max:500',
         ];
     }

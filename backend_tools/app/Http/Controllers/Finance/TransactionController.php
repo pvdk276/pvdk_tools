@@ -39,7 +39,7 @@ class TransactionController extends Controller
     public function store(Request $request, Family $family, RecurringExpenseService $recurring)
     {
         $data = $this->validated($request);
-        $makeRecurring = (bool) ($data['make_recurring'] ?? false) && $data['kind'] === 'expense';
+        $makeRecurring = (bool) ($data['make_recurring'] ?? false) && in_array($data['kind'], ['expense', 'income'], true);
         unset($data['make_recurring']);
 
         // Ô "Chi cố định hàng tháng": tạo khoản cố định và gắn giao dịch này là khoản đã chi của tháng.

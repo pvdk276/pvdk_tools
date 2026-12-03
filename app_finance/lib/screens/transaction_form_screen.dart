@@ -155,7 +155,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       if (!_isEdit) 'status': _draft ? 'draft' : 'confirmed',
       if (_kind == 'expense') 'expense_group_id': _groupId,
       if (_performerId != null) 'performed_by': _performerId,
-      if (!_isEdit && _kind == 'expense' && _recurring) 'make_recurring': true,
+      if (!_isEdit && (_kind == 'expense' || _kind == 'income') && _recurring) 'make_recurring': true,
     };
     setState(() => _busy = true);
     try {
@@ -307,6 +307,28 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       ),
                     ),
                   if (_kind == 'expense') _planSection(),
+                  if (_kind == 'income' && !_isEdit)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: Card(
+                        child: CheckboxListTile(
+                          secondary: IconBubble(
+                            Icons.repeat_rounded,
+                            color: _recurring
+                                ? Theme.of(context).colorScheme.primary
+                                : Theme.of(context).colorScheme.outline,
+                            size: 36,
+                          ),
+                          title: const Text('Thu cố định hàng tháng', style: TextStyle(fontWeight: FontWeight.w600)),
+                          subtitle: const Text(
+                            'vd Lương — tự đưa vào kế hoạch thu các tháng sau',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          value: _recurring,
+                          onChanged: (v) => setState(() => _recurring = v ?? false),
+                        ),
+                      ),
+                    ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                     child: Card(

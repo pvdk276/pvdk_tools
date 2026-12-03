@@ -2,6 +2,7 @@
 
 namespace App\Services\Finance;
 
+use App\Models\Finance\Category;
 use App\Models\Finance\Family;
 use App\Models\Finance\LiabilitySchedule;
 use Carbon\CarbonImmutable;
@@ -22,6 +23,16 @@ class ReportService
         $budgets = $this->budgetSummary($family, $period->id, $year, $month);
 
         $netWorth = $this->netWorth($family);
+        $fixedActual = $family->transactions()->spent()->whereNotNull('recurring_expense_id')
+            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+            ->selectRaw('kind, SUM(amount) as total')->groupBy('kind')->pluck('total', 'kind');
+        $split = fn (string $kind, float $planned, float $actual) => [
+            'fixed' => ['planned' => $budgets["{$kind}_fixed"], 'actual' => round((float) ($fixedActual[$kind] ?? 0), 2)],
+            'extra' => [
+                'planned' => round($planned - $budgets["{$kind}_fixed"], 2),
+                'actual' => round($actual - (float) ($fixedActual[$kind] ?? 0), 2),
+            ],
+        ];
         $expenseActual = round($income['consumption'] + $income['financial'], 2);
         $remaining = app(RemainingService::class)->totals($family, $year, $month);
         $remainingPlanned = $remaining['planned'];
@@ -38,8 +49,8 @@ class ReportService
                 'planned' => $budgets['income'],
                 'actual' => $income['income'],
                 'difference' => round($income['income'] - $budgets['income'], 2),
-                'scope' => 'Tổng giao dịch thu đã xác nhận trong tháng',
-            ],
+                'scope' => 'Tổng giao dịch thu đã xác nhận trong tháng. Cố định = thu cố định hàng tháng (vd Lương); phát sinh thêm = các khoản thu khác',
+            ] + $split('income', $budgets['income'], $income['income']),
             'expense' => [
                 'planned' => $budgets['expense'],
                 'actual' => $expenseActual,
@@ -47,8 +58,8 @@ class ReportService
                 'consumption' => $income['consumption'],
                 'financial' => $income['financial'],
                 'pending' => $income['pending_expense'],
-                'scope' => 'Thực tế = khoản chi đã tích "Đã thanh toán" (theo ngày giao dịch, gồm mua bằng thẻ), không gồm trả nợ gốc và thanh toán thẻ. Khoản đã nhập nhưng chưa thanh toán chưa được tính',
-            ],
+                'scope' => 'Thực tế = khoản chi đã tích "Đã thanh toán" (theo ngày giao dịch, gồm mua bằng thẻ), không gồm trả nợ gốc và thanh toán thẻ. Khoản đã nhập nhưng chưa thanh toán chưa được tính. Cố định = chi cố định hàng tháng; phát sinh thêm = các khoản chi khác',
+            ] + $split('expense', $budgets['expense'], $expenseActual),
             'remaining' => [
                 'planned' => $remainingPlanned,
                 'actual' => $remainingActual,
@@ -64,6 +75,7 @@ class ReportService
                 ->with(['category:id,name', 'account:id,name,type', 'creditCard:id,card_name', 'group:id,name', 'performer:id,name'])
                 ->orderBy('transaction_date')->orderBy('id')->get(),
             'recurring' => app(RecurringExpenseService::class)->forPeriod($family, $year, $month),
+            'recurring_income' => app(RecurringExpenseService::class)->forPeriod($family, $year, $month, 'income'),
             'expense_groups' => $this->expenseGroups($family, $start, $end),
             'by_member' => $this->byMember($family, $start, $end, $income),
             'cash_flow' => $this->cashFlow($family, $start, $end),
@@ -204,40 +216,75 @@ class ReportService
      * Phần không gắn được cho thành viên (lãi/phí khoản vay, giao dịch không có người thực hiện)
      * gom vào dòng "Chung" để tổng các dòng khớp với tổng Thu/Chi của Dashboard.
      */
+    /**
+     * Theo thành viên: thu, chi (đã thanh toán), chờ thanh toán, số giao dịch, tỷ trọng chi
+     * và các danh mục chi/thu lớn nhất của từng người.
+     */
     public function byMember(Family $family, CarbonImmutable $start, CarbonImmutable $end, ?array $ie = null): array
     {
         $ie ??= $this->incomeExpense($family, $start, $end);
+        $range = [$start->toDateString(), $end->toDateString()];
         $rows = $family->transactions()->spent()->whereIn('kind', ['income', 'expense'])
-            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
-            ->whereNotNull('performed_by')
-            ->selectRaw('performed_by, kind, SUM(amount) as total')->groupBy('performed_by', 'kind')->get();
-        $sum = fn (int $uid, string $kind) => round((float) $rows
-            ->filter(fn ($r) => (int) $r->performed_by === $uid && $r->kind === $kind)->sum('total'), 2);
+            ->whereBetween('transaction_date', $range)
+            ->selectRaw('performed_by, kind, category_id, SUM(amount) as total, COUNT(*) as cnt')
+            ->groupBy('performed_by', 'kind', 'category_id')->get();
+        $pending = $family->transactions()->unpaidExpense()
+            ->whereBetween('transaction_date', $range)
+            ->selectRaw('performed_by, SUM(amount) as total, COUNT(*) as cnt')->groupBy('performed_by')->get()
+            ->keyBy(fn ($r) => (int) $r->performed_by);
+        $cats = Category::whereIn('id', $rows->pluck('category_id')->filter()->unique())->pluck('name', 'id');
+
+        $detail = function (?int $uid) use ($rows, $pending, $cats) {
+            $mine = $rows->filter(fn ($r) => ($r->performed_by === null ? null : (int) $r->performed_by) === $uid);
+            $top = fn (string $kind) => $mine->where('kind', $kind)->sortByDesc(fn ($r) => (float) $r->total)
+                ->take(5)->map(fn ($r) => [
+                    'category_id' => $r->category_id,
+                    'name' => $cats[$r->category_id] ?? 'Khác',
+                    'amount' => round((float) $r->total, 2),
+                    'count' => (int) $r->cnt,
+                ])->values()->all();
+            $p = $pending[(int) $uid] ?? null;
+
+            return [
+                'income' => round((float) $mine->where('kind', 'income')->sum('total'), 2),
+                'expense' => round((float) $mine->where('kind', 'expense')->sum('total'), 2),
+                'pending' => round((float) ($p->total ?? 0), 2),
+                'pending_count' => (int) ($p->cnt ?? 0),
+                'count' => (int) $mine->sum('cnt'),
+                'top_expense' => $top('expense'),
+                'top_income' => $top('income'),
+            ];
+        };
 
         $items = $family->members()->orderBy('family_members.id')->get(['users.id', 'users.name'])
-            ->map(fn ($u) => [
-                'id' => $u->id,
-                'name' => $u->name,
-                'income' => $sum($u->id, 'income'),
-                'expense' => $sum($u->id, 'expense'),
-            ])->values()->all();
+            ->map(fn ($u) => ['id' => $u->id, 'name' => $u->name] + $detail($u->id))->values()->all();
 
         $totalIncome = $ie['income'];
         $totalExpense = round($ie['consumption'] + $ie['financial'], 2);
         $otherIncome = round($totalIncome - array_sum(array_column($items, 'income')), 2);
         $otherExpense = round($totalExpense - array_sum(array_column($items, 'expense')), 2);
-        if ($otherIncome != 0 || $otherExpense != 0) {
-            $items[] = ['id' => null, 'name' => 'Chung', 'income' => $otherIncome, 'expense' => $otherExpense];
+        $common = $detail(null);
+        if ($otherIncome != 0 || $otherExpense != 0 || $common['pending'] != 0) {
+            $items[] = ['id' => null, 'name' => 'Chung'] + array_merge($common, ['income' => $otherIncome, 'expense' => $otherExpense]);
         }
 
+        $items = array_map(fn ($i) => $i + [
+            'net' => round($i['income'] - $i['expense'], 2),
+            'expense_share' => $totalExpense > 0 ? round($i['expense'] / $totalExpense * 100, 1) : 0,
+            'income_share' => $totalIncome > 0 ? round($i['income'] / $totalIncome * 100, 1) : 0,
+        ], $items);
+
         return [
-            'items' => array_map(fn ($i) => $i + ['net' => round($i['income'] - $i['expense'], 2)], $items),
+            'items' => $items,
             'total' => [
                 'income' => $totalIncome,
                 'expense' => $totalExpense,
+                'pending' => round(array_sum(array_column($items, 'pending')), 2),
+                'count' => array_sum(array_column($items, 'count')),
                 'net' => round($totalIncome - $totalExpense, 2),
             ],
-            'scope' => 'Theo thành viên thực hiện giao dịch; "Chung" gồm lãi/phí khoản vay và giao dịch chưa gán thành viên',
+            'scope' => 'Theo thành viên thực hiện giao dịch. Chi = đã thanh toán; "Chờ thanh toán" = đã nhập chưa tích. '
+                .'"Chung" gồm lãi/phí khoản vay và giao dịch chưa gán thành viên',
         ];
     }
 
@@ -248,11 +295,15 @@ class ReportService
             ->join('categories', 'categories.id', '=', 'budgets.category_id')
             ->selectRaw('categories.type as type, SUM(budgets.planned_amount) as total')
             ->groupBy('categories.type')->pluck('total', 'type');
-        $recurring = (float) app(RecurringExpenseService::class)->itemsFor($family, $year, $month)->sum('amount');
+        $recurring = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: null)
+            ->groupBy('kind')->map(fn ($g) => (float) $g->sum('amount'));
 
         return [
-            'income' => round((float) ($rows['income'] ?? 0), 2),
-            'expense' => round((float) ($rows['expense'] ?? 0) + $recurring, 2),
+            'income' => round((float) ($rows['income'] ?? 0) + ($recurring['income'] ?? 0), 2),
+            'expense' => round((float) ($rows['expense'] ?? 0) + ($recurring['expense'] ?? 0), 2),
+            // Tách: cố định (thu/chi cố định hàng tháng) và phát sinh thêm (nhập theo danh mục).
+            'income_fixed' => round($recurring['income'] ?? 0, 2),
+            'expense_fixed' => round($recurring['expense'] ?? 0, 2),
         ];
     }
 
@@ -277,19 +328,22 @@ class ReportService
                 ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
                 ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id')
             : collect();
-        $recurring = $type === 'expense'
-            ? app(RecurringExpenseService::class)->itemsFor($family, $year, $month)->groupBy('category_id')
-                ->map(fn ($g) => (object) ['total' => $g->sum('amount'), 'cnt' => $g->count()])
-            : collect();
+        $recurring = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: $type)->groupBy('category_id')
+            ->map(fn ($g) => (object) ['total' => $g->sum('amount'), 'cnt' => $g->count()]);
+        // Thực tế từ khoản cố định (giao dịch gắn khoản cố định) → phần còn lại là phát sinh thêm.
+        $recurringActual = $family->transactions()->spent()->where('kind', $type)->whereNotNull('recurring_expense_id')
+            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+            ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id');
 
         return $family->categories()->where('type', $type)->orderBy('sort_order')->get()
             ->filter(fn ($c) => ! $c->is_hidden || isset($planned[$c->id]) || isset($actual[$c->id]) || isset($recurring[$c->id]) || isset($pending[$c->id]))
-            ->map(function ($c) use ($planned, $actual, $recurring, $pending) {
+            ->map(function ($c) use ($planned, $actual, $recurring, $pending, $recurringActual) {
                 $extra = (float) ($planned[$c->id]->planned_amount ?? 0);
                 $rec = round((float) ($recurring[$c->id]->total ?? 0), 2);
                 $p = round($extra + $rec, 2);
                 $a = round((float) ($actual[$c->id] ?? 0), 2);
                 $pend = round((float) ($pending[$c->id] ?? 0), 2);
+                $recA = round((float) ($recurringActual[$c->id] ?? 0), 2);
 
                 return [
                     'category_id' => $c->id,
@@ -305,6 +359,9 @@ class ReportService
                     // Mục 18.1: thực tế = đã thanh toán; pending = đã nhập, chưa thanh toán.
                     'pending_amount' => $pend,
                     'outstanding' => round(max($p - $a, 0), 2),
+                    // Cố định vs phát sinh thêm.
+                    'recurring_actual' => $recA,
+                    'extra_actual' => round($a - $recA, 2),
                 ];
             })->values()->all();
     }
@@ -450,6 +507,97 @@ class ReportService
             'card_payments' => $ie['card_payments'],
             'cash_flow' => $this->cashFlow($family, $start, $end),
             'expense_by_category' => $byCategory,
+        ];
+    }
+
+    /**
+     * Báo cáo năm (năm quá khứ, hiện tại hoặc tương lai): kế hoạch – thực tế – chênh lệch
+     * theo từng tháng, cả năm, theo danh mục và theo thành viên.
+     * Tháng tương lai chỉ có kế hoạch (thực tế = null).
+     */
+    public function yearReport(Family $family, int $year): array
+    {
+        [$cy, $cm] = $family->periodOf(now());
+        $current = $cy * 12 + $cm;
+        $pa = fn (float $p, ?float $a) => [
+            'planned' => round($p, 2),
+            'actual' => $a === null ? null : round($a, 2),
+            'difference' => $a === null ? null : round($a - $p, 2),
+        ];
+
+        $months = [];
+        $cats = ['income' => [], 'expense' => []];
+        for ($m = 1; $m <= 12; $m++) {
+            $key = $year * 12 + $m;
+            $status = $key < $current ? 'past' : ($key === $current ? 'current' : 'future');
+            $future = $status === 'future';
+            [$start, $end] = $family->periodRange($year, $m);
+            $period = $family->period($year, $m);
+            $plan = $this->budgetSummary($family, $period->id, $year, $m);
+            $ie = $future ? null : $this->incomeExpense($family, $start, $end);
+            $remaining = app(RemainingService::class)->totals($family, $year, $m);
+            $acc = $this->accumulation($family, $year, $m);
+
+            $income = $ie['income'] ?? null;
+            $expense = $ie ? $ie['consumption'] + $ie['financial'] : null;
+            $months[] = [
+                'month' => $m,
+                'start' => $start->toDateString(),
+                'end' => $end->toDateString(),
+                'status' => $status,
+                'income' => $pa($plan['income'], $income),
+                'expense' => $pa($plan['expense'], $expense),
+                'net' => $pa($plan['income'] - $plan['expense'], $ie ? $income - $expense : null),
+                'pending' => $ie['pending_expense'] ?? 0,
+                'remaining' => $pa($remaining['planned'], $future ? null : $remaining['actual']),
+                'accumulation' => $pa($acc['planned'], $future ? null : $acc['actual']),
+            ];
+
+            foreach (['income', 'expense'] as $type) {
+                foreach ($this->budgetLines($family, $type, $year, $m) as $l) {
+                    $c = &$cats[$type][$l['category_id']];
+                    $c ??= ['category_id' => $l['category_id'], 'name' => $l['category_name'], 'planned' => 0.0, 'actual' => 0.0];
+                    $c['planned'] += $l['planned_amount'];
+                    $c['actual'] += $future ? 0 : $l['actual_amount'];
+                    unset($c);
+                }
+            }
+        }
+
+        $sum = fn (string $k) => $pa(
+            array_sum(array_map(fn ($r) => $r[$k]['planned'], $months)),
+            collect($months)->every(fn ($r) => $r[$k]['actual'] === null)
+                ? null : array_sum(array_map(fn ($r) => $r[$k]['actual'] ?? 0, $months)),
+        );
+        $last = collect($months)->last(fn ($r) => $r['status'] !== 'future') ?? $months[11];
+        $categories = fn (string $type) => collect($cats[$type])
+            ->filter(fn ($c) => $c['planned'] != 0 || $c['actual'] != 0)
+            ->map(fn ($c) => $c + $pa($c['planned'], $c['actual']))
+            ->sortByDesc(fn ($c) => max($c['planned'], $c['actual']))->values()->all();
+        $yearStart = $family->periodRange($year, 1)[0];
+        $yearEnd = $family->periodRange($year, 12)[1];
+        $actualEnd = $last['status'] === 'future' ? null : CarbonImmutable::parse($last['end']);
+
+        return [
+            'year' => $year,
+            'status' => $year < $cy ? 'past' : ($year === $cy ? 'current' : 'future'),
+            'from' => $yearStart->toDateString(),
+            'to' => $yearEnd->toDateString(),
+            'actual_until' => $actualEnd?->toDateString(),
+            'totals' => [
+                'income' => $sum('income'),
+                'expense' => $sum('expense'),
+                'net' => $sum('net'),
+                // Còn lại, tích lũy: số cuối năm (lũy kế), thực tế lấy tháng gần nhất đã có.
+                'remaining' => $pa($months[11]['remaining']['planned'], $last['remaining']['actual']),
+                'accumulation' => $pa($months[11]['accumulation']['planned'], $last['accumulation']['actual']),
+            ],
+            'months' => $months,
+            'expense_categories' => $categories('expense'),
+            'income_categories' => $categories('income'),
+            'by_member' => $actualEnd ? $this->byMember($family, $yearStart, $actualEnd) : null,
+            'scope' => 'Kế hoạch = kế hoạch từng tháng (gồm chi cố định). Thực tế = giao dịch đã xác nhận, khoản chi đã thanh toán. '
+                .'Tháng tương lai chỉ có kế hoạch. Còn lại và Tích lũy là số lũy kế cuối kỳ',
         ];
     }
 }

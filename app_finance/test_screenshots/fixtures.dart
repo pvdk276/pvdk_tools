@@ -311,11 +311,32 @@ final dashboard = {
   ],
   'by_member': {
     'items': [
-      {'id': 1, 'name': 'Minh An', 'income': 32000000, 'expense': 9800000, 'net': 22200000},
-      {'id': 2, 'name': 'Thu Lan', 'income': 4500000, 'expense': 7400000, 'net': -2900000},
-      {'id': null, 'name': 'Chung', 'income': 0, 'expense': 1620000, 'net': -1620000},
+      {
+        'id': 1, 'name': 'Minh An', 'income': 32000000, 'expense': 9800000, 'net': 22200000,
+        'pending': 1500000, 'pending_count': 1, 'count': 14, 'expense_share': 52.1, 'income_share': 87.7,
+        'top_expense': [
+          {'name': 'Ăn uống', 'amount': 4200000, 'count': 8},
+          {'name': 'Xăng xe', 'amount': 1800000, 'count': 3},
+          {'name': 'Internet', 'amount': 300000, 'count': 1},
+        ],
+        'top_income': [{'name': 'Lương', 'amount': 32000000, 'count': 1}],
+      },
+      {
+        'id': 2, 'name': 'Thu Lan', 'income': 4500000, 'expense': 7400000, 'net': -2900000,
+        'pending': 0, 'pending_count': 0, 'count': 9, 'expense_share': 39.3, 'income_share': 12.3,
+        'top_expense': [
+          {'name': 'Học phí', 'amount': 6500000, 'count': 1},
+          {'name': 'Mua sắm', 'amount': 900000, 'count': 4},
+        ],
+        'top_income': [{'name': 'Thưởng', 'amount': 4500000, 'count': 1}],
+      },
+      {
+        'id': null, 'name': 'Chung', 'income': 0, 'expense': 1620000, 'net': -1620000,
+        'pending': 0, 'pending_count': 0, 'count': 0, 'expense_share': 8.6, 'income_share': 0,
+        'top_expense': [], 'top_income': [],
+      },
     ],
-    'total': {'income': 36500000, 'expense': 18820000, 'net': 17680000},
+    'total': {'income': 36500000, 'expense': 18820000, 'pending': 1500000, 'count': 23, 'net': 17680000},
   },
   'over_budget': [_line(7, 1200000, 1450000), _line(11, 3000000, 4350000)],
   'trend': [
@@ -394,6 +415,7 @@ final fixtures = <String, dynamic>{
   },
   '': family,
   'dashboard': dashboard,
+  'reports/year': yearReport,
   'categories': categories,
   'accounts': accounts,
   'credit-cards': cards,
@@ -404,4 +426,48 @@ final fixtures = <String, dynamic>{
     'data': [],
     'totals': {'original_value': 0, 'current_value': 0, 'profit': 0},
   },
+};
+
+Map<String, dynamic> _pa(num p, num? a) => {'planned': p, 'actual': a, 'difference': a == null ? null : a - p};
+
+final yearReport = {
+  'year': 2026,
+  'status': 'current',
+  'from': '2026-01-01',
+  'to': '2026-12-31',
+  'actual_until': '2026-12-31',
+  'scope': 'Kế hoạch = kế hoạch từng tháng. Thực tế = giao dịch đã thanh toán.',
+  'totals': {
+    'income': _pa(430000000, 412500000),
+    'expense': _pa(270000000, 281300000),
+    'net': _pa(160000000, 131200000),
+    'remaining': _pa(15000000, 12500000),
+    'accumulation': _pa(60000000, 66000000),
+  },
+  'months': [
+    for (final (m, i, e) in [
+      (1, 33.5, 21), (2, 34, 25.4), (3, 34, 22.1), (4, 35, 23), (5, 34, 20.5), (6, 36, 24.8),
+      (7, 34, 22), (8, 34.5, 26), (9, 36, 21), (10, 34, 24.5), (11, 38, 29), (12, 36.5, 18.8),
+    ])
+      {
+        'month': m,
+        'status': m == 12 ? 'current' : 'past',
+        'income': _pa(36e6, i * 1e6),
+        'expense': _pa(22.5e6, e * 1e6),
+        'net': _pa(13.5e6, (i - e) * 1e6),
+        'remaining': _pa(15e6, (10 + m * 0.2) * 1e6),
+        'accumulation': _pa(m * 5e6, m * 5.5e6),
+      },
+  ],
+  'expense_categories': [
+    {'category_id': 1, 'name': 'Ăn uống', ..._pa(72000000, 76500000)},
+    {'category_id': 2, 'name': 'Học phí', ..._pa(78000000, 78000000)},
+    {'category_id': 3, 'name': 'Mua sắm', ..._pa(36000000, 41200000)},
+    {'category_id': 4, 'name': 'Xăng xe', ..._pa(18000000, 16400000)},
+  ],
+  'income_categories': [
+    {'category_id': 9, 'name': 'Lương', ..._pa(384000000, 384000000)},
+    {'category_id': 10, 'name': 'Thưởng', ..._pa(46000000, 28500000)},
+  ],
+  'by_member': dashboard['by_member'],
 };
