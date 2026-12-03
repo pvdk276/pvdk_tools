@@ -391,11 +391,11 @@ class LoanService
     }
 
     /**
-     * Lịch trả nợ từ thông tin khoản vay.
-     *  - Kỳ được đánh số từ ngày trả kỳ đầu (first_payment_date), mỗi tháng vào ngày trả hàng tháng.
-     *  - Khoản vay đang trả dở: bắt đầu tính từ kỳ đầu tiên đến hạn sau ngày bắt đầu theo dõi
-     *    với dư nợ gốc lúc bắt đầu theo dõi; số kỳ còn lại = tổng số kỳ − số kỳ đã qua.
-     *  - Kỳ đến hạn trước ngày tạo khoản vay trên app: xem như đã trả (khóa, không tạo giao dịch).
+     * Lịch trả nợ từ thông tin HIỆN TẠI của khoản vay (khoản vay có thể đã tất toán một phần trước đó):
+     *  - Gốc = dư nợ gốc hiện tại (tracking_principal), không suy từ số tiền vay ban đầu.
+     *  - Kỳ tới = kỳ đến hạn đầu tiên sau kỳ đã trả gần nhất (tracking_start_date) và từ ngày tạo khoản vay trên app.
+     *  - Số kỳ còn lại = từ kỳ tới đến ngày đáo hạn (không có ngày đáo hạn thì theo tổng số kỳ).
+     *  - Số thứ tự kỳ đếm theo tháng từ ngày trả kỳ đầu của hợp đồng (chỉ để hiển thị).
      */
     public function buildRows(Liability $loan, array $customRows = []): array
     {
@@ -404,37 +404,41 @@ class LoanService
         }
         $first = CarbonImmutable::parse($loan->first_payment_date);
         $start = CarbonImmutable::parse($loan->tracking_start_date);
+        $created = CarbonImmutable::parse($loan->created_at ?? now())->startOfDay();
         $payDay = (int) $loan->payment_day;
+        $due = fn (int $i) => $this->calculator->dueDate($first, $i, $payDay);
+        // Ngày "kỳ trả gần nhất" ở quá khứ → kỳ đó đã trả; nếu ở tương lai (chưa tới) → kỳ đó vẫn phải trả.
+        $paidUpTo = fn (CarbonImmutable $d) => $start->lessThan($created) ? $d->lessThanOrEqualTo($start) : $d->lessThan($start);
         $k = 0;
-        // Kỳ đến hạn đúng ngày bắt đầu theo dõi vẫn tính (dư nợ lúc bắt đầu theo dõi là trước khi trả kỳ đó).
-        while ($k < $loan->term_periods - 1 && $this->calculator->dueDate($first, $k, $payDay)->lessThan($start)) {
+        while ($k < 1200 && ($due($k)->lessThan($created) || $paidUpTo($due($k)))) {
             $k++;
         }
-        $rows = $this->calc(fn () => $this->calculator->calculate([
+        $firstDue = $due($k);
+        $prev = $k > 0 ? $due($k - 1) : null;
+        // Lãi kỳ tới: từ kỳ trước (ngân hàng tính đủ kỳ); khoản vay mới: từ ngày giải ngân.
+        $accrual = $prev === null ? $start : ($start->greaterThan($prev) && $start->lessThan($firstDue) ? $start : $prev);
+        $periods = $loan->maturity_date
+            ? ($loan->maturity_date->year * 12 + $loan->maturity_date->month) - ($firstDue->year * 12 + $firstDue->month) + 1
+            : $loan->term_periods - $k;
+        if ($periods < 1) {
+            throw ValidationException::withMessages(['maturity_date' => 'Ngày đáo hạn phải sau kỳ trả tới ('.$firstDue->format('d/m/Y').').']);
+        }
+
+        return $this->calc(fn () => $this->calculator->calculate([
             'principal' => $loan->tracking_principal,
             'annual_rate' => $loan->annual_interest_rate,
             'rate_periods' => $loan->rateSchedule(),
             'method' => $loan->repayment_method,
             'interest_method' => $loan->interest_method,
             'day_count' => $loan->day_count,
-            // Khoản vay đang trả dở: lãi kỳ đầu tính từ kỳ trước (ngân hàng tính đủ kỳ); khoản vay mới: từ ngày giải ngân.
-            'accrual_start' => ($k > 0 ? $this->calculator->dueDate($first, $k - 1, $payDay) : $start)->toDateString(),
-            'first_due_date' => $this->calculator->dueDate($first, $k, $payDay)->toDateString(),
+            'accrual_start' => $accrual->toDateString(),
+            'first_due_date' => $firstDue->toDateString(),
             'payment_day' => $payDay,
-            'periods' => max(1, $loan->term_periods - $k),
+            'periods' => $periods,
             'start_period_no' => $k + 1,
             'maturity_date' => $loan->maturity_date?->toDateString(),
             'mode' => 'reduce_payment',
         ]));
-        $cutoff = CarbonImmutable::parse($loan->created_at ?? now())->toDateString();
-        foreach ($rows as &$r) {
-            if ($r['due_date'] < $cutoff) {
-                $r['status'] = 'locked';
-                $r['note'] = 'Đã trả trước khi theo dõi trên app';
-            }
-        }
-
-        return $rows;
     }
 
     /** Tạo lại toàn bộ lịch theo thông tin khoản vay và áp dụng ngay (chỉ khi chưa ghi nhận thanh toán nào). */

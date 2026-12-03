@@ -390,12 +390,12 @@ class LoanDetailScreen extends StatelessWidget {
                 MoneyField(controller: original, label: 'Số tiền vay ban đầu', icon: Icons.account_balance_rounded),
                 MoneyField(
                   controller: tracking,
-                  label: 'Dư nợ gốc lúc bắt đầu theo dõi',
+                  label: 'Dư nợ gốc hiện tại',
                   icon: Icons.flag_rounded,
-                  helper: 'Dư nợ hiện tại = số này − gốc đã trả trên app',
+                  helper: 'Đã trừ các lần tất toán trước đó; lịch tính lại từ số này',
                 ),
                 DateField(
-                  label: 'Bắt đầu theo dõi từ',
+                  label: 'Kỳ trả gần nhất (đã trả)',
                   value: trackingStart,
                   onChanged: (d) => set(() => trackingStart = d),
                 ),
@@ -476,7 +476,7 @@ class LoanDetailScreen extends StatelessWidget {
                   decoration: const InputDecoration(labelText: 'Ghi chú'),
                 ),
                 const InfoNote(
-                  'Lưu sẽ tạo lại lịch trả nợ theo thông tin mới (kỳ đánh số từ ngày trả kỳ đầu). '
+                  'Lưu sẽ tạo lại lịch từ dư nợ hiện tại đến ngày đáo hạn (số kỳ đếm từ ngày trả kỳ đầu). '
                   'Nếu đã ghi nhận thanh toán trên app, hãy dùng "Khớp với ngân hàng".',
                 ),
               ],

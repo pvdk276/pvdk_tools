@@ -42,12 +42,9 @@ class Liability extends FinanceModel
     /** Dư nợ gốc hiện tại = dư nợ lúc bắt đầu theo dõi - tổng gốc đã trả (đã xác nhận). */
     public function outstandingPrincipal(): float
     {
+        // tracking_principal = dư nợ gốc hiện tại lúc bắt đầu theo dõi (đã gồm các lần tất toán trước đó).
         $paid = (float) $this->payments()->where('status', 'confirmed')->sum('principal_paid');
-        // Kỳ "đã trả trước khi theo dõi trên app" (khóa): gốc đã trả nhưng không có giao dịch.
-        $version = $this->appliedVersion()->first();
-        $locked = $version ? (float) LiabilitySchedule::where('schedule_version_id', $version->id)->where('status', 'locked')
-            ->sum('planned_principal') : 0.0;
 
-        return round(max(0, (float) $this->tracking_principal - $paid - $locked), 2);
+        return round(max(0, (float) $this->tracking_principal - $paid), 2);
     }
 }
