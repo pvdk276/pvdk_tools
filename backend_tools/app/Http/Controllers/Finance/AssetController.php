@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Finance;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Asset;
 use App\Models\Finance\AssetSale;
+use App\Models\Finance\AssetValuation;
 use App\Services\Finance\AssetSaleService;
 use App\Models\Finance\Family;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class AssetController extends Controller
 {
@@ -122,6 +124,57 @@ class AssetController extends Controller
 
             return $this->detail($asset->fresh());
         });
+    }
+
+    /** Sửa một lần định giá đã ghi (ngày, đơn giá, số lượng, ghi chú). */
+    public function updateValuation(Request $request, Family $family, Asset $asset, AssetValuation $valuation)
+    {
+        abort_unless($valuation->asset_id === $asset->id, 404);
+        $data = $request->validate([
+            'valuation_date' => 'sometimes|date',
+            'unit_price' => 'sometimes|numeric|min:0',
+            'quantity' => 'sometimes|numeric|min:0',
+            'note' => 'nullable|string|max:500',
+        ]);
+
+        return DB::transaction(function () use ($asset, $valuation, $data) {
+            $valuation->fill($data);
+            $valuation->total_value = round((float) $valuation->quantity * (float) $valuation->unit_price, 2);
+            $valuation->save();
+            $this->syncFromValuations($asset);
+
+            return $this->detail($asset->fresh());
+        });
+    }
+
+    /** Xoá một lần định giá (giữ lại ít nhất một). */
+    public function destroyValuation(Family $family, Asset $asset, AssetValuation $valuation)
+    {
+        abort_unless($valuation->asset_id === $asset->id, 404);
+        if ($asset->valuations()->count() <= 1) {
+            throw ValidationException::withMessages(['valuation' => 'Phải giữ lại ít nhất một lần định giá.']);
+        }
+
+        return DB::transaction(function () use ($asset, $valuation) {
+            $valuation->delete();
+            $this->syncFromValuations($asset);
+
+            return $this->detail($asset->fresh());
+        });
+    }
+
+    /** Giá và số lượng hiện tại theo lần định giá mới nhất (trừ các lần bán sau đó). */
+    private function syncFromValuations(Asset $asset): void
+    {
+        $asset->load(['valuations', 'sales']);
+        $latest = $asset->valuations->sortBy(fn ($v) => $v->valuation_date->toDateString().sprintf('%010d', $v->id))->last();
+        if (! $latest) {
+            return;
+        }
+        $asset->update([
+            'current_unit_price' => $latest->unit_price,
+            'quantity' => AssetSaleService::quantityAt($asset, '9999-12-31'),
+        ]);
     }
 
     private function snapshot(Asset $asset, string $date, ?string $note): void

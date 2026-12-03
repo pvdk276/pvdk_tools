@@ -9,7 +9,7 @@ class AssetSale extends FinanceModel
     protected $casts = [
         'sale_date' => 'date:Y-m-d',
         'quantity' => 'decimal:6',
-        'unit_price' => 'decimal:2',
+        'unit_price' => 'decimal:6',
         'total_amount' => 'decimal:2',
         'cost_basis' => 'decimal:2',
         'profit' => 'decimal:2',

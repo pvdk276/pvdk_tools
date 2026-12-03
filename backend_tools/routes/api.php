@@ -109,6 +109,8 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::put('assets/{asset}', [AssetController::class, 'update']);
         Route::delete('assets/{asset}', [AssetController::class, 'destroy']);
         Route::post('assets/{asset}/valuations', [AssetController::class, 'revalue']);
+        Route::put('assets/{asset}/valuations/{valuation}', [AssetController::class, 'updateValuation']);
+        Route::delete('assets/{asset}/valuations/{valuation}', [AssetController::class, 'destroyValuation']);
         Route::post('assets/{asset}/sales', [AssetController::class, 'sell']);
         Route::post('assets/{asset}/sales/{sale}/cancel', [AssetController::class, 'cancelSale']);
 

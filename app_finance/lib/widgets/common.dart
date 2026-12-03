@@ -225,12 +225,16 @@ class MoneyField extends StatelessWidget {
     this.helper,
     this.allowZero = false,
     this.icon,
+    this.decimal = false,
   });
 
   final TextEditingController controller;
   final String label;
   final bool required;
   final bool allowZero;
+
+  /// Số bất kỳ (có phần lẻ), không gắn đơn vị ₫ — dùng cho đơn giá tài sản.
+  final bool decimal;
   final String? helper;
   final IconData? icon;
 
@@ -238,11 +242,11 @@ class MoneyField extends StatelessWidget {
   Widget build(BuildContext context) {
     return TextFormField(
       controller: controller,
-      keyboardType: TextInputType.number,
-      inputFormatters: [FilteringTextInputFormatter.digitsOnly, ThousandsFormatter()],
+      keyboardType: decimal ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.number,
+      inputFormatters: decimal ? [DecimalFormatter()] : [FilteringTextInputFormatter.digitsOnly, ThousandsFormatter()],
       decoration: InputDecoration(
         labelText: label,
-        suffixText: '₫',
+        suffixText: decimal ? null : '₫',
         helperText: helper,
         helperMaxLines: 3,
         prefixIcon: icon != null ? Icon(icon) : null,

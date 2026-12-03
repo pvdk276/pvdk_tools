@@ -11,8 +11,8 @@ class Asset extends FinanceModel
 
     protected $casts = [
         'quantity' => 'decimal:6',
-        'original_unit_price' => 'decimal:2',
-        'current_unit_price' => 'decimal:2',
+        'original_unit_price' => 'decimal:6',
+        'current_unit_price' => 'decimal:6',
         'acquired_at' => 'date:Y-m-d',
         'sold_at' => 'date:Y-m-d',
         'include_in_net_worth' => 'boolean',

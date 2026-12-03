@@ -67,4 +67,31 @@ class AssetSaleTest extends FinanceTestCase
         $this->assertSame(0.0, (float) $this->dashboard(2026, 10)['accumulation']['actual']);
         Carbon::setTestNow();
     }
+
+    /** Đơn giá nhập số lẻ; sửa/xoá lần định giá đã cập nhật. */
+    public function test_decimal_price_and_edit_valuation(): void
+    {
+        Carbon::setTestNow('2026-12-15');
+        $usd = $this->api('post', 'assets', [
+            'name' => 'Cổ phiếu ABC', 'asset_type' => 'stock', 'unit' => 'cp', 'quantity' => 100,
+            'original_unit_price' => 12.345678, 'acquired_at' => '2026-08-05',
+        ])->assertCreated()->json('id');
+        $res = $this->api('post', "assets/{$usd}/valuations", ['valuation_date' => '2026-11-20', 'unit_price' => 15.5])->assertOk()->json();
+        $this->assertSame(12.345678, (float) $res['original_unit_price']);
+        $this->assertSame(1550.0, (float) $res['current_value']);
+
+        $v = collect($res['valuations'])->firstWhere('valuation_date', '2026-11-20');
+        $res = $this->api('put', "assets/{$usd}/valuations/{$v['id']}", ['unit_price' => 16.25, 'quantity' => 120, 'note' => 'sửa'])->assertOk()->json();
+        $this->assertSame(16.25, (float) $res['current_unit_price']);
+        $this->assertSame(120.0, (float) $res['quantity']);
+        $this->assertSame(1950.0, (float) collect($res['valuations'])->firstWhere('id', $v['id'])['total_value']);
+
+        // Xoá lần định giá mới nhất → quay về lần trước.
+        $res = $this->api('delete', "assets/{$usd}/valuations/{$v['id']}")->assertOk()->json();
+        $this->assertSame(12.345678, (float) $res['current_unit_price']);
+        $this->assertSame(100.0, (float) $res['quantity']);
+        $only = $res['valuations'][0]['id'];
+        $this->api('delete', "assets/{$usd}/valuations/{$only}")->assertUnprocessable();
+        Carbon::setTestNow();
+    }
 }

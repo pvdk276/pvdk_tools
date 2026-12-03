@@ -167,7 +167,7 @@ class _AssetFormScreenState extends State<AssetFormScreen> {
   late final _name = TextEditingController(text: widget.existing?['name'] ?? '');
   late final _unit = TextEditingController(text: widget.existing?['unit'] ?? '');
   late final _qtyCtrl = TextEditingController(text: widget.existing != null ? _qty(widget.existing['quantity']) : '1');
-  late final _price = TextEditingController(text: moneyInput(widget.existing?['original_unit_price']));
+  late final _price = TextEditingController(text: numberInput(widget.existing?['original_unit_price']));
   late final _note = TextEditingController(text: widget.existing?['note'] ?? '');
   late String _type = widget.existing?['asset_type'] ?? 'gold';
   late DateTime _acquired = DateTime.tryParse(widget.existing?['acquired_at'] ?? '') ?? DateTime.now();
@@ -243,7 +243,7 @@ class _AssetFormScreenState extends State<AssetFormScreen> {
                 ),
               ],
             ),
-            MoneyField(controller: _price, label: 'Đơn giá gốc', allowZero: true),
+            MoneyField(controller: _price, label: 'Đơn giá gốc', allowZero: true, decimal: true),
             DateField(label: 'Ngày mua/ghi nhận', value: _acquired, onChanged: (d) => setState(() => _acquired = d)),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -303,8 +303,8 @@ class AssetDetailScreen extends StatelessWidget {
                 children: [
                   KV('Loại', assetTypeLabels[a['asset_type']] ?? ''),
                   KV('Số lượng', '${_qty(a['quantity'])} ${a['unit'] ?? ''}'),
-                  KV('Đơn giá gốc', money(a['original_unit_price'])),
-                  KV('Đơn giá hiện tại', money(a['current_unit_price'])),
+                  KV('Đơn giá gốc', number(a['original_unit_price'])),
+                  KV('Đơn giá hiện tại', number(a['current_unit_price'])),
                   KV('Giá trị gốc', money(a['original_value'])),
                   KV('Giá trị hiện tại', money(a['current_value']), bold: true),
                   KV('Lãi/lỗ', money(a['profit']), color: moneyColor(context, toNum(a['profit']))),
@@ -363,9 +363,17 @@ class AssetDetailScreen extends StatelessWidget {
                       contentPadding: EdgeInsets.zero,
                       title: Text(dateVn(v['valuation_date'])),
                       subtitle: Text(
-                        '${_qty(v['quantity'])} × ${money(v['unit_price'])}${v['note'] != null ? ' · ${v['note']}' : ''}',
+                        '${_qty(v['quantity'])} × ${number(v['unit_price'])}${v['note'] != null ? ' · ${v['note']}' : ''}',
                       ),
-                      trailing: Text(money(v['total_value'])),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(money(v['total_value'])),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.edit_rounded, size: 16),
+                        ],
+                      ),
+                      onTap: () => _revalue(context, a, existing: v),
                     ),
                 ],
               ),
@@ -384,7 +392,7 @@ class AssetDetailScreen extends StatelessWidget {
       dense: true,
       contentPadding: EdgeInsets.zero,
       title: Text(
-        '${dateVn(sale['sale_date'])} · ${_qty(sale['quantity'])} ${a['unit'] ?? ''} × ${money(sale['unit_price'], symbol: false)}',
+        '${dateVn(sale['sale_date'])} · ${_qty(sale['quantity'])} ${a['unit'] ?? ''} × ${number(sale['unit_price'])}',
         style: TextStyle(
           decoration: cancelled ? TextDecoration.lineThrough : null,
           color: cancelled ? cs.outline : null,
@@ -430,7 +438,7 @@ class AssetDetailScreen extends StatelessWidget {
     if (!context.mounted) return;
     final held = toNum(a['quantity']);
     final qty = TextEditingController(text: _qty(held));
-    final price = TextEditingController(text: moneyInput(a['current_unit_price']));
+    final price = TextEditingController(text: numberInput(a['current_unit_price']));
     final note = TextEditingController();
     var date = DateTime.now();
     int? accountId;
@@ -464,7 +472,7 @@ class AssetDetailScreen extends StatelessWidget {
                     ),
                     Focus(
                       onFocusChange: (_) => set(() {}),
-                      child: MoneyField(controller: price, label: 'Đơn giá bán', allowZero: true),
+                      child: MoneyField(controller: price, label: 'Đơn giá bán', allowZero: true, decimal: true),
                     ),
                     DropdownButtonFormField<int?>(
                       initialValue: accountId,
@@ -513,22 +521,29 @@ class AssetDetailScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _revalue(BuildContext context, dynamic a) async {
+  /// Cập nhật giá mới, hoặc sửa/xoá một lần định giá đã ghi ([existing]).
+  Future<void> _revalue(BuildContext context, dynamic a, {dynamic existing}) async {
     final s = context.read<AppState>();
-    final price = TextEditingController(text: moneyInput(a['current_unit_price']));
-    final qty = TextEditingController(text: _qty(a['quantity']));
-    final note = TextEditingController();
-    var date = DateTime.now();
-    final ok = await showDialog<bool>(
+    final edit = existing != null;
+    final price = TextEditingController(text: numberInput(edit ? existing['unit_price'] : a['current_unit_price']));
+    final qty = TextEditingController(text: _qty(edit ? existing['quantity'] : a['quantity']));
+    final note = TextEditingController(text: edit ? existing['note'] ?? '' : '');
+    var date = edit ? DateTime.parse(existing['valuation_date']) : DateTime.now();
+    final ok = await showDialog<String>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
-          title: const Text('Cập nhật định giá'),
+          title: Text(edit ? 'Sửa lần định giá' : 'Cập nhật định giá'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               DateField(label: 'Ngày định giá', value: date, onChanged: (d) => set(() => date = d)),
-              MoneyField(controller: price, label: 'Đơn giá hiện tại', allowZero: true),
+              MoneyField(
+                controller: price,
+                label: edit ? 'Đơn giá' : 'Đơn giá hiện tại',
+                allowZero: true,
+                decimal: true,
+              ),
               TextField(
                 controller: qty,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -541,22 +556,45 @@ class AssetDetailScreen extends StatelessWidget {
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
+            if (edit && List.from(a['valuations']).length > 1)
+              TextButton(
+                onPressed: () => Navigator.pop(c, 'delete'),
+                child: Text('Xoá', style: TextStyle(color: Theme.of(c).colorScheme.error)),
+              ),
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+            FilledButton(onPressed: () => Navigator.pop(c, 'save'), child: const Text('Lưu')),
           ],
         ),
       ),
     );
-    if (ok != true || !context.mounted) return;
+    if (ok == null || !context.mounted) return;
+    if (ok == 'delete') {
+      final sure = await confirm(
+        context,
+        'Xoá lần định giá?',
+        'Giá hiện tại sẽ lấy theo lần định giá mới nhất còn lại.',
+        ok: 'Xoá',
+      );
+      if (!sure || !context.mounted) return;
+      await runAction(
+        context,
+        () => s.api.delete(s.api.f('assets/$id/valuations/${existing['id']}')),
+        success: 'Đã xoá',
+      );
+      return;
+    }
+    final body = {
+      'valuation_date': dateIso(date),
+      'unit_price': parseMoney(price.text) ?? 0,
+      'quantity': double.tryParse(qty.text.replaceAll(',', '.')),
+      'note': note.text.trim().isEmpty ? null : note.text.trim(),
+    };
     await runAction(
       context,
-      () => s.api.post(s.api.f('assets/$id/valuations'), {
-        'valuation_date': dateIso(date),
-        'unit_price': parseMoney(price.text) ?? 0,
-        'quantity': double.tryParse(qty.text.replaceAll(',', '.')),
-        'note': note.text.trim().isEmpty ? null : note.text.trim(),
-      }),
-      success: 'Đã cập nhật giá',
+      () => edit
+          ? s.api.put(s.api.f('assets/$id/valuations/${existing['id']}'), body)
+          : s.api.post(s.api.f('assets/$id/valuations'), body),
+      success: edit ? 'Đã sửa' : 'Đã cập nhật giá',
     );
   }
 }

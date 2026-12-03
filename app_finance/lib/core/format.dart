@@ -57,6 +57,34 @@ class ThousandsFormatter extends TextInputFormatter {
 
 String moneyInput(dynamic v) => v == null ? '' : _money.format(toNum(v).round());
 
+final _number = NumberFormat('#,##0.######', 'vi_VN');
+
+/// Số bất kỳ (có phần lẻ, tối đa 6 chữ số): 1.234,5
+String number(dynamic v) => _number.format(toNum(v));
+
+String numberInput(dynamic v) => v == null ? '' : number(v);
+
+/// Ô nhập số có phần lẻ: chấm phân tách nghìn, phẩy thập phân (gõ "." ở cuối cũng thành ",").
+class DecimalFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    var t = newValue.text;
+    if (t.length == oldValue.text.length + 1 && t.endsWith('.')) t = '${t.substring(0, t.length - 1)},';
+    t = t.replaceAll('.', '');
+    final i = t.indexOf(',');
+    final intDigits = (i < 0 ? t : t.substring(0, i)).replaceAll(RegExp(r'[^0-9]'), '');
+    var dec = i < 0 ? null : t.substring(i + 1).replaceAll(RegExp(r'[^0-9]'), '');
+    if (intDigits.isEmpty && dec == null) return const TextEditingValue(text: '');
+    if (dec != null && dec.length > 6) dec = dec.substring(0, 6);
+    final whole = intDigits.isEmpty ? '0' : _money.format(BigInt.parse(intDigits).toInt());
+    final out = dec == null ? whole : '$whole,$dec';
+    return TextEditingValue(
+      text: out,
+      selection: TextSelection.collapsed(offset: out.length),
+    );
+  }
+}
+
 const paymentMethodLabels = {
   'cash': 'Tiền mặt',
   'bank': 'Ngân hàng',
