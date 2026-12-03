@@ -63,6 +63,7 @@ class LoanService
                     'first_due_date' => $loan->first_payment_date->toDateString(),
                     'payment_day' => $loan->payment_day,
                     'periods' => $loan->term_periods,
+                    'maturity_date' => $loan->maturity_date?->toDateString(),
                     'mode' => 'reduce_payment',
                 ]));
 
@@ -218,6 +219,7 @@ class LoanService
         ];
         if ($mode === 'reduce_payment') {
             $params['periods'] = (int) ($data['remaining_periods'] ?? max(1, $future->count()));
+            $params['maturity_date'] = $data['maturity_date'] ?? $loan->maturity_date?->toDateString();
         } else {
             $params['fixed_amount'] = (float) ($data['fixed_amount']
                 ?? ($method === 'annuity' ? $firstFuture?->planned_total : $firstFuture?->planned_principal)
@@ -383,6 +385,7 @@ class LoanService
                 'annual_interest_rate' => $snap['annual_interest_rate'] ?? null,
                 'day_count' => $snap['day_count'] ?? null,
                 'interest_method' => $snap['interest_method'] ?? null,
+                'maturity_date' => $snap['maturity_date'] ?? null,
             ], fn ($v) => $v !== null));
 
             $prepayment = $loan->payments()->where('schedule_version_id', $version->id)->where('status', 'draft')->first();
@@ -459,6 +462,7 @@ class LoanService
             'first_due_date' => $firstDue->toDateString(),
             'payment_day' => $paymentDay,
             'periods' => max(1, $periods - $shift),
+            'maturity_date' => $maturity->toDateString(),
             'mode' => 'reduce_payment',
             'start_period_no' => $next,
         ];
@@ -487,6 +491,7 @@ class LoanService
                 'day_count' => $params['day_count'],
                 'payment_day' => $paymentDay,
                 'term_periods' => $next - 1 + $params['periods'],
+                'maturity_date' => $params['maturity_date'],
                 'status' => $outstanding > 0 ? 'active' : 'settled',
             ]);
 

@@ -23,6 +23,7 @@ use InvalidArgumentException;
  *  - periods           Số kỳ (bắt buộc với reduce_payment)
  *  - fixed_amount      reduce_term: số tiền trả mỗi kỳ (annuity) hoặc gốc mỗi kỳ (equal_principal)
  *  - start_period_no   Số thứ tự kỳ đầu tiên (mặc định 1)
+ *  - maturity_date     Ngày đáo hạn: kỳ cuối (reduce_payment) đến hạn đúng ngày này nếu cùng tháng
  *  - precision         Số chữ số thập phân khi làm tròn (VND = 0)
  */
 class LoanScheduleCalculator
@@ -44,6 +45,7 @@ class LoanScheduleCalculator
         $paymentDay = (int) ($p['payment_day'] ?? $firstDue->day);
         $prev = CarbonImmutable::parse($p['accrual_start']);
         $periodNo = (int) ($p['start_period_no'] ?? 1);
+        $maturity = ! empty($p['maturity_date']) ? CarbonImmutable::parse($p['maturity_date']) : null;
 
         if (! in_array($method, ['equal_principal', 'annuity'], true)) {
             throw new InvalidArgumentException('Phương thức không hỗ trợ tính tự động.');
@@ -76,6 +78,9 @@ class LoanScheduleCalculator
         $annuityRate = null; // lãi suất đang dùng để tính khoản trả annuity
         for ($i = 0; $i < $n && $balance > 0; $i++) {
             $due = $this->dueDate($firstDue, $i, $paymentDay);
+            if ($maturity && $mode === 'reduce_payment' && $i === $n - 1 && $due->format('Y-m') === $maturity->format('Y-m')) {
+                $due = $maturity; // kỳ cuối: đúng ngày đáo hạn, lãi tính đến ngày này
+            }
             $rate = $this->rateFor($due, $rates, $baseRate);
             $days = $dayCount === '30_360' ? 30 : max(0, (int) $prev->diffInDays($due));
             $basis = $dayCount === 'actual_365' ? 365 : 360;

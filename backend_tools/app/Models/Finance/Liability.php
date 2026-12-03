@@ -14,6 +14,7 @@ class Liability extends FinanceModel
         'disbursed_at' => 'date:Y-m-d',
         'tracking_start_date' => 'date:Y-m-d',
         'first_payment_date' => 'date:Y-m-d',
+        'maturity_date' => 'date:Y-m-d',
         'original_principal' => 'decimal:2',
         'tracking_principal' => 'decimal:2',
         'annual_interest_rate' => 'decimal:4',

@@ -87,8 +87,8 @@ class LoanDetailScreen extends StatelessWidget {
               KV('Trả gốc', loanMethodLabels[l['repayment_method']] ?? ''),
               KV('Tính lãi theo', interestMethodLabels[l['interest_method']] ?? ''),
               KV('Lãi còn lại dự kiến', money(l['remaining_interest'])),
-              if (l['projected_end_date'] != null)
-                KV('Ngày đáo hạn', dateVn(l['projected_end_date']), icon: Icons.flag_rounded),
+              if ((l['maturity_date'] ?? l['projected_end_date']) != null)
+                KV('Ngày đáo hạn', dateVn(l['maturity_date'] ?? l['projected_end_date']), icon: Icons.flag_rounded),
               if (l['next_due'] != null)
                 KV(
                   'Kỳ tới ${dateVn(l['next_due']['due_date'])}',
@@ -349,7 +349,6 @@ class LoanDetailScreen extends StatelessWidget {
     final original = TextEditingController(text: moneyInput(l['original_principal']));
     final tracking = TextEditingController(text: moneyInput(l['tracking_principal']));
     final rate = TextEditingController(text: '${toNum(l['annual_interest_rate'])}');
-    final term = TextEditingController(text: '${l['term_periods']}');
     final payDay = TextEditingController(text: '${l['payment_day']}');
     final note = TextEditingController(text: l['note'] ?? '');
     final feeRate = TextEditingController(
@@ -358,6 +357,9 @@ class LoanDetailScreen extends StatelessWidget {
     var disbursed = DateTime.parse(l['disbursed_at']);
     var trackingStart = DateTime.parse(l['tracking_start_date']);
     var firstPayment = DateTime.parse(l['first_payment_date']);
+    var maturity =
+        DateTime.tryParse('${l['maturity_date'] ?? l['projected_end_date']}') ??
+        maturityFrom(firstPayment, toNum(l['term_periods']).toInt());
     var status = l['status'] as String;
     var interestType = l['interest_type'] as String;
     var method = l['repayment_method'] as String;
@@ -446,10 +448,16 @@ class LoanDetailScreen extends StatelessWidget {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: 'Ngày trả hàng tháng'),
                 ),
-                TextField(
-                  controller: term,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Tổng số kỳ'),
+                DateField(label: 'Ngày đáo hạn', value: maturity, onChanged: (d) => set(() => maturity = d)),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: IconText(
+                    Icons.event_repeat_rounded,
+                    maturity.isBefore(firstPayment)
+                        ? 'Ngày đáo hạn phải sau kỳ đầu'
+                        : 'Tổng ${periodsUntil(firstPayment, maturity)} kỳ',
+                    size: 12,
+                  ),
                 ),
                 TextField(
                   controller: feeRate,
@@ -500,7 +508,8 @@ class LoanDetailScreen extends StatelessWidget {
         'day_count': dayCount,
         'first_payment_date': dateIso(firstPayment),
         'payment_day': int.tryParse(payDay.text.trim()) ?? l['payment_day'],
-        'term_periods': int.tryParse(term.text.trim()) ?? l['term_periods'],
+        if (!maturity.isBefore(firstPayment)) 'term_periods': periodsUntil(firstPayment, maturity),
+        'maturity_date': dateIso(maturity),
         'prepayment_fee_rate': feeRate.text.trim().isEmpty ? null : dec(feeRate),
         'status': status,
         'note': note.text.trim().isEmpty ? null : note.text.trim(),
@@ -518,7 +527,9 @@ class LoanDetailScreen extends StatelessWidget {
     final outstanding = TextEditingController();
     final rate = TextEditingController(text: '${toNum(l['current_rate'] ?? l['annual_interest_rate'])}');
     var due = DateTime.tryParse('${next?['due_date']}') ?? DateTime.now();
-    var maturity = DateTime.tryParse('${l['projected_end_date']}') ?? DateTime(due.year + 1, due.month, due.day);
+    var maturity =
+        DateTime.tryParse('${l['maturity_date'] ?? l['projected_end_date']}') ??
+        DateTime(due.year + 1, due.month, due.day);
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -859,7 +870,7 @@ class LoanDetailScreen extends StatelessWidget {
                           label: maturity == null ? 'Ngày đáo hạn (giữ nguyên)' : 'Ngày đáo hạn mới',
                           value:
                               maturity ??
-                              (l['projected_end_date'] != null ? DateTime.parse(l['projected_end_date']) : nextDue),
+                              (DateTime.tryParse('${l['maturity_date'] ?? l['projected_end_date']}') ?? nextDue),
                           onChanged: (d) => set(() => maturity = d),
                         ),
                       ),
@@ -901,6 +912,7 @@ class LoanDetailScreen extends StatelessWidget {
         'interest_method': interestMethod,
         'annual_interest_rate': double.tryParse(rate.text.replaceAll(',', '.')),
         if (mode == 'reduce_payment' && maturity != null) 'remaining_periods': periodsUntil(nextDue, maturity!),
+        if (mode == 'reduce_payment' && maturity != null) 'maturity_date': dateIso(maturity!),
         if (fixed.text.trim().isNotEmpty) 'fixed_amount': parseMoney(fixed.text),
         'reason': reason.text.trim().isEmpty ? null : reason.text.trim(),
       }),

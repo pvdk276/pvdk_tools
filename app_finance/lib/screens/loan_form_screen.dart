@@ -70,6 +70,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
       'payment_day': _firstPayment.day,
       'first_payment_date': dateIso(_firstPayment),
       'term_periods': periodsUntil(_firstPayment, _maturity),
+      'maturity_date': dateIso(_maturity),
       'prepayment_fee_rate': _feeRate.text.trim().isEmpty ? null : double.tryParse(_feeRate.text.replaceAll(',', '.')),
       if (_recordDisbursement && !_existingLoan) 'receive_account_id': _receiveAccount,
     };
@@ -189,11 +190,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
               value: _firstPayment,
               onChanged: (d) => setState(() => _firstPayment = d),
             ),
-            DateField(
-              label: 'Ngày đáo hạn',
-              value: _maturity,
-              onChanged: (d) => setState(() => _maturity = d),
-            ),
+            DateField(label: 'Ngày đáo hạn', value: _maturity, onChanged: (d) => setState(() => _maturity = d)),
             if (_maturity.isBefore(_firstPayment))
               const InfoNote('Ngày đáo hạn phải sau ngày trả kỳ đầu.', warning: true),
             const SizedBox(height: 16),
