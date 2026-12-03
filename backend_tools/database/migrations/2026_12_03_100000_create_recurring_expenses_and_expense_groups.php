@@ -52,9 +52,11 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('transactions', function (Blueprint $table) {
-            $table->dropIndex(['recurring_expense_id', 'recurring_period']);
+            // Xóa khóa ngoại trước: MySQL đang dùng index (recurring_expense_id, recurring_period) cho khóa ngoại.
             $table->dropConstrainedForeignId('expense_group_id');
-            $table->dropConstrainedForeignId('recurring_expense_id');
+            $table->dropForeign(['recurring_expense_id']);
+            $table->dropIndex(['recurring_expense_id', 'recurring_period']);
+            $table->dropColumn('recurring_expense_id');
             $table->dropColumn('recurring_period');
         });
         Schema::dropIfExists('expense_groups');

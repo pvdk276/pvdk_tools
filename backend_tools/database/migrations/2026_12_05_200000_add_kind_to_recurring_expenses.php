@@ -17,6 +17,10 @@ return new class extends Migration
 
     public function down(): void
     {
+        // MySQL dùng index (family_id, kind) cho khóa ngoại family_id → tạo index riêng cho khóa ngoại trước khi xóa.
+        Schema::table('recurring_expenses', function (Blueprint $t) {
+            $t->index('family_id');
+        });
         Schema::table('recurring_expenses', function (Blueprint $t) {
             $t->dropIndex(['family_id', 'kind']);
             $t->dropColumn('kind');
