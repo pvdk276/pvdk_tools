@@ -33,8 +33,17 @@ class AssetController extends Controller
 
     public function store(Request $request, Family $family)
     {
-        $data = $request->validate($this->rules());
-        $data['current_unit_price'] ??= $data['original_unit_price'];
+        $data = $request->validate($this->rules() + ['cash_balance' => 'nullable|numeric|min:0']);
+        if ($data['asset_type'] === 'stock') {
+            // Tài khoản chứng khoán: bắt đầu bằng tiền mặt; thêm mã cổ phiếu ở màn chi tiết.
+            $data['cash_balance'] = round((float) ($data['cash_balance'] ?? 0), 2);
+            $data['quantity'] = 1;
+            $data['unit'] = null;
+            $data['original_unit_price'] = $data['current_unit_price'] = $data['cash_balance'];
+        } else {
+            unset($data['cash_balance']);
+            $data['current_unit_price'] ??= $data['original_unit_price'];
+        }
 
         $asset = DB::transaction(function () use ($family, $data) {
             $asset = $family->assets()->create($data);
@@ -62,6 +71,7 @@ class AssetController extends Controller
             'financial_account_id' => 'nullable|integer',
             'note' => 'nullable|string|max:500',
         ]);
+        $this->assertNotPortfolio($asset, 'Bán từng mã ở mục Cổ phiếu.');
         $service->sell($asset, $data);
 
         return response()->json($this->detail($asset->fresh()), 201);
@@ -76,19 +86,47 @@ class AssetController extends Controller
         return $this->detail($asset->fresh());
     }
 
-    private function detail(Asset $asset): array
+    public function detail(Asset $asset): array
     {
-        return $asset->toArray() + [
+        $out = $asset->toArray() + [
             'valuations' => $asset->valuations()->orderByDesc('valuation_date')->orderByDesc('id')->get(),
             'sales' => $asset->sales()->with('account:id,name')->orderByDesc('sale_date')->orderByDesc('id')->get(),
         ];
+        if ($asset->isPortfolio()) {
+            $holdings = $asset->holdings()->get();
+            $out += [
+                'holdings' => $holdings,
+                'stock_value' => round($holdings->sum('market_value'), 2),
+                'stock_cost' => round($holdings->sum('cost_value'), 2),
+                'trades' => $asset->trades()->with(['holding:id,symbol', 'account:id,name'])
+                    ->orderByDesc('trade_date')->orderByDesc('id')->get(),
+                'contributions' => $asset->contributions()->with('account:id,name')
+                    ->orderByDesc('contribution_date')->orderByDesc('id')->get(),
+            ];
+        }
+
+        return $out;
+    }
+
+    private function assertNotPortfolio(Asset $asset, string $message): void
+    {
+        if ($asset->isPortfolio()) {
+            throw ValidationException::withMessages(['asset' => $message]);
+        }
     }
 
     public function update(Request $request, Family $family, Asset $asset)
     {
         $rules = collect($this->rules())->except(['quantity', 'current_unit_price'])
-            ->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
+            ->map(fn ($r) => preg_replace('/required(_unless:[^|]+)?/', 'sometimes', $r))->all();
         $data = $request->validate($rules + ['status' => 'sometimes|in:holding,sold', 'sold_at' => 'nullable|date']);
+        if (isset($data['asset_type']) && ($data['asset_type'] === 'stock') !== $asset->isPortfolio()) {
+            throw ValidationException::withMessages(['asset_type' => 'Không đổi được loại tài sản sang/từ cổ phiếu. Hãy tạo tài sản mới.']);
+        }
+        if ($asset->isPortfolio()) {
+            // Giá trị tính từ tiền mặt + các mã cổ phiếu.
+            unset($data['original_unit_price'], $data['unit'], $data['status'], $data['sold_at']);
+        }
         // Đánh dấu bán thủ công (không qua "Bán"): giữ ngày bán để tính tích lũy các tháng trước.
         if (isset($data['status'])) {
             $data['sold_at'] = $data['status'] === 'sold' ? ($data['sold_at'] ?? $asset->sold_at?->toDateString() ?? now()->toDateString()) : null;
@@ -114,6 +152,7 @@ class AssetController extends Controller
             'quantity' => 'nullable|numeric|min:0',
             'note' => 'nullable|string|max:500',
         ]);
+        $this->assertNotPortfolio($asset, 'Cập nhật giá từng mã ở mục Cổ phiếu.');
 
         return DB::transaction(function () use ($asset, $data) {
             $asset->update([
@@ -136,6 +175,7 @@ class AssetController extends Controller
             'quantity' => 'sometimes|numeric|min:0',
             'note' => 'nullable|string|max:500',
         ]);
+        $this->assertNotPortfolio($asset, 'Lịch sử định giá của tài khoản chứng khoán được ghi tự động.');
 
         return DB::transaction(function () use ($asset, $valuation, $data) {
             $valuation->fill($data);
@@ -151,6 +191,7 @@ class AssetController extends Controller
     public function destroyValuation(Family $family, Asset $asset, AssetValuation $valuation)
     {
         abort_unless($valuation->asset_id === $asset->id, 404);
+        $this->assertNotPortfolio($asset, 'Lịch sử định giá của tài khoản chứng khoán được ghi tự động.');
         if ($asset->valuations()->count() <= 1) {
             throw ValidationException::withMessages(['valuation' => 'Phải giữ lại ít nhất một lần định giá.']);
         }
@@ -194,8 +235,8 @@ class AssetController extends Controller
             'name' => 'required|string|max:150',
             'asset_type' => 'required|in:term_deposit,gold,foreign_currency,stock,real_estate,other',
             'unit' => 'nullable|string|max:30',
-            'quantity' => 'required|numeric|min:0',
-            'original_unit_price' => 'required|numeric|min:0',
+            'quantity' => 'required_unless:asset_type,stock|numeric|min:0',
+            'original_unit_price' => 'required_unless:asset_type,stock|numeric|min:0',
             'current_unit_price' => 'nullable|numeric|min:0',
             'currency' => 'nullable|string|size:3',
             'acquired_at' => 'nullable|date',

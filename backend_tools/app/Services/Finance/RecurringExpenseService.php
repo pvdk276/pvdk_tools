@@ -270,6 +270,28 @@ class RecurringExpenseService
         if (! $current) {
             throw ValidationException::withMessages(['period' => 'Khoản cố định không áp dụng cho tháng này.']);
         }
+        // Chỉ bỏ qua / khôi phục: không tính là sửa riêng; khôi phục tháng chưa qua → theo lại cài đặt chung.
+        if (collect($data)->only(self::MONTH_FIELDS)->isEmpty() && array_key_exists('is_skipped', $data)) {
+            $key = RecurringExpense::periodKey($year, $month);
+            $row = RecurringExpenseMonth::where('recurring_expense_id', $item->id)->whereDate('period', $key)->first();
+            $skip = (bool) $data['is_skipped'];
+            if ($row && ! $skip && ! $row->is_custom && ! $this->isPast($family, $year, $month)) {
+                $row->delete();
+            } elseif ($row) {
+                $row->update(['is_skipped' => $skip]);
+            } elseif ($skip) {
+                RecurringExpenseMonth::create(collect($current)->only(self::MONTH_FIELDS)->all() + [
+                    'recurring_expense_id' => $item->id,
+                    'period' => $key,
+                    'family_id' => $family->id,
+                    'is_custom' => false,
+                    'is_skipped' => true,
+                ]);
+            }
+
+            return $this->itemsFor($family, $year, $month, withSkipped: true, kind: $item->kind)->firstWhere('id', $item->id);
+        }
+
         $values = collect($current)->only(self::MONTH_FIELDS)->merge(collect($data)->only(self::MONTH_FIELDS))->all();
         $values = $this->normalizeRefs($item->kind, $values);
         $this->assertRefs($family, $values + $item->only(['liability_id', 'asset_id']), $item->kind);
@@ -694,23 +716,30 @@ class RecurringExpenseService
             throw ValidationException::withMessages(['financial_account_id' => 'Tài khoản tiền không hợp lệ.']);
         }
         $qty = (float) $asset->quantity;
-        if ($qty <= 0) {
+        if ($qty <= 0 && ! $asset->isPortfolio()) {
             throw ValidationException::withMessages(['asset_id' => 'Tài sản đã bán hết, không gửi thêm được.']);
         }
 
         return DB::transaction(function () use ($asset, $account, $amount, $date, $link, $note, $qty) {
-            $per = $amount / $qty;
-            $asset->update([
-                'original_unit_price' => round((float) $asset->original_unit_price + $per, 6),
-                'current_unit_price' => round((float) $asset->current_unit_price + $per, 6),
-            ]);
-            $valuation = $asset->valuations()->create([
-                'valuation_date' => $date,
-                'quantity' => $asset->quantity,
-                'unit_price' => $asset->current_unit_price,
-                'total_value' => $asset->current_value,
-                'note' => 'Gửi thêm '.number_format($amount, 0, ',', '.'),
-            ]);
+            if ($asset->isPortfolio()) {
+                // Tài khoản chứng khoán: tiền nạp vào mặc định vào phần tiền mặt.
+                $portfolio = app(StockPortfolioService::class);
+                $portfolio->moveCash($asset, $amount);
+                $valuation = $portfolio->sync($asset, $date, 'Nạp tiền '.number_format($amount, 0, ',', '.'));
+            } else {
+                $per = $amount / $qty;
+                $asset->update([
+                    'original_unit_price' => round((float) $asset->original_unit_price + $per, 6),
+                    'current_unit_price' => round((float) $asset->current_unit_price + $per, 6),
+                ]);
+                $valuation = $asset->valuations()->create([
+                    'valuation_date' => $date,
+                    'quantity' => $asset->quantity,
+                    'unit_price' => $asset->current_unit_price,
+                    'total_value' => $asset->current_value,
+                    'note' => 'Gửi thêm '.number_format($amount, 0, ',', '.'),
+                ]);
+            }
             $c = AssetContribution::create($link + [
                 'family_id' => $asset->family_id,
                 'asset_id' => $asset->id,
@@ -734,6 +763,18 @@ class RecurringExpenseService
         }
         DB::transaction(function () use ($c) {
             $asset = $c->asset;
+            if ($asset->isPortfolio()) {
+                $portfolio = app(StockPortfolioService::class);
+                $portfolio->moveCash($asset, -(float) $c->amount, 'Tiền mặt không đủ để hoàn tác nạp tiền');
+                if ($c->asset_valuation_id) {
+                    $asset->valuations()->whereKey($c->asset_valuation_id)->delete();
+                }
+                $portfolio->sync($asset, now()->toDateString(), 'Hoàn tác nạp tiền');
+                $this->ledger->voidFor($c);
+                $c->update(['status' => 'cancelled', 'cancelled_at' => now()]);
+
+                return;
+            }
             $qty = max((float) $asset->quantity, 1e-9);
             $per = (float) $c->amount / $qty;
             $asset->update([

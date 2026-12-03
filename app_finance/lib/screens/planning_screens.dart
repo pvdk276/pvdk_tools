@@ -313,7 +313,7 @@ class RecurringChecklist extends StatelessWidget {
     final overdue = !dim && DateTime.parse(r['due_date']).isBefore(DateUtils.dateOnly(DateTime.now()));
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: skipped ? () => _editMonth(context, r, data['is_past'] == true) : () => _toggle(context, r),
+      onTap: skipped ? () => _setSkipped(context, r, false) : () => _toggle(context, r),
       onLongPress: () => _editMonth(context, r, data['is_past'] == true),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -373,11 +373,32 @@ class RecurringChecklist extends StatelessWidget {
               done: paid,
               expense: !_income,
             ),
-            IconButton(
-              tooltip: 'Sửa riêng tháng này',
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.edit_calendar_rounded, size: 18),
-              onPressed: () => _editMonth(context, r, data['is_past'] == true),
+            PopupMenuButton<String>(
+              tooltip: 'Tuỳ chọn tháng này',
+              icon: const Icon(Icons.more_vert_rounded, size: 20),
+              padding: EdgeInsets.zero,
+              onSelected: (v) => switch (v) {
+                'skip' => _setSkipped(context, r, true),
+                'restore' => _setSkipped(context, r, false),
+                _ => _editMonth(context, r, data['is_past'] == true),
+              },
+              itemBuilder: (_) => [
+                if (skipped)
+                  const PopupMenuItem(
+                    value: 'restore',
+                    child: ListTile(leading: Icon(Icons.restore_rounded), title: Text('Khôi phục tháng này')),
+                  )
+                else
+                  PopupMenuItem(
+                    value: 'skip',
+                    enabled: !paid,
+                    child: const ListTile(leading: Icon(Icons.block_rounded), title: Text('Bỏ qua tháng này')),
+                  ),
+                const PopupMenuItem(
+                  value: 'edit',
+                  child: ListTile(leading: Icon(Icons.edit_calendar_rounded), title: Text('Sửa riêng tháng này')),
+                ),
+              ],
             ),
           ],
         ),
@@ -532,6 +553,29 @@ class RecurringChecklist extends StatelessWidget {
       success: '${_doneLabel(_kind)} ${r['name']}',
     );
   }
+}
+
+/// Bỏ qua / khôi phục một khoản kế hoạch trong tháng đang xem (các tháng khác giữ nguyên).
+Future<void> _setSkipped(BuildContext context, dynamic r, bool skip) async {
+  final s = context.read<AppState>();
+  if (skip && r['entered'] == true) {
+    final ok = await confirm(
+      context,
+      'Bỏ qua "${r['name']}" tháng này?',
+      'Khoản này đã có giao dịch ghi nhận (${money(r['actual'])}). Giao dịch vẫn giữ, chỉ bỏ khỏi kế hoạch tháng.',
+      ok: 'Bỏ qua',
+    );
+    if (!ok || !context.mounted) return;
+  }
+  await runAction(
+    context,
+    () => s.api.put(s.api.f('recurring-expenses/${r['id']}/month'), {
+      'year': s.year,
+      'month': s.monthNo,
+      'is_skipped': skip,
+    }),
+    success: skip ? 'Đã bỏ qua ${r['name']} tháng ${s.monthNo}' : 'Đã khôi phục ${r['name']}',
+  );
 }
 
 /// Sửa riêng khoản cố định trong tháng đang xem (không ảnh hưởng cài đặt chung và các tháng khác).

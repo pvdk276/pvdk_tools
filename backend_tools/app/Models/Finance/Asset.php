@@ -13,6 +13,7 @@ class Asset extends FinanceModel
         'quantity' => 'decimal:6',
         'original_unit_price' => 'decimal:6',
         'current_unit_price' => 'decimal:6',
+        'cash_balance' => 'decimal:2',
         'acquired_at' => 'date:Y-m-d',
         'sold_at' => 'date:Y-m-d',
         'include_in_net_worth' => 'boolean',
@@ -22,6 +23,15 @@ class Asset extends FinanceModel
 
     public function valuations(): HasMany { return $this->hasMany(AssetValuation::class); }
     public function sales(): HasMany { return $this->hasMany(AssetSale::class); }
+    public function holdings(): HasMany { return $this->hasMany(AssetHolding::class)->orderBy('symbol'); }
+    public function trades(): HasMany { return $this->hasMany(AssetTrade::class); }
+    public function contributions(): HasMany { return $this->hasMany(AssetContribution::class); }
+
+    /** Tài sản cổ phiếu = tài khoản chứng khoán (tiền mặt + nhiều mã). */
+    public function isPortfolio(): bool
+    {
+        return $this->asset_type === 'stock';
+    }
 
     /** Tổng số lượng đã bán (không tính lần bán đã hoàn tác). */
     public function getSoldQuantityAttribute(): float
@@ -32,6 +42,13 @@ class Asset extends FinanceModel
     /** Lãi/lỗ đã thực hiện qua các lần bán. */
     public function getRealizedProfitAttribute(): float
     {
+        if ($this->isPortfolio()) {
+            $trades = $this->relationLoaded('trades') ? $this->trades->where('status', 'confirmed')
+                : $this->trades()->where('status', 'confirmed');
+
+            return round((float) $trades->sum('profit'), 2);
+        }
+
         return round((float) $this->confirmedSales()->sum('profit'), 2);
     }
 

@@ -13,6 +13,7 @@ use App\Http\Controllers\Finance\RecurringExpenseController;
 use App\Http\Controllers\Finance\RemainingController;
 use App\Http\Controllers\Finance\PlanController;
 use App\Http\Controllers\Finance\ReportController;
+use App\Http\Controllers\Finance\StockPortfolioController;
 use App\Http\Controllers\Finance\TransactionController;
 use Illuminate\Support\Facades\Route;
 
@@ -126,6 +127,18 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::delete('assets/{asset}/valuations/{valuation}', [AssetController::class, 'destroyValuation']);
         Route::post('assets/{asset}/sales', [AssetController::class, 'sell']);
         Route::post('assets/{asset}/sales/{sale}/cancel', [AssetController::class, 'cancelSale']);
+        // Tài khoản chứng khoán: tiền mặt + nhiều mã cổ phiếu.
+        Route::post('assets/{asset}/deposits', [StockPortfolioController::class, 'deposit']);
+        Route::post('assets/{asset}/deposits/{contribution}/cancel', [StockPortfolioController::class, 'cancelDeposit']);
+        Route::post('assets/{asset}/buy', [StockPortfolioController::class, 'buy']);
+        Route::post('assets/{asset}/holdings/{holding}/sell', [StockPortfolioController::class, 'sell']);
+        Route::put('assets/{asset}/holdings/{holding}', [StockPortfolioController::class, 'updateHolding']);
+        Route::delete('assets/{asset}/holdings/{holding}', [StockPortfolioController::class, 'destroyHolding']);
+        Route::post('assets/{asset}/withdraw', [StockPortfolioController::class, 'withdraw']);
+        Route::post('assets/{asset}/dividends', [StockPortfolioController::class, 'dividend']);
+        Route::post('assets/{asset}/trades/{trade}/cancel', [StockPortfolioController::class, 'cancelTrade']);
+        Route::post('assets/{asset}/prices', [StockPortfolioController::class, 'prices']);
+        Route::put('assets/{asset}/cash', [StockPortfolioController::class, 'setCash']);
 
         Route::get('loans', [LoanController::class, 'index']);
         Route::post('loans', [LoanController::class, 'store']);
