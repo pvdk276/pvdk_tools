@@ -100,12 +100,14 @@ class CreditCardController extends Controller
     {
         $latest = $card->statements()->orderByDesc('statement_date')->first();
         $debt = $card->currentDebt();
+        $nextClose = $card->statementDateFor(now());
 
         return $card->toArray() + [
             'current_debt' => $debt,
             'available_limit' => $card->availableLimit(),
             'latest_statement' => $latest,
-            'next_statement_date' => $card->statementDateFor(now())->toDateString(),
+            'next_statement_date' => $nextClose->toDateString(),
+            'next_payment_date' => $card->dueDateFor($nextClose)->toDateString(),
             'unbilled_amount' => round((float) $card->entries()->whereNull('voided_at')
                 ->whereNull('credit_card_statement_id')->where('entry_type', '!=', 'payment')->sum('amount'), 2),
         ];

@@ -78,7 +78,9 @@ class CardDetailScreen extends StatelessWidget {
           KV('Dư nợ hiện tại', money(c['current_debt']), bold: true),
           KV('Hạn mức còn lại', money(c['available_limit'])),
           KV('Phát sinh chưa lên sao kê', money(c['unbilled_amount'])),
+          KV('Ngày chốt / trả sao kê', 'Ngày ${c['statement_day']} / ngày ${c['payment_due_day']} hằng tháng'),
           KV('Ngày chốt kỳ tới', dateVn(c['next_statement_date'])),
+          if (c['next_payment_date'] != null) KV('Ngày trả sao kê kỳ tới', dateVn(c['next_payment_date'])),
           if (latest != null) ...[
             const Divider(),
             KV('Sao kê gần nhất (${dateVn(latest['statement_date'])})', money(latest['statement_amount'])),

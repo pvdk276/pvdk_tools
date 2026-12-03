@@ -318,7 +318,10 @@ class CreditCardVisual extends StatelessWidget {
                       else
                         IconText(
                           Icons.event_repeat_rounded,
-                          dateVn(c['next_statement_date']).substring(0, 5),
+                          [
+                            'Chốt ${dateVn(c['next_statement_date']).substring(0, 5)}',
+                            if (c['next_payment_date'] != null) 'Trả ${dateVn(c['next_payment_date']).substring(0, 5)}',
+                          ].join(' · '),
                           color: w70,
                           size: 12,
                         ),

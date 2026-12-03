@@ -502,7 +502,10 @@ class _ObligationTab extends StatelessWidget {
                         overdue ? AppColors.expense : null,
                       ),
                     if (_card && fixed.isNotEmpty)
-                      ('KH: ${fixed.map((f) => f['name']).join(', ')}', Theme.of(context).colorScheme.primary),
+                      (
+                        'KH: ${fixed.map((f) => '${f['name']} ${moneyShort(f['amount'])}').join(', ')}',
+                        Theme.of(context).colorScheme.primary,
+                      ),
                     if (_card && !noCycle)
                       (
                         'Kỳ ${dateVn(i['period_start']).substring(0, 5)}–${dateVn(i['statement_date']).substring(0, 5)}'
