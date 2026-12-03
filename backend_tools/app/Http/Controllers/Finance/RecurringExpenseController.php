@@ -46,6 +46,29 @@ class RecurringExpenseController extends Controller
         return $this->service->stop($recurringExpense, $data['year'], $data['month']);
     }
 
+    /** Sửa riêng một tháng (kể cả tháng đã qua), có thể bỏ khoản này trong tháng. */
+    public function updateMonth(Request $request, Family $family, RecurringExpense $recurringExpense)
+    {
+        $rules = collect($this->rules())->except(['start_year', 'start_month'])
+            ->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
+        $data = $request->validate($rules + [
+            'year' => 'required|integer|min:2000|max:2100',
+            'month' => 'required|integer|min:1|max:12',
+            'is_skipped' => 'sometimes|boolean',
+        ]);
+
+        return $this->service->updateMonth($recurringExpense, $data['year'], $data['month'], $data);
+    }
+
+    /** Bỏ sửa riêng tháng hiện tại/tương lai → theo cài đặt chung. */
+    public function resetMonth(Request $request, Family $family, RecurringExpense $recurringExpense)
+    {
+        $data = $this->period($request);
+        $this->service->resetMonth($recurringExpense, $data['year'], $data['month']);
+
+        return response()->noContent();
+    }
+
     public function pay(Request $request, Family $family, RecurringExpense $recurringExpense)
     {
         $data = $request->validate([

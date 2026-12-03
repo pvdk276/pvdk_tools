@@ -248,7 +248,7 @@ class ReportService
             ->join('categories', 'categories.id', '=', 'budgets.category_id')
             ->selectRaw('categories.type as type, SUM(budgets.planned_amount) as total')
             ->groupBy('categories.type')->pluck('total', 'type');
-        $recurring = (float) $family->recurringExpenses()->activeIn($year, $month)->sum('amount');
+        $recurring = (float) app(RecurringExpenseService::class)->itemsFor($family, $year, $month)->sum('amount');
 
         return [
             'income' => round((float) ($rows['income'] ?? 0), 2),
@@ -278,8 +278,8 @@ class ReportService
                 ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id')
             : collect();
         $recurring = $type === 'expense'
-            ? $family->recurringExpenses()->activeIn($year, $month)
-                ->selectRaw('category_id, SUM(amount) as total, COUNT(*) as cnt')->groupBy('category_id')->get()->keyBy('category_id')
+            ? app(RecurringExpenseService::class)->itemsFor($family, $year, $month)->groupBy('category_id')
+                ->map(fn ($g) => (object) ['total' => $g->sum('amount'), 'cnt' => $g->count()])
             : collect();
 
         return $family->categories()->where('type', $type)->orderBy('sort_order')->get()

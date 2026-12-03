@@ -68,6 +68,8 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::post('recurring-expenses/{recurringExpense}/stop', [RecurringExpenseController::class, 'stop']);
         Route::post('recurring-expenses/{recurringExpense}/pay', [RecurringExpenseController::class, 'pay']);
         Route::post('recurring-expenses/{recurringExpense}/unpay', [RecurringExpenseController::class, 'unpay']);
+        Route::put('recurring-expenses/{recurringExpense}/month', [RecurringExpenseController::class, 'updateMonth']);
+        Route::delete('recurring-expenses/{recurringExpense}/month', [RecurringExpenseController::class, 'resetMonth']);
 
         Route::get('expense-groups', [ExpenseGroupController::class, 'index']);
         Route::post('expense-groups', [ExpenseGroupController::class, 'store']);
