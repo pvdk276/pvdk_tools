@@ -15,7 +15,9 @@ use Illuminate\Validation\ValidationException;
 /**
  * Khoản chi cố định hàng tháng.
  *  - Số tiền cố định được cộng vào "Dự kiến" của danh mục trong mỗi tháng còn áp dụng.
- *  - Mỗi tháng có checklist: tích "đã chi" → tạo giao dịch chi thật (thực tế); bỏ tích → hủy giao dịch đó.
+ *  - Mỗi tháng có checklist "Đã thanh toán" (mục 18.1): tích → khoản chi của tháng (tạo mới nếu chưa nhập)
+ *    được đánh dấu đã thanh toán = thực tế đã chi, trừ Còn lại thực tế, tùy chọn trừ tài khoản.
+ *    Bỏ tích → hoàn lại, khoản chi vẫn được lưu (chưa thanh toán).
  */
 class RecurringExpenseService
 {
@@ -68,15 +70,17 @@ class RecurringExpenseService
             ->with(['category:id,name', 'account:id,name,type', 'creditCard:id,card_name'])
             ->orderBy('day_of_month')->get();
 
-        $paid = Transaction::whereIn('recurring_expense_id', $items->pluck('id'))
+        $entered = Transaction::whereIn('recurring_expense_id', $items->pluck('id'))
             ->whereDate('recurring_period', $key)
             ->where('status', '!=', 'cancelled')
             ->get()->keyBy('recurring_expense_id');
+        $paid = $entered->filter(fn ($t) => $t->status === 'confirmed' && $t->paid_at !== null);
 
         $list = $items->map(fn (RecurringExpense $r) => $r->toArray() + [
             'due_date' => $this->dueDate($family, $r, $year, $month)->toDateString(),
             'paid' => isset($paid[$r->id]),
-            'transaction' => $paid[$r->id] ?? null,
+            'entered' => isset($entered[$r->id]),
+            'transaction' => $entered[$r->id] ?? null,
         ])->values();
 
         return [
@@ -87,7 +91,7 @@ class RecurringExpenseService
         ];
     }
 
-    /** Đánh dấu đã chi trong tháng: tạo giao dịch chi thực tế. */
+    /** Tích "Đã thanh toán" khoản cố định của tháng: thanh toán khoản đã nhập, hoặc tạo mới rồi thanh toán. */
     public function pay(RecurringExpense $item, int $year, int $month, array $data = []): Transaction
     {
         $family = Family::findOrFail($item->family_id);
@@ -95,8 +99,23 @@ class RecurringExpenseService
         if (! RecurringExpense::whereKey($item->id)->activeIn($year, $month)->exists()) {
             throw ValidationException::withMessages(['period' => 'Khoản cố định không áp dụng cho tháng này.']);
         }
-        if ($item->transactions()->whereDate('recurring_period', $key)->where('status', '!=', 'cancelled')->exists()) {
-            throw ValidationException::withMessages(['period' => 'Tháng này đã ghi nhận khoản chi này.']);
+        $deductAccount = (bool) ($data['deduct_account'] ?? true);
+        $deductRemaining = (bool) ($data['deduct_remaining'] ?? true);
+        $existing = $item->transactions()->whereDate('recurring_period', $key)->where('status', '!=', 'cancelled')->first();
+        if ($existing?->paid_at) {
+            throw ValidationException::withMessages(['period' => 'Tháng này đã thanh toán khoản chi này.']);
+        }
+        if ($existing) {
+            return DB::transaction(function () use ($existing, $data, $deductAccount, $deductRemaining) {
+                if ($existing->status === 'draft') {
+                    $existing = $this->transactions->confirm($existing);
+                }
+                if (isset($data['amount']) && (float) $data['amount'] !== (float) $existing->amount) {
+                    $existing = $this->transactions->update($existing, ['amount' => $data['amount']]);
+                }
+
+                return $this->transactions->pay($existing, $deductAccount, $deductRemaining);
+            });
         }
 
         $method = $data['payment_method'] ?? $item->payment_method;
@@ -113,18 +132,21 @@ class RecurringExpenseService
             'note' => $data['note'] ?? null,
             'recurring_expense_id' => $item->id,
             'recurring_period' => $key,
+            'paid' => true,
+            'deduct_account' => $deductAccount,
+            'deduct_remaining' => $deductRemaining,
         ]);
 
         return $tx;
     }
 
-    /** Bỏ tích: hủy giao dịch đã ghi nhận của tháng. */
+    /** Bỏ tích: hoàn tài khoản và Còn lại; khoản chi của tháng vẫn được lưu (chưa thanh toán). */
     public function unpay(RecurringExpense $item, int $year, int $month): void
     {
         $tx = $item->transactions()->whereDate('recurring_period', RecurringExpense::periodKey($year, $month))
             ->where('status', '!=', 'cancelled')->first();
         if ($tx) {
-            $this->transactions->cancel($tx, 'Bỏ đánh dấu chi cố định');
+            $this->transactions->unpay($tx);
         }
     }
 

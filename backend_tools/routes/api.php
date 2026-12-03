@@ -53,8 +53,6 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::get('budgets', [BudgetController::class, 'index']);
         Route::put('budgets', [BudgetController::class, 'upsert']);
         Route::post('budgets/copy-previous', [BudgetController::class, 'copyPrevious']);
-        Route::post('budgets/pay', [BudgetController::class, 'pay']);
-        Route::post('budgets/unpay', [BudgetController::class, 'unpay']);
         Route::get('accumulation', [BudgetController::class, 'accumulation']);
         Route::put('accumulation', [BudgetController::class, 'updateAccumulation']);
 
@@ -90,6 +88,8 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::put('transactions/{transaction}', [TransactionController::class, 'update']);
         Route::post('transactions/{transaction}/confirm', [TransactionController::class, 'confirm']);
         Route::post('transactions/{transaction}/cancel', [TransactionController::class, 'cancel']);
+        Route::post('transactions/{transaction}/pay', [TransactionController::class, 'pay']);
+        Route::post('transactions/{transaction}/unpay', [TransactionController::class, 'unpay']);
 
         Route::get('credit-cards', [CreditCardController::class, 'index']);
         Route::post('credit-cards', [CreditCardController::class, 'store']);

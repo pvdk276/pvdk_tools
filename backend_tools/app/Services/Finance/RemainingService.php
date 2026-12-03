@@ -3,6 +3,7 @@
 namespace App\Services\Finance;
 
 use App\Models\Finance\Family;
+use App\Models\Finance\RemainingItem;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -11,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  * Mỗi mục còn lại, mỗi tháng:
  *  - Kế hoạch  = số nhập tay của tháng, nếu không nhập thì chuyển từ kế hoạch tháng trước.
  *  - Thực tế   = (số nhập tay của tháng, nếu không nhập thì thực tế cuối tháng trước)
- *                − các khoản tích "Đã thanh toán" trong tháng.
+ *                − các khoản chi tích "Đã thanh toán" (có chọn trừ Còn lại) trong tháng.
  *
  * remaining_records.actual_amount lưu số nhập tay TRƯỚC khi trừ các khoản đã thanh toán của tháng,
  * để sửa tháng trước hoặc bỏ tích luôn lan đúng sang các tháng sau. null = chuyển từ tháng trước.
@@ -35,16 +36,7 @@ class RemainingService
             ->groupBy('item')
             ->map(fn ($rows) => $rows->keyBy(fn ($r) => $r->year * 12 + $r->month));
 
-        $deductions = DB::table('budgets')
-            ->join('finance_periods', 'finance_periods.id', '=', 'budgets.finance_period_id')
-            ->where('budgets.family_id', $family->id)
-            ->whereNotNull('budgets.paid_at')->whereNotNull('budgets.paid_remaining_item_id')
-            ->whereRaw('finance_periods.year * 12 + finance_periods.month <= ?', [$target])
-            ->selectRaw('budgets.paid_remaining_item_id as item, finance_periods.year * 12 + finance_periods.month as m, SUM(budgets.paid_amount) as total')
-            ->groupBy('budgets.paid_remaining_item_id', 'm')
-            ->get()
-            ->groupBy('item')
-            ->map(fn ($rows) => $rows->mapWithKeys(fn ($r) => [(int) $r->m => (float) $r->total]));
+        $deductions = $this->deductions($family, $target);
 
         return $family->remainingItems()->orderBy('sort_order')->orderBy('id')->get()
             ->map(function ($item) use ($records, $deductions, $target) {
@@ -86,6 +78,33 @@ class RemainingService
             ->values()->all();
     }
 
+    /**
+     * Số đã trừ vào Còn lại theo mục và tháng tài chính (năm*12+tháng), từ các khoản chi đã thanh toán.
+     *
+     * @return \Illuminate\Support\Collection<int, \Illuminate\Support\Collection<int, float>>
+     */
+    private function deductions(Family $family, int $upTo): \Illuminate\Support\Collection
+    {
+        return $family->transactions()->spent()->where('kind', 'expense')
+            ->whereNotNull('paid_remaining_item_id')
+            ->get(['paid_remaining_item_id', 'transaction_date', 'amount'])
+            ->map(function ($t) use ($family) {
+                [$y, $m] = $family->periodOf($t->transaction_date);
+
+                return ['item' => $t->paid_remaining_item_id, 'm' => $y * 12 + $m, 'amount' => (float) $t->amount];
+            })
+            ->filter(fn ($d) => $d['m'] <= $upTo)
+            ->groupBy('item')
+            ->map(fn ($rows) => $rows->groupBy('m')->map(fn ($r) => (float) $r->sum('amount')));
+    }
+
+    /** Mục còn lại chính (nhận các khoản đã thanh toán); tạo "Tiền còn lại" nếu chưa có mục nào. */
+    public function mainItem(Family $family): RemainingItem
+    {
+        return $family->remainingItems()->where('is_hidden', false)->orderBy('sort_order')->orderBy('id')->first()
+            ?? $family->remainingItems()->create(['name' => 'Tiền còn lại', 'sort_order' => 0]);
+    }
+
     /** Tổng Còn lại (lũy kế) của tháng. */
     public function totals(Family $family, int $year, int $month): array
     {
@@ -106,14 +125,13 @@ class RemainingService
         $period = $family->period($year, $month);
         $ids = $family->remainingItems()->pluck('id')->all();
 
-        DB::transaction(function () use ($family, $period, $items, $ids) {
+        DB::transaction(function () use ($family, $period, $items, $ids, $year, $month) {
             foreach ($items as $item) {
                 abort_unless(in_array($item['remaining_item_id'], $ids), 422, 'Mục không hợp lệ.');
                 $values = collect($item)->only(['planned_amount', 'note'])->all();
                 if (array_key_exists('actual_amount', $item)) {
-                    $deducted = (float) $family->budgets()->where('finance_period_id', $period->id)
-                        ->whereNotNull('paid_at')->where('paid_remaining_item_id', $item['remaining_item_id'])
-                        ->sum('paid_amount');
+                    $deducted = (float) ($this->deductions($family, $year * 12 + $month)
+                        [$item['remaining_item_id']][$year * 12 + $month] ?? 0);
                     $values['actual_amount'] = $item['actual_amount'] === null
                         ? null
                         : round((float) $item['actual_amount'] + $deducted, 2);

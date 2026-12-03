@@ -57,6 +57,8 @@ class RecurringExpenseController extends Controller
             'financial_account_id' => 'nullable|integer',
             'credit_card_id' => 'nullable|integer',
             'note' => 'nullable|string|max:1000',
+            'deduct_account' => 'nullable|boolean',
+            'deduct_remaining' => 'nullable|boolean',
         ]);
 
         return response()->json($this->service->pay($recurringExpense, $data['year'], $data['month'], $data), 201);

@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/pay_dialog.dart';
 
 /// Lập kế hoạch tháng: nhập số dự kiến cho tất cả danh mục trên một màn hình.
 class PlanScreen extends StatefulWidget {
@@ -249,10 +250,10 @@ class RecurringChecklist extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(0, 4, 8, 4),
                   child: Row(
                     children: [
-                      Expanded(child: IconText(Icons.flag_rounded, 'Dự kiến ${money(data['planned_total'])}')),
+                      Expanded(child: IconText(Icons.flag_rounded, 'Kế hoạch ${money(data['planned_total'])}')),
                       IconText(
                         Icons.check_circle_rounded,
-                        'Đã chi ${money(data['paid_total'])}',
+                        'Đã thanh toán ${money(data['paid_total'])}',
                         color: AppColors.income,
                       ),
                     ],
@@ -290,11 +291,23 @@ class RecurringChecklist extends StatelessWidget {
                       color: paid ? cs.onSurfaceVariant : null,
                     ),
                   ),
-                  IconText(
-                    overdue ? Icons.error_rounded : Icons.event_rounded,
-                    'Ngày ${dateVn(r['due_date']).substring(0, 5)}',
-                    size: 11,
-                    color: overdue ? AppColors.expense : null,
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      IconText(
+                        overdue ? Icons.error_rounded : Icons.event_rounded,
+                        'Ngày ${dateVn(r['due_date']).substring(0, 5)}',
+                        size: 11,
+                        color: overdue ? AppColors.expense : null,
+                      ),
+                      if (!paid && r['entered'] == true)
+                        const IconText(
+                          Icons.pending_actions_rounded,
+                          'Đã nhập, chưa thanh toán',
+                          size: 11,
+                          color: AppColors.warning,
+                        ),
+                    ],
                   ),
                 ],
               ),
@@ -302,7 +315,7 @@ class RecurringChecklist extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: Text(
-                money(paid ? r['transaction']['amount'] : r['amount'], symbol: false),
+                money(r['transaction']?['amount'] ?? r['amount'], symbol: false),
                 style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
               ),
             ),
@@ -317,8 +330,8 @@ class RecurringChecklist extends StatelessWidget {
     if (r['paid'] == true) {
       final ok = await confirm(
         context,
-        'Bỏ đánh dấu?',
-        'Giao dịch "${r['name']}" của tháng này sẽ bị hủy.',
+        'Bỏ đánh dấu đã thanh toán?',
+        'Hoàn lại Còn lại thực tế và số dư tài khoản (nếu đã trừ). Khoản chi "${r['name']}" vẫn được lưu.',
         ok: 'Bỏ đánh dấu',
       );
       if (!ok || !context.mounted) return;
@@ -328,41 +341,22 @@ class RecurringChecklist extends StatelessWidget {
       );
       return;
     }
-    final amount = TextEditingController(text: moneyInput(r['amount']));
-    var date = DateTime.parse(r['due_date']);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          icon: IconBubble(categoryIcon(r['category']?['name']), color: colorFor(r['category']?['name']), size: 48),
-          title: Text(r['name']),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              MoneyField(controller: amount, label: 'Số tiền thực tế', icon: Icons.payments_rounded),
-              DateField(label: 'Ngày chi', value: date, onChanged: (d) => set(() => date = d)),
-              const SizedBox(height: 8),
-              IconText(
-                paymentMethodIcons[r['payment_method']] ?? Icons.wallet,
-                r['credit_card']?['card_name'] ??
-                    r['account']?['name'] ??
-                    paymentMethodLabels[r['payment_method']] ??
-                    '',
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-            FilledButton.icon(
-              onPressed: () => Navigator.pop(c, true),
-              icon: const Icon(Icons.check_rounded),
-              label: const Text('Đã chi'),
-            ),
-          ],
-        ),
-      ),
+    final entered = r['transaction'];
+    final amount = TextEditingController(text: moneyInput(entered?['amount'] ?? r['amount']));
+    var date = DateTime.parse(entered?['transaction_date'] ?? r['due_date']);
+    final card = r['payment_method'] == 'credit_card';
+    final deduct = await askPaid(
+      context,
+      title: r['name'],
+      category: r['category']?['name'],
+      source: card ? (r['credit_card']?['card_name']) : (r['account']?['name']),
+      isCard: card,
+      fields: (set) => [
+        MoneyField(controller: amount, label: 'Số tiền thực tế', icon: Icons.payments_rounded),
+        if (entered == null) DateField(label: 'Ngày chi', value: date, onChanged: (d) => set(() => date = d)),
+      ],
     );
-    if (ok != true || !context.mounted) return;
+    if (deduct == null || !context.mounted) return;
     await runAction(
       context,
       () => s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {
@@ -370,8 +364,9 @@ class RecurringChecklist extends StatelessWidget {
         'month': s.monthNo,
         'amount': parseMoney(amount.text),
         'transaction_date': dateIso(date),
+        'deduct_account': deduct,
       }),
-      success: 'Đã ghi nhận ${r['name']}',
+      success: 'Đã thanh toán ${r['name']}',
     );
   }
 }

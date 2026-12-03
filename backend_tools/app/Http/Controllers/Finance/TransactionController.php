@@ -22,6 +22,9 @@ class TransactionController extends Controller
         foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method', 'expense_group_id', 'performed_by'] as $f) {
             $q->when($request->query($f), fn ($q, $v) => $q->where($f, $v));
         }
+        if ($request->filled('paid')) {
+            $request->boolean('paid') ? $q->whereNotNull('paid_at') : $q->unpaidExpense();
+        }
         if ($request->filled('year') && $request->filled('month')) {
             [$start, $end] = $family->periodRange($request->integer('year'), $request->integer('month'));
             $q->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()]);
@@ -81,6 +84,22 @@ class TransactionController extends Controller
         return $this->service->confirm($transaction);
     }
 
+    /** Tích "Đã thanh toán": xác nhận trừ Còn lại thực tế, tùy chọn trừ số dư tài khoản / ghi nợ thẻ. */
+    public function pay(Request $request, Family $family, Transaction $transaction)
+    {
+        $data = $request->validate([
+            'deduct_account' => 'nullable|boolean',
+            'deduct_remaining' => 'nullable|boolean',
+        ]);
+
+        return $this->service->pay($transaction, (bool) ($data['deduct_account'] ?? true), (bool) ($data['deduct_remaining'] ?? true));
+    }
+
+    public function unpay(Family $family, Transaction $transaction)
+    {
+        return $this->service->unpay($transaction);
+    }
+
     public function cancel(Request $request, Family $family, Transaction $transaction)
     {
         return $this->service->cancel($transaction, $request->input('reason'));
@@ -111,6 +130,9 @@ class TransactionController extends Controller
             'expense_group_id' => 'nullable|integer',
             'make_recurring' => 'nullable|boolean',
             'performed_by' => 'nullable|integer',
+            'paid' => 'nullable|boolean',
+            'deduct_account' => 'nullable|boolean',
+            'deduct_remaining' => 'nullable|boolean',
         ];
     }
 }

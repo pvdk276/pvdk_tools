@@ -54,7 +54,12 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   bool _loaded = false;
 
   bool get _isEdit => widget.existing != null;
-  bool get _locked => _isEdit && widget.existing['status'] == 'confirmed';
+
+  /// Đã thực chi/thu thì khóa số tiền/tài khoản. Khoản chi chưa tích "Đã thanh toán" vẫn sửa được.
+  bool get _locked =>
+      _isEdit &&
+      widget.existing['status'] == 'confirmed' &&
+      (widget.existing['kind'] != 'expense' || widget.existing['paid_at'] != null);
 
   Color get _color => switch (_kind) {
     'income' => AppColors.income,
@@ -234,7 +239,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     const Padding(
                       padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
                       child: InfoNote(
-                        'Đã xác nhận: chỉ sửa danh mục, nội dung, ghi chú. Muốn đổi số tiền/tài khoản, hãy hủy và tạo mới.',
+                        'Đã thanh toán/xác nhận: chỉ sửa danh mục, nội dung, ghi chú. Muốn đổi số tiền/tài khoản, hãy bỏ thanh toán hoặc hủy và tạo mới.',
                         warning: true,
                       ),
                     ),
@@ -293,6 +298,14 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     ),
                   ),
                   if (_members.length > 1 && _kind != 'transfer') _memberSection(),
+                  if (_kind == 'expense' && !_isEdit)
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: InfoNote(
+                        'Khoản chi chỉ được lưu. Tích "Đã thanh toán" ở danh sách giao dịch/Tổng quan '
+                        'để tính vào thực tế đã chi và trừ Còn lại.',
+                      ),
+                    ),
                   if (_kind == 'expense') _planSection(),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -344,7 +357,10 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                 children: [
                   Icon(Icons.person_pin_rounded, size: 18, color: cs.onSurfaceVariant),
                   const SizedBox(width: 8),
-                  Text('Thành viên', style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+                  Text(
+                    'Thành viên',
+                    style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -604,7 +620,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
             onChanged: (v) => setState(() => _cardId = v),
             validator: (v) => v == null ? 'Chọn thẻ' : null,
           ),
-        const InfoNote('Chi tiêu được ghi nhận ngay; tiền tài khoản chưa bị trừ. Dư nợ thẻ tăng tương ứng.'),
+        const InfoNote('Khi tích "Đã thanh toán" và chọn ghi nợ thẻ: dư nợ thẻ tăng; tiền tài khoản chưa bị trừ.'),
       ] else if (_method != 'other')
         _accountDropdown(
           'Tài khoản',

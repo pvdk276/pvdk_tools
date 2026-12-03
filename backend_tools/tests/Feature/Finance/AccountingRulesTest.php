@@ -16,7 +16,7 @@ class AccountingRulesTest extends FinanceTestCase
     public function test_cash_and_bank_expense_reduce_account_balance(): void
     {
         $this->api('post', 'transactions', [
-            'kind' => 'expense', 'category_id' => $this->categoryId('expense', 'Ăn uống'),
+            'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $this->categoryId('expense', 'Ăn uống'),
             'transaction_date' => '2026-12-02', 'amount' => 300_000,
             'payment_method' => 'bank', 'financial_account_id' => $this->bankId,
         ])->assertCreated();
@@ -30,7 +30,7 @@ class AccountingRulesTest extends FinanceTestCase
     {
         $card = $this->createCard();
         $this->api('post', 'transactions', [
-            'kind' => 'expense', 'category_id' => $this->categoryId('expense', 'Mua sắm'),
+            'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $this->categoryId('expense', 'Mua sắm'),
             'transaction_date' => '2026-12-02', 'amount' => 2_000_000,
             'payment_method' => 'credit_card', 'credit_card_id' => $card,
         ])->assertCreated();
@@ -47,7 +47,7 @@ class AccountingRulesTest extends FinanceTestCase
     {
         $card = $this->createCard();
         $this->api('post', 'transactions', [
-            'kind' => 'expense', 'category_id' => $this->categoryId('expense'),
+            'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $this->categoryId('expense'),
             'transaction_date' => '2026-12-02', 'amount' => 2_000_000,
             'payment_method' => 'credit_card', 'credit_card_id' => $card,
         ]);
@@ -79,7 +79,7 @@ class AccountingRulesTest extends FinanceTestCase
         $cat = $this->categoryId('expense');
         foreach (['2026-12-19' => 100_000, '2026-12-21' => 700_000] as $date => $amount) {
             $this->api('post', 'transactions', [
-                'kind' => 'expense', 'category_id' => $cat, 'transaction_date' => $date, 'amount' => $amount,
+                'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $cat, 'transaction_date' => $date, 'amount' => $amount,
                 'payment_method' => 'credit_card', 'credit_card_id' => $card,
             ]);
         }
@@ -96,7 +96,7 @@ class AccountingRulesTest extends FinanceTestCase
     public function test_cancel_transaction_reverses_effects(): void
     {
         $tx = $this->api('post', 'transactions', [
-            'kind' => 'expense', 'category_id' => $this->categoryId('expense'),
+            'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $this->categoryId('expense'),
             'transaction_date' => '2026-12-02', 'amount' => 1_000_000,
             'payment_method' => 'bank', 'financial_account_id' => $this->bankId,
         ])->json('data.id');
@@ -146,7 +146,7 @@ class AccountingRulesTest extends FinanceTestCase
             ['category_id' => $cat, 'planned_amount' => 5_000_000],
         ]])->assertOk();
         $this->api('post', 'transactions', [
-            'kind' => 'expense', 'category_id' => $cat, 'transaction_date' => '2026-12-10', 'amount' => 6_000_000,
+            'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $cat, 'transaction_date' => '2026-12-10', 'amount' => 6_000_000,
             'payment_method' => 'bank', 'financial_account_id' => $this->bankId,
         ]);
 
@@ -170,7 +170,7 @@ class AccountingRulesTest extends FinanceTestCase
     public function test_duplicate_transaction_is_warned(): void
     {
         $payload = [
-            'kind' => 'expense', 'category_id' => $this->categoryId('expense'), 'transaction_date' => '2026-12-02',
+            'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $this->categoryId('expense'), 'transaction_date' => '2026-12-02',
             'amount' => 150_000, 'payment_method' => 'cash',
             'financial_account_id' => collect($this->api('get', 'accounts')->json())->firstWhere('type', 'cash')['id'],
         ];
@@ -204,7 +204,7 @@ class AccountingRulesTest extends FinanceTestCase
     {
         $card = $this->createCard();
         $this->api('post', 'transactions', [
-            'kind' => 'expense', 'expense_nature' => 'financial',
+            'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'expense_nature' => 'financial',
             'category_id' => $this->categoryId('expense', 'Phí & lãi tài chính'),
             'transaction_date' => '2026-12-02', 'amount' => 500_000,
             'payment_method' => 'credit_card', 'credit_card_id' => $card,
@@ -231,7 +231,7 @@ class AccountingRulesTest extends FinanceTestCase
 
         $card = $this->createCard();
         $this->api('post', 'transactions', [
-            'kind' => 'expense', 'category_id' => $this->categoryId('expense'), 'transaction_date' => '2026-12-02',
+            'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $this->categoryId('expense'), 'transaction_date' => '2026-12-02',
             'amount' => 3_000_000, 'payment_method' => 'credit_card', 'credit_card_id' => $card,
         ]);
         $nw = $this->api('get', 'reports/net-worth')->json();

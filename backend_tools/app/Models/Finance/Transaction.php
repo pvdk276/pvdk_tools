@@ -15,7 +15,25 @@ class Transaction extends FinanceModel
         'confirmed_at' => 'datetime',
         'cancelled_at' => 'datetime',
         'recurring_period' => 'date:Y-m-d',
+        'paid_at' => 'datetime',
+        'paid_deduct_account' => 'boolean',
     ];
+
+    /**
+     * Đã thực chi/thu: giao dịch đã xác nhận; riêng khoản chi phải được tích "Đã thanh toán" (mục 18.1).
+     */
+    public function scopeSpent(\Illuminate\Database\Eloquent\Builder $q): \Illuminate\Database\Eloquent\Builder
+    {
+        return $q->where('transactions.status', 'confirmed')
+            ->where(fn ($q) => $q->where('transactions.kind', '!=', 'expense')->orWhereNotNull('transactions.paid_at'));
+    }
+
+    /** Khoản chi đã nhập (đã xác nhận) nhưng chưa tích "Đã thanh toán". */
+    public function scopeUnpaidExpense(\Illuminate\Database\Eloquent\Builder $q): \Illuminate\Database\Eloquent\Builder
+    {
+        return $q->where('transactions.status', 'confirmed')->where('transactions.kind', 'expense')
+            ->whereNull('transactions.paid_at');
+    }
 
     public function family(): BelongsTo { return $this->belongsTo(Family::class); }
     public function category(): BelongsTo { return $this->belongsTo(Category::class); }

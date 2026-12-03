@@ -10,7 +10,16 @@ class DashboardPlanTest extends FinanceTestCase
         return $this->api('get', 'remaining?year=2026&month=12')->json('0.remaining_item_id');
     }
 
-    public function test_paid_checkbox_deducts_from_remaining_actual_and_can_be_undone(): void
+    private function saveExpense(int $amount, string $date = '2026-12-05'): int
+    {
+        return $this->api('post', 'transactions', [
+            'kind' => 'expense', 'category_id' => $this->categoryId('expense', 'Ăn uống'), 'transaction_date' => $date,
+            'amount' => $amount, 'payment_method' => 'bank', 'financial_account_id' => $this->bankId,
+        ])->assertCreated()->json('data.id');
+    }
+
+    /** Nhập khoản chi chỉ lưu; tích "Đã thanh toán" mới là thực tế đã chi và trừ Còn lại (mục 18.1). */
+    public function test_expense_is_only_saved_until_paid_checkbox(): void
     {
         $food = $this->categoryId('expense', 'Ăn uống');
         $this->api('put', 'budgets', ['year' => 2026, 'month' => 12, 'items' => [
@@ -20,37 +29,41 @@ class DashboardPlanTest extends FinanceTestCase
             ['remaining_item_id' => $this->remainingMainId(), 'planned_amount' => 8_000_000, 'actual_amount' => 10_000_000],
         ]])->assertOk();
 
-        // Giao dịch chi thực tế KHÔNG tự trừ vào Còn lại.
-        $this->api('post', 'transactions', [
-            'kind' => 'expense', 'category_id' => $food, 'transaction_date' => '2026-12-05', 'amount' => 500_000,
-            'payment_method' => 'bank', 'financial_account_id' => $this->bankId,
-        ])->assertCreated();
+        // Chỉ lưu: chưa là thực tế, chưa trừ tài khoản, chưa trừ Còn lại.
+        $tx = $this->saveExpense(500_000);
         $d = $this->dashboard();
+        $this->assertSame(0.0, (float) $d['expense']['actual']);
+        $this->assertSame(500_000.0, (float) $d['expense']['pending']);
         $this->assertSame(10_000_000.0, (float) $d['remaining']['actual']);
-        $this->assertSame(2_000_000.0, (float) $d['remaining']['difference']);
-        $this->assertSame(-2_500_000.0, (float) $d['expense']['difference']);
+        $this->assertSame(10_000_000.0, $this->balance($this->bankId));
+        $this->assertCount(1, $d['unpaid_expenses']);
         $line = collect($d['expense_lines'])->firstWhere('category_id', $food);
-        $this->assertFalse($line['paid']);
-        $this->assertSame(2_500_000.0, (float) $line['outstanding']);
+        $this->assertSame(500_000.0, (float) $line['pending_amount']);
 
-        // Tích đã thanh toán → trừ vào Còn lại thực tế, còn phải trả = 0, không đụng số dư tài khoản.
-        $this->api('post', 'budgets/pay', ['year' => 2026, 'month' => 12, 'category_id' => $food, 'amount' => 3_000_000])->assertOk();
-        $this->api('post', 'budgets/pay', ['year' => 2026, 'month' => 12, 'category_id' => $food])->assertUnprocessable();
+        // Khoản chưa thanh toán vẫn sửa được số tiền.
+        $this->api('put', "transactions/{$tx}", ['amount' => 600_000])->assertOk()->assertJsonPath('status', 'confirmed');
+
+        // Tích, không trừ tài khoản → thực tế + trừ Còn lại, số dư giữ nguyên.
+        $this->api('post', "transactions/{$tx}/pay", ['deduct_account' => false])->assertOk();
+        $this->api('post', "transactions/{$tx}/pay")->assertUnprocessable();
         $d = $this->dashboard();
-        $this->assertSame(7_000_000.0, (float) $d['remaining']['actual']);
-        $line = collect($d['expense_lines'])->firstWhere('category_id', $food);
-        $this->assertTrue($line['paid']);
-        $this->assertSame(0.0, (float) $line['outstanding']);
-        $this->assertSame(10_000_000.0 - 500_000, $this->balance($this->bankId));
+        $this->assertSame(600_000.0, (float) $d['expense']['actual']);
+        $this->assertSame(0.0, (float) $d['expense']['pending']);
+        $this->assertSame(9_400_000.0, (float) $d['remaining']['actual']);
+        $this->assertSame(-2_400_000.0, (float) $d['expense']['difference']);
+        $this->assertSame(10_000_000.0, $this->balance($this->bankId));
+        $this->assertCount(0, $d['unpaid_expenses']);
 
-        // Kế hoạch vẫn sửa được mà không mất trạng thái đã thanh toán.
-        $this->api('put', 'budgets', ['year' => 2026, 'month' => 12, 'items' => [
-            ['category_id' => $food, 'planned_amount' => 3_200_000],
-        ]])->assertOk();
-        $this->assertTrue(collect($this->dashboard()['expense_lines'])->firstWhere('category_id', $food)['paid']);
+        // Bỏ tích → hoàn lại; tích lại có trừ tài khoản.
+        $this->api('post', "transactions/{$tx}/unpay")->assertOk();
+        $this->assertSame(10_000_000.0, (float) $this->dashboard()['remaining']['actual']);
+        $this->api('post', "transactions/{$tx}/pay", ['deduct_account' => true])->assertOk();
+        $this->assertSame(10_000_000.0 - 600_000, $this->balance($this->bankId));
+        $this->assertSame(9_400_000.0, (float) $this->dashboard()['remaining']['actual']);
 
-        // Bỏ tích → cộng trả lại.
-        $this->api('post', 'budgets/unpay', ['year' => 2026, 'month' => 12, 'category_id' => $food])->assertNoContent();
+        // Hủy khoản đã thanh toán → hoàn cả tài khoản và Còn lại.
+        $this->api('post', "transactions/{$tx}/cancel")->assertOk();
+        $this->assertSame(10_000_000.0, $this->balance($this->bankId));
         $this->assertSame(10_000_000.0, (float) $this->dashboard()['remaining']['actual']);
     }
 
@@ -58,7 +71,6 @@ class DashboardPlanTest extends FinanceTestCase
     public function test_remaining_carries_over_month_to_month(): void
     {
         $item = $this->remainingMainId();
-        $food = $this->categoryId('expense', 'Ăn uống');
         $set = fn (int $y, int $m, array $v) => $this->api('put', 'remaining', ['year' => $y, 'month' => $m, 'items' => [
             ['remaining_item_id' => $item] + $v,
         ]])->assertOk();
@@ -72,8 +84,9 @@ class DashboardPlanTest extends FinanceTestCase
         $row = collect($this->api('get', 'remaining?year=2026&month=12')->json())->firstWhere('remaining_item_id', $item);
         $this->assertTrue($row['actual_carried']);
 
-        // Đã thanh toán trong tháng 12 → trừ từ số chuyển sang; tháng 11 không đổi; tháng 1 nhận tiếp.
-        $this->api('post', 'budgets/pay', ['year' => 2026, 'month' => 12, 'category_id' => $food, 'amount' => 2_000_000])->assertOk();
+        // Thanh toán trong tháng 12 → trừ từ số chuyển sang; tháng 11 không đổi; tháng 1 nhận tiếp.
+        $tx = $this->saveExpense(2_000_000, '2026-12-10');
+        $this->api('post', "transactions/{$tx}/pay")->assertOk();
         $this->assertSame(10_000_000.0, (float) $remaining(2026, 11)['actual']);
         $this->assertSame(8_000_000.0, (float) $remaining(2026, 12)['actual']);
         $this->assertSame(8_000_000.0, (float) $remaining(2027, 1)['actual']);
@@ -90,7 +103,7 @@ class DashboardPlanTest extends FinanceTestCase
         $this->assertSame(5_000_000.0, (float) $remaining(2027, 1)['actual']);
 
         // Bỏ tích → cộng lại; gửi null → bỏ nhập tay, chuyển lại từ tháng trước.
-        $this->api('post', 'budgets/unpay', ['year' => 2026, 'month' => 12, 'category_id' => $food])->assertNoContent();
+        $this->api('post', "transactions/{$tx}/unpay")->assertOk();
         $this->assertSame(7_000_000.0, (float) $remaining(2026, 12)['actual']);
         $set(2026, 12, ['actual_amount' => null]);
         $this->assertSame(12_000_000.0, (float) $remaining(2027, 1)['actual']);
@@ -111,7 +124,7 @@ class DashboardPlanTest extends FinanceTestCase
         $gid = $this->api('post', 'expense-groups', ['name' => 'Đi về Tết'])->assertCreated()->json('id');
         foreach ([1_000_000, 2_500_000] as $amount) {
             $this->api('post', 'transactions', [
-                'kind' => 'expense', 'category_id' => $this->categoryId('expense'), 'transaction_date' => '2026-12-10',
+                'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $this->categoryId('expense'), 'transaction_date' => '2026-12-10',
                 'amount' => $amount, 'payment_method' => 'bank', 'financial_account_id' => $this->bankId,
                 'expense_group_id' => $gid, 'description' => "Chi {$amount}",
             ])->assertCreated();

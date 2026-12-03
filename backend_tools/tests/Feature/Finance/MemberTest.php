@@ -10,7 +10,7 @@ class MemberTest extends FinanceTestCase
     private function expense(array $extra = []): \Illuminate\Testing\TestResponse
     {
         return $this->api('post', 'transactions', $extra + [
-            'kind' => 'expense', 'category_id' => $this->categoryId('expense'), 'transaction_date' => '2026-12-05',
+            'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $this->categoryId('expense'), 'transaction_date' => '2026-12-05',
             'amount' => 100_000, 'payment_method' => 'bank', 'financial_account_id' => $this->bankId,
         ]);
     }

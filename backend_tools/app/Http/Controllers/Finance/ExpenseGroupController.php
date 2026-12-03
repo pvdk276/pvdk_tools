@@ -31,7 +31,7 @@ class ExpenseGroupController extends Controller
             'transactions' => $expenseGroup->transactions()
                 ->with(['category:id,name', 'account:id,name,type', 'creditCard:id,card_name', 'performer:id,name'])
                 ->orderByDesc('transaction_date')->orderByDesc('id')->get(),
-            'by_category' => $expenseGroup->transactions()->where('transactions.status', 'confirmed')
+            'by_category' => $expenseGroup->transactions()->spent()
                 ->join('categories', 'categories.id', '=', 'transactions.category_id')
                 ->selectRaw('categories.name as name, SUM(transactions.amount) as total')
                 ->groupBy('categories.name')->orderByDesc('total')->get(),

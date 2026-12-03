@@ -7,7 +7,8 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
-import 'budget_screen.dart';
+import 'planning_screens.dart';
+import 'transactions_screen.dart';
 import 'card_detail_screen.dart';
 import 'expense_group_screens.dart';
 import 'loan_detail_screen.dart';
@@ -63,7 +64,8 @@ class DashboardScreen extends StatelessWidget {
                             data: d['expense'],
                             overIsBad: true,
                             hint:
-                                '${d['expense']['scope']}\n\nTiêu dùng: ${money(d['expense']['consumption'])}'
+                                '${d['expense']['scope']}\n\nĐã nhập, chưa thanh toán: ${money(d['expense']['pending'])}'
+                                '\nTiêu dùng: ${money(d['expense']['consumption'])}'
                                 '\nChi phí tài chính (lãi, phí): ${money(d['expense']['financial'])}',
                           ),
                         ),
@@ -106,6 +108,9 @@ class DashboardScreen extends StatelessWidget {
                 ],
               ),
             ),
+            _Unpaid(List.from(d['unpaid_expenses'] ?? [])),
+            if (d['recurring'] != null && List.from(d['recurring']['items']).isNotEmpty)
+              RecurringChecklist(d['recurring']),
             _ExpenseBreakdown(List.from(d['expense_lines'] ?? []), List.from(d['expense_groups'] ?? [])),
             if (d['by_member'] != null) _ByMember(d['by_member']),
             _DueSoon(d['due_soon']),
@@ -472,7 +477,40 @@ class _PlanActualTile extends StatelessWidget {
   }
 }
 
-/// Mục Chi: các dòng kế hoạch (có checkbox Đã thanh toán) và khoản chi có chi tiết dạng cha – con.
+/// Khoản chi đã nhập nhưng chưa thanh toán: tích để tính vào thực tế (mục 18.1).
+class _Unpaid extends StatelessWidget {
+  const _Unpaid(this.items);
+
+  final List items;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    final total = items.fold<double>(0, (a, t) => a + toNum(t['amount']));
+    return SectionCard(
+      title: 'Chờ thanh toán',
+      icon: Icons.pending_actions_rounded,
+      padding: const EdgeInsets.fromLTRB(4, 16, 4, 4),
+      trailing: Padding(
+        padding: const EdgeInsets.only(right: 12),
+        child: Text(
+          money(total),
+          style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.warning),
+        ),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const Divider(indent: 68),
+            TransactionTile(items[i], showDate: true),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Mục Chi: các dòng kế hoạch theo danh mục và khoản chi có chi tiết dạng cha – con.
 class _ExpenseBreakdown extends StatelessWidget {
   const _ExpenseBreakdown(this.lines, this.groups);
 
@@ -507,19 +545,14 @@ class _ExpenseBreakdown extends StatelessWidget {
 
   Widget _line(BuildContext context, dynamic l, TextStyle muted) {
     final name = l['category_name'] as String;
-    final paid = l['paid'] == true;
     final p = toNum(l['planned_amount']);
     final a = toNum(l['actual_amount']);
+    final pending = toNum(l['pending_amount']);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.fromLTRB(8, 4, 0, 4),
       child: Row(
         children: [
-          PlanPaidCheckbox(l),
-          IconBubble(
-            categoryIcon(name),
-            color: paid ? Theme.of(context).colorScheme.outline : colorFor(name),
-            size: 32,
-          ),
+          IconBubble(categoryIcon(name), color: colorFor(name), size: 32),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -529,11 +562,11 @@ class _ExpenseBreakdown extends StatelessWidget {
                   name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontWeight: FontWeight.w600, decoration: paid ? TextDecoration.lineThrough : null),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 Text('Kế hoạch ${money(p, symbol: false)}', style: muted),
                 Text(
-                  'Thực tế ${money(a, symbol: false)}',
+                  'Đã chi ${money(a, symbol: false)}',
                   style: muted.copyWith(color: a > p && p > 0 ? AppColors.expense : null),
                 ),
               ],
@@ -542,10 +575,10 @@ class _ExpenseBreakdown extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(paid ? 'Đã thanh toán' : 'Còn phải trả', style: muted.copyWith(fontSize: 11)),
+              Text(pending > 0 ? 'Chưa thanh toán' : 'Còn theo kế hoạch', style: muted.copyWith(fontSize: 11)),
               Text(
-                money(paid ? l['paid_amount'] : l['outstanding'], symbol: false),
-                style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
+                money(pending > 0 ? pending : l['outstanding'], symbol: false),
+                style: TextStyle(fontWeight: FontWeight.w800, color: pending > 0 ? AppColors.warning : null),
               ),
             ],
           ),
@@ -564,7 +597,7 @@ class _ExpenseBreakdown extends StatelessWidget {
       leading: const IconBubble(Icons.folder_open_rounded, color: groupColor, size: 32),
       title: Text(g['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
       subtitle: Text(
-        '${items.length} khoản${g['planned_amount'] != null ? ' · Kế hoạch ${money(g['planned_amount'], symbol: false)}' : ''}',
+        '${items.length} khoản${toNum(g['pending']) > 0 ? ' · chưa TT ${moneyShort(g['pending'])}' : ''}${g['planned_amount'] != null ? ' · Kế hoạch ${money(g['planned_amount'], symbol: false)}' : ''}',
         style: muted,
       ),
       trailing: Text(
@@ -577,7 +610,11 @@ class _ExpenseBreakdown extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
               children: [
-                Icon(Icons.subdirectory_arrow_right_rounded, size: 16, color: Theme.of(context).colorScheme.outline),
+                Icon(
+                  t['paid'] == false ? Icons.pending_actions_rounded : Icons.check_circle_rounded,
+                  size: 16,
+                  color: t['paid'] == false ? AppColors.warning : AppColors.income,
+                ),
                 const SizedBox(width: 6),
                 if (t['performer'] != null) ...[
                   MemberAvatar(t['performer']['name'], size: 18),

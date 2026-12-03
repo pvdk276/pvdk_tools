@@ -16,10 +16,11 @@ class ExpenseGroup extends FinanceModel
 
     public function summary(): array
     {
-        $confirmed = $this->transactions()->where('status', 'confirmed');
+        $confirmed = $this->transactions()->spent();
 
         return $this->toArray() + [
             'actual_amount' => round((float) (clone $confirmed)->sum('amount'), 2),
+            'pending_amount' => round((float) $this->transactions()->unpaidExpense()->sum('amount'), 2),
             'items_count' => $this->transactions()->where('status', '!=', 'cancelled')->count(),
             'first_date' => (clone $confirmed)->min('transaction_date'),
             'last_date' => (clone $confirmed)->max('transaction_date'),

@@ -11,7 +11,10 @@ class PlanningTest extends FinanceTestCase
         return collect($this->api('get', "budgets?type=expense&year={$year}&month={$month}")->json())->firstWhere('category_id', $cat);
     }
 
-    /** Ô "Chi cố định hàng tháng" trên form: tạo khoản cố định + ghi nhận đã chi tháng này. */
+    /**
+     * Ô "Chi cố định hàng tháng" trên form: tạo khoản cố định + lưu khoản chi tháng này (chưa thanh toán).
+     * Tích "Đã thanh toán" trên checklist mới tính thực tế đã chi (mục 18.1).
+     */
     public function test_expense_marked_recurring_becomes_monthly_plan_and_checklist(): void
     {
         $internet = $this->categoryId('expense', 'Internet');
@@ -21,33 +24,47 @@ class PlanningTest extends FinanceTestCase
             'make_recurring' => true,
         ])->assertCreated();
 
-        // Tháng 12: dự kiến = 300k (cố định), thực tế = 300k, checklist đã tích.
+        // Tháng 12: dự kiến 300k; đã nhập nhưng chưa thanh toán → thực tế 0, tài khoản chưa trừ.
         $line = $this->budgetLine('Internet');
         $this->assertSame(300_000.0, (float) $line['recurring_amount']);
         $this->assertSame(300_000.0, (float) $line['planned_amount']);
-        $this->assertSame(300_000.0, (float) $line['actual_amount']);
+        $this->assertSame(0.0, (float) $line['actual_amount']);
+        $this->assertSame(300_000.0, (float) $line['pending_amount']);
         $dec = $this->api('get', 'recurring-expenses?year=2026&month=12')->json();
-        $this->assertTrue($dec['items'][0]['paid']);
+        $this->assertFalse($dec['items'][0]['paid']);
+        $this->assertTrue($dec['items'][0]['entered']);
         $this->assertSame('Cáp quang FPT', $dec['items'][0]['name']);
+        $this->assertSame(10_000_000.0, $this->balance($this->bankId));
+
+        // Tích đã thanh toán tháng 12 (có trừ tài khoản) → thanh toán đúng khoản đã nhập, không tạo thêm.
+        $decId = $dec['items'][0]['id'];
+        $this->api('post', "recurring-expenses/{$decId}/pay", ['year' => 2026, 'month' => 12])->assertCreated();
+        $this->assertSame(300_000.0, (float) $this->budgetLine('Internet')['actual_amount']);
+        $this->assertSame(0.0, (float) $this->budgetLine('Internet')['pending_amount']);
+        $this->assertSame(10_000_000.0 - 300_000, $this->balance($this->bankId));
+        $this->assertCount(1, $this->api('get', 'transactions?year=2026&month=12')->json('data'));
 
         // Tháng 1: tự có trong dự kiến, chưa chi.
         $jan = $this->api('get', 'recurring-expenses?year=2027&month=1')->json();
         $this->assertFalse($jan['items'][0]['paid']);
+        $this->assertFalse($jan['items'][0]['entered']);
         $this->assertSame('2027-01-05', $jan['items'][0]['due_date']);
         $this->assertSame(300_000.0, (float) $this->dashboard(2027, 1)['expense']['planned']);
         $this->assertSame(0.0, (float) $this->budgetLine('Internet', 2027, 1)['actual_amount']);
 
-        // Tích đã chi tháng 1 với số tiền thực tế khác dự kiến.
+        // Tích tháng 1 với số tiền khác, KHÔNG trừ tài khoản → thực tế tính, số dư giữ nguyên.
         $id = $jan['items'][0]['id'];
-        $this->api('post', "recurring-expenses/{$id}/pay", ['year' => 2027, 'month' => 1, 'amount' => 320_000])->assertCreated();
+        $this->api('post', "recurring-expenses/{$id}/pay", ['year' => 2027, 'month' => 1, 'amount' => 320_000, 'deduct_account' => false])->assertCreated();
         $this->api('post', "recurring-expenses/{$id}/pay", ['year' => 2027, 'month' => 1])->assertUnprocessable();
         $this->assertSame(320_000.0, (float) $this->budgetLine('Internet', 2027, 1)['actual_amount']);
-        $this->assertSame(10_000_000.0 - 300_000 - 320_000, $this->balance($this->bankId));
-
-        // Bỏ tích → hủy giao dịch, hoàn số dư.
-        $this->api('post', "recurring-expenses/{$id}/unpay", ['year' => 2027, 'month' => 1])->assertNoContent();
-        $this->assertFalse($this->api('get', 'recurring-expenses?year=2027&month=1')->json('items.0.paid'));
         $this->assertSame(10_000_000.0 - 300_000, $this->balance($this->bankId));
+
+        // Bỏ tích tháng 12 → hoàn số dư, khoản chi vẫn được lưu (chưa thanh toán).
+        $this->api('post', "recurring-expenses/{$decId}/unpay", ['year' => 2026, 'month' => 12])->assertNoContent();
+        $dec = $this->api('get', 'recurring-expenses?year=2026&month=12')->json('items.0');
+        $this->assertFalse($dec['paid']);
+        $this->assertTrue($dec['entered']);
+        $this->assertSame(10_000_000.0, $this->balance($this->bankId));
 
         // Ngừng từ tháng 2: tháng 2 không còn, tháng 1 vẫn còn.
         $this->api('post', "recurring-expenses/{$id}/stop", ['year' => 2027, 'month' => 2])->assertOk();
@@ -83,7 +100,7 @@ class PlanningTest extends FinanceTestCase
 
         foreach ([['Xăng xe', 2_000_000, 'Vé xe khách'], ['Mua sắm', 5_000_000, 'Quà biếu'], ['Ăn uống', 1_500_000, 'Ăn dọc đường']] as [$cat, $amount, $desc]) {
             $this->api('post', 'transactions', [
-                'kind' => 'expense', 'category_id' => $this->categoryId('expense', $cat), 'transaction_date' => '2026-12-20',
+                'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $this->categoryId('expense', $cat), 'transaction_date' => '2026-12-20',
                 'amount' => $amount, 'description' => $desc, 'payment_method' => 'bank',
                 'financial_account_id' => $this->bankId, 'expense_group_id' => $group,
             ])->assertCreated();
@@ -109,7 +126,7 @@ class PlanningTest extends FinanceTestCase
         $groupB = $this->postJson("/api/finance/families/{$other}/expense-groups", ['name' => 'Của nhà B'])->json('id');
 
         $this->api('post', 'transactions', [
-            'kind' => 'expense', 'category_id' => $this->categoryId('expense'), 'transaction_date' => '2026-12-20',
+            'kind' => 'expense', 'paid' => true, 'deduct_remaining' => false, 'category_id' => $this->categoryId('expense'), 'transaction_date' => '2026-12-20',
             'amount' => 1000, 'payment_method' => 'bank', 'financial_account_id' => $this->bankId, 'expense_group_id' => $groupB,
         ])->assertUnprocessable();
         $this->api('get', "expense-groups/{$groupB}")->assertNotFound();

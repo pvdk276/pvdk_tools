@@ -226,7 +226,7 @@ class _BudgetTab extends StatelessWidget {
     final c = colorFor(name);
     final cs = Theme.of(context).colorScheme;
     final diff = p - a;
-    final paid = l['paid'] == true;
+    final pending = toNum(l['pending_amount']);
     return InkWell(
       onTap: () => _edit(context, l),
       child: Padding(
@@ -250,13 +250,7 @@ class _BudgetTab extends StatelessWidget {
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
-                      if (paid)
-                        IconText(
-                          Icons.check_circle_rounded,
-                          'Đã thanh toán ${moneyShort(l['paid_amount'])}',
-                          color: AppColors.income,
-                        )
-                      else if (p > 0 || a > 0)
+                      if (p > 0 || a > 0)
                         Text(
                           over
                               ? 'Vượt ${moneyShort(-diff)}'
@@ -311,13 +305,14 @@ class _BudgetTab extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (_expense && !paid && toNum(l['outstanding']) > 0)
+                  if (_expense && pending > 0)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: IconText(
                         Icons.pending_actions_rounded,
-                        'Còn phải trả ${money(l['outstanding'])}',
+                        'Đã nhập, chưa thanh toán ${money(pending)}',
                         size: 11,
+                        color: AppColors.warning,
                       ),
                     ),
                   if (rec > 0 || l['note'] != null)
@@ -334,7 +329,6 @@ class _BudgetTab extends StatelessWidget {
                 ],
               ),
             ),
-            if (_expense) PlanPaidCheckbox(l),
           ],
         ),
       ),
@@ -548,72 +542,4 @@ class _RemainingTab extends StatelessWidget {
       }),
     );
   }
-}
-
-/// Checkbox "Đã thanh toán" của dòng kế hoạch chi (mục 18.1).
-class PlanPaidCheckbox extends StatelessWidget {
-  const PlanPaidCheckbox(this.line, {super.key});
-
-  final dynamic line;
-
-  @override
-  Widget build(BuildContext context) => Tooltip(
-    message: 'Đã thanh toán',
-    child: Checkbox(value: line['paid'] == true, onChanged: (_) => togglePlanPaid(context, line)),
-  );
-}
-
-/// Tích: hỏi xác nhận trừ trực tiếp vào Còn lại thực tế (Đồng ý → trừ, còn phải trả = 0; Hủy → không đổi).
-/// Bỏ tích: cộng trả lại số đã trừ.
-Future<void> togglePlanPaid(BuildContext context, dynamic l) async {
-  final s = context.read<AppState>();
-  final q = {'year': s.year, 'month': s.monthNo, 'category_id': l['category_id']};
-  final name = l['category_name'] as String;
-  if (l['paid'] == true) {
-    final ok = await confirm(
-      context,
-      'Bỏ đánh dấu đã thanh toán?',
-      'Cộng trả lại ${money(l['paid_amount'])} vào Còn lại thực tế.',
-      ok: 'Bỏ đánh dấu',
-    );
-    if (!ok || !context.mounted) return;
-    await runAction(context, () => s.api.post(s.api.f('budgets/unpay'), q));
-    return;
-  }
-  final p = toNum(l['planned_amount']);
-  final amount = TextEditingController(text: moneyInput(p > 0 ? p : toNum(l['actual_amount'])));
-  final key = GlobalKey<FormState>();
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      icon: IconBubble(categoryIcon(name), color: colorFor(name), size: 48),
-      title: Text('Đã thanh toán: $name'),
-      content: Form(
-        key: key,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Trừ số tiền này trực tiếp vào số tiền còn lại thực tế?'),
-            const SizedBox(height: 8),
-            MoneyField(controller: amount, label: 'Số tiền', allowZero: true, icon: Icons.payments_rounded),
-            const SizedBox(height: 8),
-            const InfoNote('Còn phải trả của khoản này chuyển về 0. Số dư tài khoản không thay đổi.'),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-        FilledButton(
-          onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
-          child: const Text('Đồng ý'),
-        ),
-      ],
-    ),
-  );
-  if (ok != true || !context.mounted) return;
-  await runAction(
-    context,
-    () => s.api.post(s.api.f('budgets/pay'), {...q, 'amount': parseMoney(amount.text) ?? 0}),
-    success: 'Đã trừ vào Còn lại thực tế',
-  );
 }

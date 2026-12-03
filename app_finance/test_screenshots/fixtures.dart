@@ -142,6 +142,7 @@ Map<String, dynamic> _tx(
   int acc = 2,
   String status = 'confirmed',
   String nature = 'consumption',
+  bool paid = true,
 }) {
   final cat = catId == null ? null : categories.firstWhere((c) => c['id'] == catId);
   return {
@@ -157,12 +158,15 @@ Map<String, dynamic> _tx(
     'account': method == 'credit_card' ? null : accounts.firstWhere((a) => a['id'] == acc),
     'to_account': kind == 'transfer' ? accounts[0] : null,
     'credit_card': method == 'credit_card' ? cards[0] : null,
+    'paid_at': kind == 'expense' && status == 'confirmed' && paid ? '$date 10:00:00' : null,
+    'paid_deduct_account': paid,
+    'performer': {'id': id.isEven ? 2 : 1, 'name': id.isEven ? 'Thu Lan' : 'Minh An'},
   };
 }
 
 final transactions = {
   'data': [
-    _tx(1, '2026-12-02', 'expense', 185000, 1, 'Phở sáng cả nhà', method: 'cash', acc: 1),
+    _tx(1, '2026-12-02', 'expense', 185000, 1, 'Phở sáng cả nhà', method: 'cash', acc: 1, paid: false),
     _tx(2, '2026-12-02', 'expense', 2350000, 11, 'Siêu thị Co.op', method: 'credit_card'),
     {
       ..._tx(10, '2026-12-02', 'expense', 1800000, 7, 'Vé xe khách'),
@@ -192,9 +196,8 @@ final transactions = {
 Map<String, dynamic> _line(int catId, int planned, int actual, [String? note, int recurring = 0, int? paid]) {
   final c = categories.firstWhere((c) => c['id'] == catId);
   return {
-    'paid': paid != null,
-    'paid_amount': paid,
-    'outstanding': paid != null ? 0 : (planned > actual ? planned - actual : 0),
+    'pending_amount': paid ?? 0,
+    'outstanding': planned > actual ? planned - actual : 0,
     'category_id': catId,
     'category_name': c['name'],
     'planned_amount': planned,
@@ -207,8 +210,8 @@ Map<String, dynamic> _line(int catId, int planned, int actual, [String? note, in
 }
 
 final expenseBudgets = [
-  _line(1, 6000000, 4850000),
-  _line(2, 1500000, 1250000, null, 0, 1500000),
+  _line(1, 6000000, 4850000, null, 0, 185000),
+  _line(2, 1500000, 1250000),
   _line(4, 300000, 300000, null, 300000),
   _line(5, 6500000, 6500000, null, 6500000),
   _line(7, 1200000, 1450000),
@@ -230,6 +233,7 @@ final dashboard = {
     'planned': 20000000,
     'actual': 18820000,
     'difference': -1180000,
+    'pending': 185000,
     'consumption': 16470000,
     'financial': 2350000,
     'scope': 'Chi tiêu theo ngày giao dịch (gồm mua bằng thẻ), không gồm trả nợ gốc và thanh toán thẻ',
@@ -290,6 +294,8 @@ final dashboard = {
     'scope': 'Do người dùng tự nhập theo tháng',
   },
   'expense_lines': expenseBudgets,
+  'unpaid_expenses': [_tx(1, '2026-12-02', 'expense', 185000, 1, 'Phở sáng cả nhà', method: 'cash', acc: 1, paid: false)],
+  'recurring': recurring,
   'expense_groups': [
     {
       'id': 1,
@@ -331,6 +337,7 @@ Map<String, dynamic> _rec(int id, String name, int catId, int amount, int day, b
   'due_date': '2026-12-${day.toString().padLeft(2, '0')}',
   'paid': paid,
   'end_period': null,
+  'entered': paid,
   'transaction': paid ? {'amount': '$amount.00'} : null,
 };
 

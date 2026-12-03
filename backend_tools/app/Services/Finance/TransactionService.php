@@ -19,23 +19,37 @@ use Illuminate\Validation\ValidationException;
  *  - Chi bằng thẻ tín dụng: chi tiêu tăng, dư nợ thẻ tăng, tài khoản KHÔNG đổi.
  *  - Thu: tài khoản nhận tăng.
  *  - Chuyển khoản nội bộ: nguồn giảm, đích tăng, không phải thu/chi.
+ *
+ * Mục 18.1: khoản chi nhập vào chỉ được lưu (chưa là thực tế đã chi, chưa trừ tài khoản/Còn lại).
+ * Tích "Đã thanh toán" (pay) mới tính là thực tế đã chi; khi đó người dùng xác nhận trừ vào
+ * Còn lại thực tế và chọn có trừ số dư tài khoản (hoặc ghi nợ thẻ) hay không.
  */
 class TransactionService
 {
-    public function __construct(private LedgerService $ledger) {}
+    public function __construct(private LedgerService $ledger, private RemainingService $remaining) {}
 
     /**
      * @return array{0: Transaction, 1: array<int, string>} giao dịch và danh sách cảnh báo trùng
      */
     public function create(Family $family, array $data): array
     {
+        // Tùy chọn thanh toán ngay (vd tích khoản chi cố định): paid, deduct_account, deduct_remaining.
+        $pay = (bool) ($data['paid'] ?? false);
+        $deductAccount = (bool) ($data['deduct_account'] ?? true);
+        $deductRemaining = (bool) ($data['deduct_remaining'] ?? true);
+        unset($data['paid'], $data['deduct_account'], $data['deduct_remaining']);
+
         $data = $this->normalize($family, $data);
         $warnings = $this->duplicateWarnings($family, $data);
 
-        $tx = DB::transaction(function () use ($family, $data) {
+        $tx = DB::transaction(function () use ($family, $data, $pay, $deductAccount, $deductRemaining) {
             $tx = $family->transactions()->create($data + ['performed_by' => auth()->id()]);
             if ($tx->status === 'confirmed') {
-                $this->post($tx);
+                if ($tx->kind !== 'expense') {
+                    $this->post($tx);
+                } elseif ($pay) {
+                    $this->pay($tx, $deductAccount, $deductRemaining);
+                }
             }
 
             return $tx;
@@ -44,14 +58,59 @@ class TransactionService
         return [$tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']), $warnings];
     }
 
+    /** Tích "Đã thanh toán" cho khoản chi: tính là thực tế đã chi. */
+    public function pay(Transaction $tx, bool $deductAccount = true, bool $deductRemaining = true): Transaction
+    {
+        if ($tx->kind !== 'expense' || $tx->status !== 'confirmed') {
+            throw ValidationException::withMessages(['status' => 'Chỉ khoản chi đã lưu (không phải nháp/đã hủy) mới đánh dấu thanh toán được.']);
+        }
+        if ($tx->paid_at) {
+            throw ValidationException::withMessages(['status' => 'Khoản chi đã được đánh dấu thanh toán.']);
+        }
+
+        return DB::transaction(function () use ($tx, $deductAccount, $deductRemaining) {
+            $family = Family::findOrFail($tx->family_id);
+            $deductAccount = $deductAccount && ($tx->payment_method === 'credit_card' || $tx->financial_account_id);
+            if ($deductAccount) {
+                $this->post($tx);
+            }
+            $tx->update([
+                'paid_at' => now(),
+                'paid_deduct_account' => $deductAccount,
+                'paid_remaining_item_id' => $deductRemaining ? $this->remaining->mainItem($family)->id : null,
+            ]);
+
+            return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
+        });
+    }
+
+    /** Bỏ tích "Đã thanh toán": hoàn tài khoản/dư nợ thẻ và Còn lại; khoản chi vẫn được lưu. */
+    public function unpay(Transaction $tx): Transaction
+    {
+        if (! $tx->paid_at) {
+            return $tx;
+        }
+
+        return DB::transaction(function () use ($tx) {
+            $this->ledger->voidFor($tx);
+            $tx->cardEntries()->whereNull('voided_at')->update(['voided_at' => now()]);
+            $tx->update(['paid_at' => null, 'paid_deduct_account' => false, 'paid_remaining_item_id' => null]);
+
+            return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
+        });
+    }
+
     public function update(Transaction $tx, array $data): Transaction
     {
         if ($tx->status === 'cancelled') {
             throw ValidationException::withMessages(['status' => 'Giao dịch đã hủy, không thể sửa.']);
         }
 
-        if ($tx->status === 'confirmed') {
-            // Giao dịch đã xác nhận chỉ cho sửa thông tin mô tả; thay đổi tiền/tài khoản phải hủy và tạo lại.
+        unset($data['paid'], $data['deduct_account'], $data['deduct_remaining']);
+        $unpaidExpense = $tx->status === 'confirmed' && $tx->kind === 'expense' && ! $tx->paid_at;
+
+        if ($tx->status === 'confirmed' && ! $unpaidExpense) {
+            // Giao dịch đã thực chi/thu chỉ cho sửa thông tin mô tả; thay đổi tiền/tài khoản phải hủy và tạo lại.
             $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'reference_no', 'expense_group_id', 'performed_by']));
             if (isset($allowed['category_id'])) {
                 $this->assertCategory($tx->family, $tx->kind, $allowed['category_id']);
@@ -71,9 +130,16 @@ class TransactionService
             'kind', 'expense_nature', 'category_id', 'transaction_date', 'description', 'amount', 'currency',
             'payment_method', 'financial_account_id', 'to_account_id', 'credit_card_id', 'reference_no', 'note',
             'expense_group_id',
-        ]), $data, ['status' => 'draft']);
+        ]), $data, ['status' => $tx->status]);
         $merged['transaction_date'] = (string) ($data['transaction_date'] ?? $tx->transaction_date->toDateString());
-        $tx->update($this->normalize($tx->family, $merged));
+        if ($unpaidExpense) {
+            $merged['kind'] = 'expense'; // khoản chi chưa thanh toán không đổi loại
+        }
+        $normalized = $this->normalize($tx->family, $merged);
+        if ($unpaidExpense) {
+            $normalized['confirmed_at'] = $tx->confirmed_at;
+        }
+        $tx->update($normalized);
 
         return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
     }
@@ -86,7 +152,9 @@ class TransactionService
 
         return DB::transaction(function () use ($tx) {
             $tx->update(['status' => 'confirmed', 'confirmed_at' => now()]);
-            $this->post($tx);
+            if ($tx->kind !== 'expense') {
+                $this->post($tx); // khoản chi: chỉ lưu, chờ tích "Đã thanh toán"
+            }
 
             return $tx->fresh();
         });

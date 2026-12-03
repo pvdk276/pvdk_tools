@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Finance;
 
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
-use App\Services\Finance\PlanPaymentService;
 use App\Services\Finance\ReportService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -47,33 +46,6 @@ class BudgetController extends Controller
         });
 
         return response()->json(['ok' => true]);
-    }
-
-    /** Tích "Đã thanh toán" trên dòng kế hoạch: trừ số tiền vào Còn lại thực tế (mục 18.1). */
-    public function pay(Request $request, Family $family, PlanPaymentService $service)
-    {
-        $data = $request->validate([
-            'year' => 'required|integer|min:2000|max:2100',
-            'month' => 'required|integer|min:1|max:12',
-            'category_id' => 'required|integer',
-            'amount' => 'nullable|numeric|min:0|max:9999999999999999',
-        ]);
-        $amount = isset($data['amount']) ? (float) $data['amount'] : null;
-
-        return $service->pay($family, $data['year'], $data['month'], $data['category_id'], $amount);
-    }
-
-    /** Bỏ tích: cộng trả lại số đã trừ vào Còn lại thực tế. */
-    public function unpay(Request $request, Family $family, PlanPaymentService $service)
-    {
-        $data = $request->validate([
-            'year' => 'required|integer|min:2000|max:2100',
-            'month' => 'required|integer|min:1|max:12',
-            'category_id' => 'required|integer',
-        ]);
-        $service->unpay($family, $data['year'], $data['month'], $data['category_id']);
-
-        return response()->noContent();
     }
 
     /** Tích lũy kế hoạch/thực tế của tháng (người dùng tự nhập). */
