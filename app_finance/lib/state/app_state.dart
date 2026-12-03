@@ -44,14 +44,14 @@ class AppState extends ChangeNotifier {
     return (periodStart(year, monthNo), periodStart(next.year, next.month).subtract(const Duration(days: 1)));
   }
 
-  /// Tháng tài chính chứa ngày hôm nay.
-  DateTime get currentPeriod {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    return today.isBefore(periodStart(now.year, now.month))
-        ? DateTime(now.year, now.month - 1)
-        : DateTime(now.year, now.month);
+  /// Tháng tài chính chứa một ngày (trả DateTime(năm, tháng)).
+  DateTime periodOf(DateTime date) {
+    final d = DateTime(date.year, date.month, date.day);
+    return d.isBefore(periodStart(d.year, d.month)) ? DateTime(d.year, d.month - 1) : DateTime(d.year, d.month);
   }
+
+  /// Tháng tài chính chứa ngày hôm nay.
+  DateTime get currentPeriod => periodOf(DateTime.now());
 
   Future<void> setBaseUrl(String url) async {
     api.baseUrl = url.trim();

@@ -131,8 +131,6 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         api.get(api.f('credit-cards')),
         api.get(api.f('expense-groups'), query: {'status': 'open'}),
         api.get(api.f('')),
-        api.get(api.f('recurring-expenses'), query: {'year': s0.year, 'month': s0.monthNo, 'kind': 'expense'}),
-        api.get(api.f('recurring-expenses'), query: {'year': s0.year, 'month': s0.monthNo, 'kind': 'income'}),
       ]);
       setState(() {
         _categories = r[0] as List;
@@ -142,15 +140,6 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         final fam = r[4] as Map;
         _members = List.from(fam['members'] ?? []);
         _performerId ??= fam['me'] as int?;
-        _parents = [
-          ...List.from((r[5] as Map)['items'] ?? []),
-          ...List.from((r[6] as Map)['items'] ?? []),
-        ].where((i) => i['is_skipped'] != true).toList();
-        // Giao dịch đang gắn khoản cố định của tháng khác vẫn hiển thị được.
-        final cur = widget.existing?['recurring_expense'];
-        if (_parentId != null && !_parents.any((i) => i['id'] == _parentId)) {
-          _parents.add({'id': _parentId, 'kind': _kind, 'name': cur?['name'] ?? 'Khoản cố định #$_parentId'});
-        }
         _groupId ??= widget.initialGroupId;
         // Khoản chi đã đóng nhưng giao dịch đang thuộc về nó vẫn phải hiển thị được.
         if (_groupId != null && !_groups.any((g) => g['id'] == _groupId)) {
@@ -166,9 +155,62 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           _cardId = p?['credit_card_id'] ?? (_cards.isNotEmpty ? _cards.first['id'] : null);
         }
       });
+      await _loadParents();
     } catch (e) {
       if (mounted) showError(context, e);
     }
+  }
+
+  /// Tháng tài chính mà giao dịch được tính vào: chi bằng thẻ sau ngày chốt sao kê → tháng sau
+  /// (khớp TransactionService::reportDate ở backend).
+  DateTime get _reportPeriod {
+    final s = context.read<AppState>();
+    final base = s.periodOf(_date);
+    if (_kind != 'expense' || _method != 'credit_card') return base;
+    final card = _cards.firstWhere((c) => c['id'] == _cardId, orElse: () => null);
+    if (card == null) return base;
+    final days = DateTime(_date.year, _date.month + 1, 0).day;
+    final close = (card['statement_day'] as int).clamp(1, days);
+    return _date.day > close ? DateTime(base.year, base.month + 1) : base;
+  }
+
+  bool get _nextPeriod => _reportPeriod != context.read<AppState>().periodOf(_date);
+
+  DateTime? _parentsPeriod;
+
+  /// Lấy khoản cố định (mục cha) của tháng mà giao dịch được tính vào.
+  Future<void> _loadParents() async {
+    final period = _reportPeriod;
+    if (period == _parentsPeriod) return;
+    _parentsPeriod = period;
+    final api = context.read<AppState>().api;
+    try {
+      final q = {'year': period.year, 'month': period.month};
+      final r = await Future.wait([
+        api.get(api.f('recurring-expenses'), query: {...q, 'kind': 'expense'}),
+        api.get(api.f('recurring-expenses'), query: {...q, 'kind': 'income'}),
+      ]);
+      if (!mounted || period != _parentsPeriod) return;
+      setState(() {
+        _parents = [
+          ...List.from((r[0] as Map)['items'] ?? []),
+          ...List.from((r[1] as Map)['items'] ?? []),
+        ].where((i) => i['is_skipped'] != true).toList();
+        // Giao dịch đang gắn khoản cố định không có trong tháng này vẫn hiển thị được.
+        final cur = widget.existing?['recurring_expense'];
+        if (_parentId != null && !_parents.any((i) => i['id'] == _parentId)) {
+          _parents.add({'id': _parentId, 'kind': _kind, 'name': cur?['name'] ?? 'Khoản cố định #$_parentId'});
+        }
+      });
+    } catch (e) {
+      _parentsPeriod = null;
+      if (mounted) showError(context, e);
+    }
+  }
+
+  /// Gọi sau khi đổi ngày / cách trả / thẻ / loại: tải lại mục cha nếu tháng tính thay đổi.
+  void _periodChanged() {
+    if (_loaded) _loadParents();
   }
 
   List get _catsForKind => _categories.where((c) => c['type'] == _kind).toList();
@@ -271,11 +313,14 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                         ],
                         selected: {_kind},
                         showSelectedIcon: false,
-                        onSelectionChanged: (v) => setState(() {
-                          _kind = v.first;
-                          _categoryId = null;
-                          _parentId = null;
-                        }),
+                        onSelectionChanged: (v) {
+                          setState(() {
+                            _kind = v.first;
+                            _categoryId = null;
+                            _parentId = null;
+                          });
+                          _periodChanged();
+                        },
                       ),
                     ),
                   if (_locked)
@@ -302,7 +347,14 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                           flex: 5,
                           child: IgnorePointer(
                             ignoring: _locked,
-                            child: DateField(label: 'Ngày', value: _date, onChanged: (d) => setState(() => _date = d)),
+                            child: DateField(
+                              label: 'Ngày',
+                              value: _date,
+                              onChanged: (d) {
+                                setState(() => _date = d);
+                                _periodChanged();
+                              },
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -413,15 +465,18 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   Widget _parentDropdown(List items) {
     final cs = Theme.of(context).colorScheme;
     return DropdownButtonFormField<int>(
-      key: ValueKey('parent-$_kind'),
+      key: ValueKey('parent-$_kind-$_parentsPeriod'),
       initialValue: items.any((i) => i['id'] == _parentId) ? _parentId : null,
       isExpanded: true,
       decoration: InputDecoration(
-        labelText: _kind == 'income' ? 'Thuộc khoản thu cố định' : 'Thuộc khoản chi cố định',
+        labelText:
+            '${_kind == 'income' ? 'Thuộc khoản thu cố định' : 'Thuộc khoản chi cố định'}'
+            ' tháng ${_reportPeriod.month.toString().padLeft(2, '0')}/${_reportPeriod.year}',
         helperText: _parentId == null
             ? null
             : _kind == 'expense' && _method == 'credit_card'
-            ? 'Chi bằng thẻ: tự động đã thanh toán. Chi sau ngày chốt sao kê → tính vào khoản cha của tháng sau'
+            ? 'Chi bằng thẻ: tự động đã thanh toán. ${_nextPeriod ? 'Sau ngày chốt sao kê → tính vào' : 'Tính vào'} '
+                  'khoản cha tháng ${_reportPeriod.month.toString().padLeft(2, '0')}/${_reportPeriod.year}'
             : 'Chỉ ghi nhận số thực tế; tích "${_kind == 'income' ? 'Đã nhận' : 'Đã thanh toán'}" để xác nhận',
         prefixIcon: Icon(Icons.account_tree_rounded, color: cs.primary),
       ),
@@ -465,6 +520,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           if (p['credit_card_id'] != null) _cardId = p['credit_card_id'];
           if (p['financial_account_id'] != null) _accountId = p['financial_account_id'];
         }
+        _periodChanged();
       }),
     );
   }
@@ -640,7 +696,10 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                   selectedColor: cs.primary,
                   showCheckmark: false,
                   labelStyle: TextStyle(color: _method == m ? cs.onPrimary : null, fontWeight: FontWeight.w600),
-                  onSelected: (_) => setState(() => _method = m),
+                  onSelected: (_) {
+                    setState(() => _method = m);
+                    _periodChanged();
+                  },
                 ),
               ),
           ],
@@ -662,7 +721,10 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       ),
                     ),
                 ],
-                onChanged: (v) => setState(() => _cardId = v),
+                onChanged: (v) {
+                  setState(() => _cardId = v);
+                  _periodChanged();
+                },
                 validator: (v) => v == null ? 'Chọn thẻ' : null,
               )
       else if (_method != 'other')
