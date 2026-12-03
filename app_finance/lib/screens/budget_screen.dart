@@ -33,7 +33,7 @@ class BudgetScreen extends StatelessWidget {
             ),
           ],
           bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(138),
+            preferredSize: const Size.fromHeight(126),
             child: Column(
               children: [
                 const MonthSelector(),
@@ -123,59 +123,31 @@ class _YearPlanBadgeState extends State<_YearPlanBadge> {
     final cs = Theme.of(context).colorScheme;
     final year = context.read<AppState>().year;
     final d = _data;
-    Widget pill(IconData icon, String label, dynamic v, Color color) => Expanded(
-      child: Container(
-        height: 28,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
-        child: Row(
-          children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 4),
-            Text(label, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-            const Spacer(),
-            Flexible(
-              flex: 3,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Text(
-                  v == null ? '…' : money(v, symbol: false),
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: color),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    final muted = TextStyle(fontSize: 12, color: cs.onSurfaceVariant);
+    final strong = TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: cs.onSurface);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
       child: Row(
         children: [
-          Tooltip(
-            message: 'Kế hoạch cuối năm $year (tháng 12), tự cập nhật khi đổi kế hoạch',
-            child: Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: cs.primary, borderRadius: BorderRadius.circular(20)),
-              child: _loading && d == null
-                  ? const SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : Text(
-                      'KH 12/$year',
-                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
-                    ),
+          Icon(Icons.flag_rounded, size: 14, color: cs.primary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: d == null
+                    ? [TextSpan(text: _loading ? 'Đang tính kế hoạch cuối năm $year…' : 'Kế hoạch cuối năm $year')]
+                    : [
+                        TextSpan(text: 'KH cuối năm $year: còn lại '),
+                        TextSpan(text: moneyShort(d['remaining_planned']), style: strong),
+                        const TextSpan(text: ' · tổng tài sản '),
+                        TextSpan(text: moneyShort(d['total_assets_planned']), style: strong),
+                      ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: muted,
             ),
           ),
-          const SizedBox(width: 6),
-          pill(Icons.savings_rounded, 'Còn lại', d?['remaining_planned'], cs.primary),
-          const SizedBox(width: 6),
-          pill(Icons.account_balance_rounded, 'Tổng TS', d?['total_assets_planned'], AppColors.income),
         ],
       ),
     );
@@ -220,56 +192,49 @@ class _BudgetTab extends StatelessWidget {
         final actual = lines.fold<double>(0, (a, l) => a + toNum(l['actual_amount']));
         final extraPlanned = lines.fold<double>(0, (a, l) => a + toNum(l['extra_planned']));
         final extraActual = lines.fold<double>(0, (a, l) => a + toNum(l['extra_actual']));
-        final label = _expense ? 'Chi' : 'Thu';
+        // Chỉ hiện danh mục có kế hoạch hoặc có phát sinh; còn lại lập ở "Lập kế hoạch".
+        final shown = lines
+            .where((l) => toNum(l['extra_planned']) > 0 || toNum(l['extra_actual'] ?? l['actual_amount']) > 0)
+            .toList();
+        final hidden = lines.length - shown.length;
+        void openPlan() => Navigator.push(context, MaterialPageRoute(builder: (_) => PlanScreen(type: type)));
         return ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
-            _summary(context, planned, actual, color),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      icon: const Icon(Icons.edit_calendar_rounded),
-                      label: const Text('Lập kế hoạch'),
-                      onPressed: () =>
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => PlanScreen(type: type))),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.repeat_rounded),
-                      label: Text('$label cố định'),
-                      onPressed: () =>
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => RecurringScreen(kind: type))),
-                    ),
-                  ),
-                ],
-              ),
+            PlanSummary(
+              planned: planned,
+              actual: actual,
+              color: color,
+              mode: _expense ? 'expense' : 'income',
+              hint: _expense
+                  ? 'Kế hoạch chi = chi cố định + chi phát sinh thêm theo danh mục. Thực tế gồm cả khoản đã nhập chưa thanh toán.'
+                  : 'Kế hoạch thu = thu cố định + thu phát sinh thêm theo danh mục.',
             ),
             // Phía trên: cố định hàng tháng. Phía dưới: phát sinh thêm theo danh mục.
             RecurringChecklist(data[1]),
-            GroupHeader(
-              '$label phát sinh thêm',
-              trailing: Text(
-                '${moneyShort(extraActual)} / ${moneyShort(extraPlanned)}',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: color),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Card(
-                child: Column(
-                  children: [
-                    for (var i = 0; i < lines.length; i++) ...[
-                      if (i > 0) const Divider(indent: 68),
-                      _line(context, lines[i]),
-                    ],
-                  ],
+            PlanSection(
+              title: '${_expense ? 'Chi' : 'Thu'} phát sinh thêm',
+              icon: Icons.category_rounded,
+              color: color,
+              actual: extraActual,
+              planned: extraPlanned,
+              actions: [
+                IconButton(
+                  tooltip: 'Lập kế hoạch theo danh mục',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.edit_calendar_rounded, size: 20),
+                  onPressed: openPlan,
                 ),
-              ),
+              ],
+              empty: 'Chưa có kế hoạch hay phát sinh theo danh mục.',
+              footer: hidden > 0 || shown.isEmpty
+                  ? TextButton.icon(
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: Text(hidden > 0 ? 'Lập kế hoạch ($hidden danh mục chưa có)' : 'Lập kế hoạch'),
+                      onPressed: openPlan,
+                    )
+                  : null,
+              children: [for (final l in shown) _line(context, l)],
             ),
           ],
         );
@@ -277,76 +242,11 @@ class _BudgetTab extends StatelessWidget {
     );
   }
 
-  /// Thẻ tổng: Kế hoạch – Thực tế – Còn lại/Vượt.
-  Widget _summary(BuildContext context, double planned, double actual, Color color) {
-    final diff = planned - actual;
-    final over = _expense ? actual > planned && planned > 0 : false;
-    final ratio = planned > 0 ? actual / planned : 0.0;
-    final cs = Theme.of(context).colorScheme;
-    Widget col(String label, String value, IconData icon, Color? c) => Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          IconText(icon, label, color: c ?? cs.onSurfaceVariant),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              value,
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c),
-            ),
-          ),
-        ],
-      ),
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  col('Kế hoạch', money(planned, symbol: false), Icons.flag_rounded, null),
-                  col('Thực tế', money(actual, symbol: false), Icons.check_circle_rounded, color),
-                  col(
-                    _expense ? (over ? 'Vượt' : 'Còn lại') : (actual >= planned ? 'Vượt kế hoạch' : 'Còn thiếu'),
-                    money(diff.abs(), symbol: false),
-                    _expense ? (over ? Icons.warning_amber_rounded : Icons.savings_rounded) : Icons.trending_up_rounded,
-                    over ? AppColors.expense : AppColors.income,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: LinearProgressIndicator(
-                      value: ratio.clamp(0, 1).toDouble(),
-                      minHeight: 10,
-                      color: over ? AppColors.expense : color,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    planned > 0 ? '${(ratio * 100).round()}%' : '—',
-                    style: TextStyle(fontWeight: FontWeight.w800, color: over ? AppColors.expense : null),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   /// Dòng phát sinh thêm theo danh mục (không gồm khoản cố định).
   Widget _line(BuildContext context, dynamic l) {
     final p = toNum(l['extra_planned']);
     final a = toNum(l['extra_actual'] ?? l['actual_amount']);
-    final over = _expense && a > p && (p > 0 || a > 0);
+    final over = _expense && a > p + 0.5;
     final name = l['category_name'] as String;
     final c = colorFor(name);
     final cs = Theme.of(context).colorScheme;
@@ -355,12 +255,11 @@ class _BudgetTab extends StatelessWidget {
     return InkWell(
       onTap: () => _edit(context, l),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.fromLTRB(14, 10, 16, 10),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            IconBubble(categoryIcon(name, type: type), color: c, size: 42),
-            const SizedBox(width: 12),
+            IconBubble(categoryIcon(name, type: type), color: c, size: 30),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -372,79 +271,52 @@ class _BudgetTab extends StatelessWidget {
                           name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      if (p > 0 || a > 0)
-                        Text(
-                          over
-                              ? 'Vượt ${moneyShort(-diff)}'
-                              : (_expense ? (diff == 0 ? 'Đủ ✓' : 'Còn ${moneyShort(diff)}') : ''),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: over ? AppColors.expense : AppColors.income,
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  LinearProgressIndicator(
-                    value: p > 0 ? (a / p).clamp(0, 1).toDouble() : (a > 0 ? 1 : 0),
-                    color: over ? AppColors.expense : c,
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: 'Kế hoạch ',
-                                style: TextStyle(color: cs.onSurfaceVariant),
-                              ),
-                              TextSpan(
-                                text: money(p, symbol: false),
-                                style: const TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                            ],
-                          ),
-                          style: const TextStyle(fontSize: 12),
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                         ),
                       ),
                       Text.rich(
                         TextSpan(
                           children: [
                             TextSpan(
-                              text: 'Thực tế ',
-                              style: TextStyle(color: cs.onSurfaceVariant),
-                            ),
-                            TextSpan(
                               text: money(a, symbol: false),
                               style: TextStyle(fontWeight: FontWeight.w800, color: over ? AppColors.expense : null),
                             ),
+                            TextSpan(
+                              text: ' / ${money(p, symbol: false)}',
+                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                            ),
                           ],
                         ),
-                        style: const TextStyle(fontSize: 12),
+                        style: const TextStyle(fontSize: 13),
                       ),
                     ],
                   ),
-                  if (_expense && pending > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: IconText(
-                        Icons.pending_actions_rounded,
-                        'Đã nhập, chưa thanh toán ${money(pending)}',
-                        size: 11,
-                        color: AppColors.warning,
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: p > 0 ? (a / p).clamp(0, 1).toDouble() : (a > 0 ? 1 : 0),
+                      minHeight: 4,
+                      color: over ? AppColors.expense : c,
+                      backgroundColor: c.withValues(alpha: .12),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  planMeta(context, [
+                    if (p <= 0)
+                      ('Chưa có kế hoạch', null)
+                    else if (over)
+                      ('Vượt ${moneyShort(-diff)}', AppColors.expense)
+                    else if (_expense)
+                      (diff.abs() < 0.5 ? 'Đủ kế hoạch' : 'Còn ${moneyShort(diff)}', AppColors.income)
+                    else
+                      (
+                        diff <= 0.5 ? 'Đạt kế hoạch' : 'Còn thiếu ${moneyShort(diff)}',
+                        diff <= 0.5 ? AppColors.income : null,
                       ),
-                    ),
-                  if (l['note'] != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: IconText(Icons.notes_rounded, l['note'], size: 11),
-                    ),
+                    if (_expense && pending > 0) ('Chưa thanh toán ${moneyShort(pending)}', AppColors.warning),
+                    if (l['note'] != null) (l['note'], null),
+                  ]),
                 ],
               ),
             ),
@@ -541,188 +413,115 @@ class _ObligationTab extends StatelessWidget {
     return AsyncView(
       load: () => s.api.get(s.api.f(_card ? 'plan/cards' : 'plan/loans'), query: {'year': s.year, 'month': s.monthNo}),
       builder: (context, data, reload) {
-        final cs = Theme.of(context).colorScheme;
         final items = List.from(data['items']);
         final extra = data['extra'];
         final extraItems = List.from(extra['items']);
         final planned = toNum(data['planned_total']);
         final actual = toNum(data['paid_total']) + toNum(extra['total']);
-        final diff = actual - planned;
-        Widget col(String k, String v, Color? c) => Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(k, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-              const SizedBox(height: 4),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  v,
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c),
-                ),
-              ),
-            ],
-          ),
-        );
         return ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      col('Kế hoạch', money(planned, symbol: false), null),
-                      col('Thực tế', money(actual, symbol: false), color),
-                      col(
-                        'Chênh lệch',
-                        '${diff > 0 ? '+' : ''}${money(diff, symbol: false)}',
-                        diff == 0 ? null : (diff > 0 ? AppColors.expense : AppColors.income),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+            PlanSummary(
+              planned: planned,
+              actual: actual,
+              color: color,
+              mode: 'pay',
+              hint: _card
+                  ? 'Kế hoạch = chi tiêu trên thẻ của kỳ sao kê đến hạn trả trong tháng (chi tháng này, trả tháng sau), '
+                        'cộng các khoản chi cố định trả bằng thẻ chưa chi, theo ngày chi dự kiến (sau ngày chốt sao kê → kỳ sau). '
+                        'Chi bằng thẻ ghi nợ thẻ ngay khi lưu, không trừ Còn lại lúc mua — chỉ trừ khi tích "Đã thanh toán" ở đây.'
+                  : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ. Tích "Đã thanh toán" ghi trả kỳ vay và trừ Còn lại.',
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: InfoNote(
-                _card
-                    ? 'Kế hoạch = chi tiêu thực tế trên thẻ của kỳ sao kê đến hạn trả trong tháng (chi tháng này, trả tháng sau). '
-                          'Chi bằng thẻ không trừ Còn lại lúc mua — chỉ trừ khi tích "Đã thanh toán" ở đây.'
-                    : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ. Tích "Đã thanh toán" ghi trả kỳ vay và trừ Còn lại.',
-              ),
-            ),
-            SectionCard(
+            PlanSection(
               title: _card ? 'Thanh toán thẻ' : 'Trả vay',
               icon: _card ? Icons.credit_card_rounded : Icons.account_balance_rounded,
-              padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
-              trailing: Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Text(
-                  '${data['paid_count']}/${items.length}',
-                  style: TextStyle(fontWeight: FontWeight.w800, color: cs.primary),
-                ),
-              ),
-              child: items.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.only(right: 8, bottom: 8),
-                      child: Text(
-                        _card
-                            ? 'Không có kỳ thẻ nào đến hạn thanh toán trong tháng.'
-                            : 'Không có kỳ vay nào đến hạn trong tháng.',
-                        style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
-                      ),
-                    )
-                  : Column(children: [for (final i in items) _item(context, i, color)]),
+              color: color,
+              badge: items.isEmpty ? null : '${data['paid_count']}/${items.length}',
+              actual: items.isEmpty ? null : data['paid_total'],
+              planned: items.isEmpty ? null : planned,
+              empty: _card
+                  ? 'Không có kỳ thẻ nào đến hạn thanh toán trong tháng.'
+                  : 'Không có kỳ vay nào đến hạn trong tháng.',
+              children: [for (final i in items) _item(context, i)],
             ),
-            GroupHeader(
-              _card ? 'Thanh toán thẻ thêm' : 'Trả vay thêm',
-              trailing: Text(
-                money(extra['total'], symbol: false),
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: color),
+            if (extraItems.isNotEmpty)
+              PlanSection(
+                title: _card ? 'Thanh toán thẻ thêm' : 'Trả vay thêm',
+                icon: Icons.add_circle_outline_rounded,
+                color: color,
+                actual: extra['total'],
+                planned: 0,
+                children: [for (final e in extraItems) extraRow(context, e)],
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Card(
-                child: extraItems.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text(
-                          'Không có khoản nào ngoài kế hoạch trong tháng.',
-                          style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
-                        ),
-                      )
-                    : Column(
-                        children: [
-                          for (final e in extraItems)
-                            ListTile(
-                              dense: true,
-                              leading: IconBubble(kindIcon(kind), color: color, size: 34),
-                              title: Text(e['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
-                              subtitle: Text(dateVn(e['transaction_date'])),
-                              trailing: Text(
-                                money(e['amount'], symbol: false),
-                                style: const TextStyle(fontWeight: FontWeight.w800),
-                              ),
-                            ),
-                        ],
-                      ),
-              ),
-            ),
           ],
         );
       },
     );
   }
 
-  Widget _item(BuildContext context, dynamic i, Color color) {
+  Widget _item(BuildContext context, dynamic i) {
     final cs = Theme.of(context).colorScheme;
     final paid = i['paid'] == true;
     final outside = i['paid_outside'] == true;
     final overdue = !paid && DateTime.parse(i['due_date']).isBefore(DateUtils.dateOnly(DateTime.now()));
     return InkWell(
-      borderRadius: BorderRadius.circular(12),
       onTap: outside ? null : () => _toggle(context, i),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Checkbox(value: paid, onChanged: outside ? null : (_) => _toggle(context, i)),
+            PlanCheck(done: paid, overdue: overdue, onTap: outside ? null : () => _toggle(context, i)),
+            const SizedBox(width: 6),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _card ? i['name'] : '${i['name']} · kỳ ${i['period_no']}',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        decoration: paid ? TextDecoration.lineThrough : null,
-                        color: paid ? cs.onSurfaceVariant : null,
-                      ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _card ? i['name'] : '${i['name']} · kỳ ${i['period_no']}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      decoration: paid ? TextDecoration.lineThrough : null,
+                      color: paid ? cs.onSurfaceVariant : null,
                     ),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        IconText(
-                          overdue ? Icons.error_rounded : Icons.event_rounded,
-                          'Hạn ${dateVn(i['due_date'])}',
-                          size: 11,
-                          color: overdue ? AppColors.expense : null,
-                        ),
-                        if (_card)
-                          IconText(
-                            Icons.date_range_rounded,
-                            'Chi ${dateVn(i['period_start']).substring(0, 5)}–${dateVn(i['statement_date']).substring(0, 5)}'
+                  ),
+                  const SizedBox(height: 2),
+                  planMeta(context, [
+                    (
+                      overdue ? 'Quá hạn ${dateVn(i['due_date'])}' : 'Hạn ${dateVn(i['due_date'])}',
+                      overdue ? AppColors.expense : null,
+                    ),
+                    if (_card)
+                      (
+                        'Kỳ ${dateVn(i['period_start']).substring(0, 5)}–${dateVn(i['statement_date']).substring(0, 5)}'
                             '${i['estimated'] == true ? ' (tạm tính)' : ''}',
-                            size: 11,
-                          ),
-                        if (!_card)
-                          IconText(
-                            Icons.pie_chart_rounded,
-                            'Gốc ${moneyShort(i['principal'])} · Lãi ${moneyShort(i['interest'])}'
+                        null,
+                      ),
+                    if (_card && toNum(i['planned_pending']) > 0) ...[
+                      ('Đã quẹt ${moneyShort(i['spent'])}', null),
+                      (
+                        'KH chưa chi ${moneyShort(i['planned_pending'])}'
+                            ' (${List.from(i['planned_items'] ?? []).map((p) => p['name']).join(', ')})',
+                        AppColors.warning,
+                      ),
+                    ],
+                    if (!_card)
+                      (
+                        'Gốc ${moneyShort(i['principal'])} · Lãi ${moneyShort(i['interest'])}'
                             '${toNum(i['fee']) > 0 ? ' · Phí ${moneyShort(i['fee'])}' : ''}',
-                            size: 11,
-                          ),
-                        if (outside) const IconText(Icons.check_rounded, 'Đã trả ngoài kế hoạch', size: 11),
-                      ],
-                    ),
-                  ],
-                ),
+                        null,
+                      ),
+                    if (outside) ('Đã trả ngoài kế hoạch', AppColors.income),
+                  ]),
+                ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.only(top: 8, right: 8),
-              child: Text(
-                money(i['payment']?['amount'] ?? i['amount'], symbol: false),
-                style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
-              ),
+            const SizedBox(width: 8),
+            Text(
+              money(i['payment']?['amount'] ?? i['amount'], symbol: false),
+              style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
             ),
           ],
         ),
@@ -831,7 +630,6 @@ class _TargetTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
     final color = _colors[kind]!;
-    final label = recurringKindLabels[kind]!;
     final extraTitle = switch (kind) {
       'card' => 'Thanh toán thẻ thêm',
       'loan' => 'Trả vay thêm',
@@ -851,112 +649,24 @@ class _TargetTab extends StatelessWidget {
         final extra = data['extra'] ?? {'items': [], 'total': 0};
         final planned = toNum(data['planned_total']);
         final actual = toNum(data['paid_total']) + toNum(extra['total']);
-        final diff = actual - planned;
-        final cs = Theme.of(context).colorScheme;
-        Widget col(String k, String v, Color? c) => Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(k, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-              const SizedBox(height: 4),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  v,
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c),
-                ),
-              ),
-            ],
-          ),
-        );
         final items = List.from(extra['items']);
         return ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
-            if (acc != null) _AccumulationCard(acc, color: color),
             if (acc != null)
-              GroupHeader(
-                'Gửi tích lũy trong tháng',
-                trailing: Text(
-                  '${money(actual, symbol: false)} / ${money(planned, symbol: false)}',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: color),
-                ),
-              ),
-            if (acc == null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            col('Kế hoạch', money(planned, symbol: false), null),
-                            col('Thực tế', money(actual, symbol: false), color),
-                            col(
-                              'Chênh lệch',
-                              '${diff > 0 ? '+' : ''}${money(diff, symbol: false)}',
-                              diff == 0 ? null : (diff > 0 ? AppColors.income : AppColors.expense),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        LinearProgressIndicator(
-                          value: planned > 0 ? (actual / planned).clamp(0, 1).toDouble() : 0,
-                          minHeight: 10,
-                          color: color,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.repeat_rounded),
-                label: Text('Quản lý ${label.toLowerCase()} cố định'),
-                onPressed: () =>
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => RecurringScreen(kind: kind))),
-              ),
-            ),
+              _AccumulationCard(acc, color: color)
+            else
+              PlanSummary(planned: planned, actual: actual, color: color, mode: 'pay'),
             RecurringChecklist(data),
-            GroupHeader(
-              extraTitle,
-              trailing: Text(
-                money(extra['total'], symbol: false),
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: color),
+            if (items.isNotEmpty)
+              PlanSection(
+                title: extraTitle,
+                icon: Icons.add_circle_outline_rounded,
+                color: color,
+                actual: extra['total'],
+                planned: 0,
+                children: [for (final e in items) extraRow(context, e)],
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Card(
-                child: items.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text(
-                          'Không có khoản nào ngoài kế hoạch cố định trong tháng.',
-                          style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
-                        ),
-                      )
-                    : Column(
-                        children: [
-                          for (final e in items)
-                            ListTile(
-                              dense: true,
-                              leading: IconBubble(kindIcon(kind), color: color, size: 34),
-                              title: Text(e['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
-                              subtitle: Text(dateVn(e['transaction_date'])),
-                              trailing: Text(
-                                money(e['amount'], symbol: false),
-                                style: const TextStyle(fontWeight: FontWeight.w800),
-                              ),
-                            ),
-                        ],
-                      ),
-              ),
-            ),
           ],
         );
       },
@@ -964,7 +674,27 @@ class _TargetTab extends StatelessWidget {
   }
 }
 
-/// Tích lũy cuối tháng dạng bảng: Đầu tháng + Gửi thêm (± thay đổi giá trị) = Cuối tháng, theo Kế hoạch / Thực tế.
+/// Dòng khoản thực hiện thêm ngoài kế hoạch (thẻ, vay, tích lũy).
+Widget extraRow(BuildContext context, dynamic e) => Padding(
+  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+  child: Row(
+    children: [
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(e['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+            const SizedBox(height: 2),
+            planMeta(context, [(dateVn(e['transaction_date']), null)]),
+          ],
+        ),
+      ),
+      Text(money(e['amount'], symbol: false), style: const TextStyle(fontWeight: FontWeight.w800)),
+    ],
+  ),
+);
+
+/// Tích lũy: thẻ tổng (Thực tế / Kế hoạch cuối tháng) + chi tiết Đầu tháng + Gửi thêm ± Biến động = Cuối tháng.
 class _AccumulationCard extends StatelessWidget {
   const _AccumulationCard(this.a, {required this.color});
 
@@ -973,111 +703,78 @@ class _AccumulationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final diff = toNum(a['difference']);
-    final muted = TextStyle(fontSize: 12, color: cs.onSurfaceVariant);
-    TableRow row(String label, dynamic kh, dynamic tt, {bool bold = false, String? hint}) => TableRow(
-      decoration: bold
-          ? BoxDecoration(
-              border: Border(top: BorderSide(color: cs.outlineVariant)),
-            )
-          : null,
+    String? m(dynamic v) => v == null ? null : money(v, symbol: false);
+    final change = toNum(a['value_change_actual']);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600)),
-              if (hint != null) Text(hint, style: const TextStyle(fontSize: 10)),
-            ],
-          ),
+        PlanSummary(
+          planned: toNum(a['planned']),
+          actual: toNum(a['actual']),
+          color: color,
+          mode: 'income',
+          hint:
+              'Tích lũy cuối tháng (lũy kế). Kế hoạch = đầu tháng + gửi tích lũy cố định, hoặc số bạn sửa tay '
+              '(số sửa tay làm đầu tháng cho tháng sau). Thực tế = tổng giá trị tài sản tích lũy, trừ khi bạn nhập tay.',
         ),
-        for (final (v, c) in [(kh, null), (tt, color)])
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Text(
-              v == null ? '—' : money(v, symbol: false),
-              textAlign: TextAlign.right,
-              style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600, color: bold ? c : null),
+        PlanSection(
+          title: 'Chi tiết (TT / KH)',
+          icon: Icons.diamond_rounded,
+          color: color,
+          actions: [
+            IconButton(
+              tooltip: 'Sửa kế hoạch / thực tế',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.edit_rounded, size: 20),
+              onPressed: () => editAccumulation(context, a),
             ),
-          ),
+          ],
+          children: [
+            PlanLine(
+              'Đầu tháng',
+              m(a['opening_actual']) ?? '—',
+              secondary: m(a['opening_planned']),
+              hint: switch (a['opening_source']) {
+                'planned_input' => 'KH theo KH tháng trước đã sửa',
+                'actual' => 'KH theo thực tế tháng trước',
+                _ => 'KH theo KH tháng trước',
+              },
+            ),
+            PlanLine(
+              '+ Gửi thêm',
+              m(a['contributed_actual']) ?? '—',
+              secondary: m(a['saving_planned']),
+              hint: 'KH: gửi tích lũy cố định',
+            ),
+            PlanLine(
+              '± Biến động giá trị',
+              '${change > 0 ? '+' : ''}${money(change, symbol: false)}',
+              color: change == 0 ? null : (change > 0 ? AppColors.income : AppColors.expense),
+              hint: 'Lãi/lỗ, định giá lại, bán…',
+            ),
+            PlanLine(
+              '= Cuối tháng',
+              m(a['actual']) ?? '—',
+              secondary: m(a['planned']),
+              bold: true,
+              color: color,
+              hint: [
+                if (a['planned_input'] != null) 'KH sửa tay (tự tính ${moneyShort(a['computed'])})',
+                if (a['actual_input'] != null) 'TT nhập tay (tài sản ${moneyShort(a['assets_total'])})',
+              ].join(' · ').ifEmpty(null),
+            ),
+          ],
+        ),
       ],
-    );
-    return SectionCard(
-      title: 'Tích lũy cuối tháng',
-      icon: Icons.diamond_rounded,
-      trailing: IconButton(
-        tooltip: 'Sửa kế hoạch / thực tế',
-        icon: const Icon(Icons.edit_rounded, size: 20),
-        onPressed: () => editAccumulation(context, a),
-      ),
-      child: Column(
-        children: [
-          Table(
-            columnWidths: const {0: FlexColumnWidth(1.6), 1: FlexColumnWidth(1), 2: FlexColumnWidth(1)},
-            defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-            children: [
-              TableRow(
-                children: [
-                  const SizedBox(),
-                  Text('Kế hoạch', textAlign: TextAlign.right, style: muted),
-                  Text('Thực tế', textAlign: TextAlign.right, style: muted),
-                ],
-              ),
-              row(
-                'Đầu tháng',
-                a['opening_planned'],
-                a['opening_actual'],
-                hint: switch (a['opening_source']) {
-                  'planned_input' => 'KH: theo KH tháng trước đã sửa',
-                  'actual' => 'KH: theo thực tế tháng trước',
-                  _ => 'KH: theo KH tháng trước',
-                },
-              ),
-              row('+ Gửi thêm', a['saving_planned'], a['contributed_actual'], hint: 'KH: gửi tích lũy cố định'),
-              row('± Biến động giá trị', null, a['value_change_actual'], hint: 'Lãi/lỗ, định giá lại, bán…'),
-              row(
-                a['planned_input'] != null ? '= Cuối tháng (KH sửa tay)' : '= Cuối tháng',
-                a['planned'],
-                a['actual'],
-                bold: true,
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              if (a['planned_input'] != null)
-                Expanded(child: IconText(Icons.calculate_rounded, 'Tự tính ${money(a['computed'])}', size: 11))
-              else
-                const Spacer(),
-              Text('Chênh lệch ', style: muted),
-              Text(
-                '${diff > 0 ? '+' : ''}${money(diff, symbol: false)}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: diff == 0 ? null : (diff > 0 ? AppColors.income : AppColors.expense),
-                ),
-              ),
-            ],
-          ),
-          if (a['actual_input'] != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: IconText(
-                Icons.edit_note_rounded,
-                'Thực tế nhập tay (tài sản: ${money(a['assets_total'])})',
-                size: 11,
-              ),
-            ),
-        ],
-      ),
     );
   }
 }
 
-/// Còn lại: kế hoạch tự tính (đầu tháng + Thu KH − Chi KH); thực tế người dùng nhập.
+extension on String {
+  String? ifEmpty(String? other) => isEmpty ? other : this;
+}
+
+/// Còn lại: thẻ tổng (Thực tế / Kế hoạch) + cách tính kế hoạch + các mục thực tế do người dùng nhập.
 class _RemainingTab extends StatelessWidget {
   const _RemainingTab();
 
@@ -1092,90 +789,78 @@ class _RemainingTab extends StatelessWidget {
       builder: (context, data, reload) {
         final items = List.from(data[0]);
         final plan = data[1];
+        final actual = items.fold<double>(0, (a, i) => a + toNum(i['actual_amount']));
+        final cs = Theme.of(context).colorScheme;
+        String m(dynamic v) => money(v, symbol: false);
         return ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
-            SectionCard(
-              title: plan['planned_input'] != null ? 'Kế hoạch (đã sửa tay)' : 'Kế hoạch (tự tính)',
+            PlanSummary(
+              planned: toNum(plan['planned']),
+              actual: actual,
+              color: cs.primary,
+              mode: 'income',
+              hint:
+                  'Kế hoạch = đầu tháng + thu KH − chi KH − thanh toán thẻ − trả vay − gửi tích lũy (hoặc số bạn sửa tay). '
+                  'Thực tế do bạn nhập, lũy kế từ tháng trước — tháng chưa nhập lấy Còn lại cuối tháng trước.',
+            ),
+            PlanSection(
+              title: plan['planned_input'] != null ? 'Kế hoạch (sửa tay)' : 'Kế hoạch (tự tính)',
               icon: Icons.flag_rounded,
-              trailing: IconButton(
-                tooltip: 'Sửa kế hoạch cuối tháng',
-                icon: const Icon(Icons.edit_rounded, size: 20),
-                onPressed: () => editRemainingPlan(context, plan),
-              ),
-              child: Column(
-                children: [
-                  KV(
-                    switch (plan['opening_source']) {
-                      'actual' => 'Đầu tháng (thực tế tháng trước)',
-                      'planned_input' => 'Đầu tháng (KH tháng trước đã sửa)',
-                      _ => 'Đầu tháng (KH tháng trước)',
-                    },
-                    money(plan['opening']),
-                    icon: Icons.redo_rounded,
-                  ),
-                  KV('+ Thu kế hoạch', money(plan['income_planned']), color: AppColors.income),
-                  KV('− Chi kế hoạch', money(plan['expense_planned']), color: AppColors.expense),
-                  if (toNum(plan['expense_by_card']) > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: IconText(
-                        Icons.credit_card_rounded,
-                        'Không gồm ${money(plan['expense_by_card'])} chi bằng thẻ (trừ khi thanh toán thẻ)',
-                        size: 11,
-                      ),
-                    ),
-                  if (toNum(plan['card_planned']) > 0)
-                    KV('− Thanh toán thẻ', money(plan['card_planned']), color: AppColors.expense),
-                  if (toNum(plan['loan_planned']) > 0)
-                    KV('− Trả vay', money(plan['loan_planned']), color: AppColors.expense),
-                  if (toNum(plan['saving_planned']) > 0)
-                    KV('− Gửi tích lũy', money(plan['saving_planned']), color: AppColors.expense),
-                  const Divider(height: 16),
-                  if (plan['planned_input'] != null) ...[
-                    KV('Tự tính', money(plan['computed'])),
-                    KV('Còn lại kế hoạch (sửa tay)', money(plan['planned']), bold: true),
-                  ] else
-                    KV('Còn lại kế hoạch', money(plan['planned']), bold: true),
-                ],
-              ),
+              actions: [
+                IconButton(
+                  tooltip: 'Sửa kế hoạch cuối tháng',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.edit_rounded, size: 20),
+                  onPressed: () => editRemainingPlan(context, plan),
+                ),
+              ],
+              children: [
+                PlanLine(
+                  'Đầu tháng',
+                  m(plan['opening']),
+                  hint: switch (plan['opening_source']) {
+                    'actual' => 'Theo thực tế tháng trước',
+                    'planned_input' => 'Theo KH tháng trước đã sửa',
+                    _ => 'Theo KH tháng trước',
+                  },
+                ),
+                PlanLine('+ Thu', m(plan['income_planned']), color: AppColors.income),
+                PlanLine(
+                  '− Chi',
+                  m(plan['expense_planned']),
+                  color: AppColors.expense,
+                  hint: toNum(plan['expense_by_card']) > 0
+                      ? 'Không gồm ${moneyShort(plan['expense_by_card'])} chi bằng thẻ (trừ khi thanh toán thẻ)'
+                      : null,
+                ),
+                if (toNum(plan['card_planned']) > 0)
+                  PlanLine('− Thanh toán thẻ', m(plan['card_planned']), color: AppColors.expense),
+                if (toNum(plan['loan_planned']) > 0)
+                  PlanLine('− Trả vay', m(plan['loan_planned']), color: AppColors.expense),
+                if (toNum(plan['saving_planned']) > 0)
+                  PlanLine('− Gửi tích lũy', m(plan['saving_planned']), color: AppColors.expense),
+                PlanLine(
+                  '= Còn lại kế hoạch',
+                  m(plan['planned']),
+                  bold: true,
+                  color: cs.primary,
+                  hint: plan['planned_input'] != null ? 'Sửa tay (tự tính ${moneyShort(plan['computed'])})' : null,
+                ),
+              ],
             ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: InfoNote(
-                'Thực tế do bạn nhập, lũy kế từ tháng trước — tháng chưa nhập sẽ lấy Còn lại cuối tháng trước.',
+            PlanSection(
+              title: 'Thực tế',
+              icon: Icons.savings_rounded,
+              actual: actual,
+              planned: plan['planned'],
+              empty: 'Chưa có mục nào.',
+              footer: TextButton.icon(
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Thêm mục'),
+                onPressed: () => _add(context),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                children: [
-                  for (final i in items) ...[_item(context, i), const SizedBox(height: 10)],
-                ],
-              ),
-            ),
-            AddButton(
-              'Thêm mục',
-              onPressed: () async {
-                final ctrl = TextEditingController();
-                final name = await showDialog<String>(
-                  context: context,
-                  builder: (c) => AlertDialog(
-                    icon: const Icon(Icons.savings_rounded),
-                    title: const Text('Mục mới'),
-                    content: TextField(
-                      controller: ctrl,
-                      autofocus: true,
-                      decoration: const InputDecoration(labelText: 'Tên'),
-                    ),
-                    actions: [
-                      FilledButton(onPressed: () => Navigator.pop(c, ctrl.text.trim()), child: const Text('Thêm')),
-                    ],
-                  ),
-                );
-                if (name == null || name.isEmpty || !context.mounted) return;
-                await runAction(context, () => s.api.post(s.api.f('remaining-items'), {'name': name}));
-              },
+              children: [for (final i in items) _item(context, i)],
             ),
           ],
         );
@@ -1183,43 +868,67 @@ class _RemainingTab extends StatelessWidget {
     );
   }
 
+  Future<void> _add(BuildContext context) async {
+    final s = context.read<AppState>();
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.savings_rounded),
+        title: const Text('Mục mới'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Tên'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text.trim()), child: const Text('Thêm')),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty || !context.mounted) return;
+    await runAction(context, () => s.api.post(s.api.f('remaining-items'), {'name': name}));
+  }
+
   Widget _item(BuildContext context, dynamic i) {
     final a = i['actual_amount'];
     final color = colorFor(i['name']);
-    return Card(
-      child: InkWell(
-        onTap: () => _edit(context, i),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              IconBubble(Icons.savings_rounded, color: color, size: 44),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(i['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 4),
-                    if (i['actual_carried'] == true)
-                      const IconText(Icons.redo_rounded, 'Chuyển từ tháng trước', size: 11),
-                    if (toNum(i['paid_deducted']) > 0)
-                      IconText(
-                        Icons.check_circle_rounded,
-                        'Đã trừ ${moneyShort(i['paid_deducted'])} đã thanh toán',
-                        size: 11,
-                        color: AppColors.income,
-                      ),
-                    if (i['note'] != null) IconText(Icons.notes_rounded, i['note'], size: 12),
+    final cs = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: () => _edit(context, i),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 16, 10),
+        child: Row(
+          children: [
+            IconBubble(Icons.savings_rounded, color: color, size: 30),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(i['name'], style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                  if (i['actual_carried'] == true ||
+                      toNum(i['paid_deducted']) > 0 ||
+                      i['actual_amount'] == null ||
+                      i['note'] != null) ...[
+                    const SizedBox(height: 2),
+                    planMeta(context, [
+                      if (a == null) ('Chưa nhập', cs.outline),
+                      if (i['actual_carried'] == true) ('Chuyển từ tháng trước', null),
+                      if (toNum(i['paid_deducted']) > 0)
+                        ('Đã trừ ${moneyShort(i['paid_deducted'])} đã thanh toán', AppColors.income),
+                      if (i['note'] != null) (i['note'], null),
+                    ]),
                   ],
-                ),
+                ],
               ),
-              Text(
-                a == null ? '—' : money(a),
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: a == null ? null : color),
-              ),
-            ],
-          ),
+            ),
+            Text(
+              a == null ? '—' : money(a, symbol: false),
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: a == null ? cs.outline : null),
+            ),
+          ],
         ),
       ),
     );

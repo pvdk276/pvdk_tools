@@ -41,7 +41,11 @@ class PlanObligationService
                 $payment = CreditCardPayment::where('credit_card_id', $card->id)->whereNull('recurring_expense_id')
                     ->whereDate('recurring_period', $key)->where('status', 'confirmed')->first();
                 $paidOutside = $statement && (float) $statement->paid_amount + 0.001 >= (float) $statement->statement_amount && ! $payment;
-                if ($amount <= 0 && ! $payment) {
+                // Khoản kế hoạch trả bằng thẻ này, chưa chi thực tế, dự kiến chi trong kỳ (chưa có sao kê chốt).
+                $pending = $statement ? [] : $this->plannedCardCharges($family, $card, $prevClose, $close);
+                $pendingTotal = round(array_sum(array_column($pending, 'amount')), 2);
+                $spent = round(max(0, $amount), 2);
+                if ($spent + $pendingTotal <= 0 && ! $payment) {
                     continue;
                 }
                 $items[] = [
@@ -50,7 +54,10 @@ class PlanObligationService
                     'period_start' => $prevClose->addDay()->toDateString(),
                     'statement_date' => $close->toDateString(),
                     'due_date' => $card->dueDateFor($close)->toDateString(),
-                    'amount' => round(max(0, $amount), 2),
+                    'amount' => round($spent + $pendingTotal, 2),
+                    'spent' => $spent, // chi tiêu thực tế trên thẻ trong kỳ
+                    'planned_pending' => $pendingTotal, // khoản kế hoạch chưa chi, dự kiến rơi vào kỳ này
+                    'planned_items' => $pending,
                     'estimated' => $statement === null,
                     'statement_id' => $statement?->id,
                     'paid' => $payment !== null || $paidOutside,
@@ -66,6 +73,52 @@ class PlanObligationService
                 'transaction_date' => $p->payment_date->toDateString()]);
 
         return $this->summary('card', $items, $extra);
+    }
+
+    /** @var array<string, array> */
+    private array $periodItemsCache = [];
+
+    /**
+     * Khoản chi cố định trả bằng thẻ [card], chưa ghi nhận thực tế, có ngày chi dự kiến trong kỳ sao kê (prevClose, close].
+     * Ngày chi dự kiến = ngày chi kế hoạch; đã quá ngày mà chưa chi → tính từ hôm nay (rơi vào kỳ đang mở).
+     * Đã ghi nhận thực tế thì nợ thẻ theo ngày chi thật (chi sau ngày chốt → kỳ sau), không tính ở đây.
+     */
+    private function plannedCardCharges(Family $family, CreditCard $card, CarbonImmutable $prevClose, CarbonImmutable $close): array
+    {
+        $today = CarbonImmutable::today();
+        if ($close->lessThan($today)) {
+            return []; // kỳ đã chốt
+        }
+        $from = $prevClose->addDay();
+        // Các tháng (kỳ gia đình) giao với kỳ sao kê.
+        $periods = [];
+        foreach ([...range(0, (int) $from->diffInDays($close), 7), (int) $from->diffInDays($close)] as $offset) {
+            $p = $family->periodOf($from->addDays($offset));
+            $periods[implode('-', $p)] = $p;
+        }
+        $out = [];
+        foreach ($periods as $cacheKey => [$y, $m]) {
+            $this->periodItemsCache[$family->id.':'.$cacheKey] ??= app(RecurringExpenseService::class)
+                ->forPeriod($family, $y, $m, 'expense')['items']->all();
+            foreach ($this->periodItemsCache[$family->id.':'.$cacheKey] as $i) {
+                if ($i['payment_method'] !== 'credit_card' || (int) $i['credit_card_id'] !== $card->id
+                    || $i['is_skipped'] || $i['entered']) {
+                    continue;
+                }
+                $due = CarbonImmutable::parse($i['due_date']);
+                $expected = $due->lessThan($today) ? $today : $due;
+                if ($expected->greaterThan($prevClose) && $expected->lessThanOrEqualTo($close)) {
+                    $out[$i['id'].':'.$cacheKey] = [
+                        'recurring_expense_id' => $i['id'],
+                        'name' => $i['name'],
+                        'amount' => round((float) $i['amount'], 2),
+                        'due_date' => $i['due_date'],
+                    ];
+                }
+            }
+        }
+
+        return array_values($out);
     }
 
     /** Các ngày chốt sao kê có hạn thanh toán nằm trong [start, end]. */

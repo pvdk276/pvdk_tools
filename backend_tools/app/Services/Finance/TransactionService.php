@@ -49,8 +49,11 @@ class TransactionService
             if ($tx->status === 'confirmed') {
                 if ($tx->kind !== 'expense') {
                     $this->post($tx);
-                } elseif ($pay) {
-                    $this->pay($tx, $deductAccount, $deductRemaining);
+                } else {
+                    $this->syncCardCharge($tx); // chi bằng thẻ: ghi nợ thẻ ngay khi lưu
+                    if ($pay) {
+                        $this->pay($tx, $deductAccount, $deductRemaining);
+                    }
                 }
             }
 
@@ -72,9 +75,15 @@ class TransactionService
 
         return DB::transaction(function () use ($tx, $deductAccount, $deductRemaining) {
             $family = Family::findOrFail($tx->family_id);
-            $deductAccount = $deductAccount && ($tx->payment_method === 'credit_card' || $tx->financial_account_id);
-            if ($deductAccount) {
-                $this->post($tx);
+            if ($tx->payment_method === 'credit_card') {
+                // Nợ thẻ đã ghi khi lưu; tích thanh toán chỉ xác nhận (trừ Còn lại khi thanh toán thẻ).
+                $this->syncCardCharge($tx);
+                $deductAccount = true;
+            } else {
+                $deductAccount = $deductAccount && $tx->financial_account_id;
+                if ($deductAccount) {
+                    $this->post($tx);
+                }
             }
             $tx->update([
                 'paid_at' => now(),
@@ -96,8 +105,7 @@ class TransactionService
         }
 
         return DB::transaction(function () use ($tx) {
-            $this->ledger->voidFor($tx);
-            $tx->cardEntries()->whereNull('voided_at')->update(['voided_at' => now()]);
+            $this->ledger->voidFor($tx); // chi bằng thẻ: nợ thẻ vẫn giữ (đã quẹt thẻ)
             $tx->update(['paid_at' => null, 'paid_deduct_account' => false, 'paid_remaining_item_id' => null]);
 
             return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
@@ -153,7 +161,12 @@ class TransactionService
         if ($unpaidExpense) {
             $normalized['confirmed_at'] = $tx->confirmed_at;
         }
-        $tx->update($normalized);
+        DB::transaction(function () use ($tx, $normalized, $unpaidExpense) {
+            $tx->update($normalized);
+            if ($unpaidExpense) {
+                $this->syncCardCharge($tx->fresh()); // đổi số tiền/ngày/thẻ/phương thức → nợ thẻ khớp lại
+            }
+        });
 
         return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
     }
@@ -168,6 +181,8 @@ class TransactionService
             $tx->update(['status' => 'confirmed', 'confirmed_at' => now()]);
             if ($tx->kind !== 'expense') {
                 $this->post($tx); // khoản chi: chỉ lưu, chờ tích "Đã thanh toán"
+            } else {
+                $this->syncCardCharge($tx);
             }
 
             return $tx->fresh();
@@ -225,6 +240,30 @@ class TransactionService
     {
         $this->ledger->post($tx->account, -$amount, $date, 'transfer_out', $tx, $tx->description);
         $this->ledger->post($tx->toAccount, $amount, $date, 'transfer_in', $tx, $tx->description);
+    }
+
+    /**
+     * Chi bằng thẻ tín dụng: nợ thẻ ghi ngay khi lưu khoản chi (đã quẹt thẻ), không chờ tích "Đã thanh toán".
+     * Gọi lại khi sửa: khớp số tiền/ngày/thẻ; đổi sang phương thức khác → huỷ nợ thẻ.
+     */
+    private function syncCardCharge(Transaction $tx): void
+    {
+        $active = $tx->cardEntries()->whereNull('voided_at')->get();
+        $want = $tx->status === 'confirmed' && $tx->kind === 'expense'
+            && $tx->payment_method === 'credit_card' && $tx->credit_card_id;
+        if ($want && $active->count() === 1) {
+            $e = $active->first();
+            if ((int) $e->credit_card_id === (int) $tx->credit_card_id && abs((float) $e->amount - (float) $tx->amount) < 0.005
+                && $e->entry_date->toDateString() === $tx->transaction_date->toDateString()) {
+                return;
+            }
+        }
+        if ($active->isNotEmpty()) {
+            $tx->cardEntries()->whereNull('voided_at')->update(['voided_at' => now()]);
+        }
+        if ($want) {
+            $this->postCardCharge($tx, (float) $tx->amount, $tx->transaction_date->toDateString());
+        }
     }
 
     private function postCardCharge(Transaction $tx, float $amount, string $date): void

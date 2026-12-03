@@ -740,10 +740,7 @@ class TransactionDetailScreen extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (tx['payment_method'] == 'credit_card' &&
-                  kind == 'expense' &&
-                  isPaid(tx) &&
-                  tx['paid_deduct_account'] == true)
+              if (tx['payment_method'] == 'credit_card' && kind == 'expense' && tx['status'] == 'confirmed')
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16),
                   child: InfoNote('Dư nợ thẻ tăng; tiền tài khoản chưa bị trừ cho đến khi thanh toán thẻ.'),

@@ -249,58 +249,31 @@ class RecurringChecklist extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = List.from(data['items']);
     final active = items.where((r) => r['is_skipped'] != true).length;
-    final cs = Theme.of(context).colorScheme;
-    return SectionCard(
+    return PlanSection(
       title: '${recurringKindLabels[_kind]} cố định',
       icon: Icons.repeat_rounded,
-      padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '${data['paid_count']}/$active',
-            style: TextStyle(fontWeight: FontWeight.w800, color: cs.primary),
+      badge: items.isEmpty ? null : '${data['paid_count']}/$active',
+      actual: items.isEmpty ? null : data['paid_total'],
+      planned: items.isEmpty ? null : data['planned_total'],
+      actions: [
+        IconButton(
+          tooltip: 'Quản lý ${recurringKindLabels[_kind]!.toLowerCase()} cố định',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.settings_rounded, size: 20),
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => RecurringScreen(kind: data['kind'] ?? 'expense')),
           ),
-          IconButton(
-            tooltip: 'Quản lý ${recurringKindLabels[_kind]!.toLowerCase()} cố định',
-            icon: const Icon(Icons.settings_rounded, size: 20),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => RecurringScreen(kind: data['kind'] ?? 'expense')),
-            ),
-          ),
-        ],
-      ),
-      child: items.isEmpty
-          ? Padding(
-              padding: const EdgeInsets.only(right: 8, bottom: 8),
-              child: Text(switch (_kind) {
-                'income' => 'Chưa có. Bấm ⚙ để thêm khoản thu hàng tháng (vd Lương).',
-                'card' => 'Chưa có. Bấm ⚙ để thêm khoản thanh toán thẻ hàng tháng.',
-                'loan' => 'Chưa có. Bấm ⚙ để thêm khoản trả vay hàng tháng.',
-                'saving' => 'Chưa có. Bấm ⚙ để thêm khoản gửi tích lũy hàng tháng.',
-                _ => 'Chưa có. Khi thêm khoản chi, tích "Chi cố định hàng tháng" hoặc bấm ⚙ để thêm.',
-              }, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
-            )
-          : Column(
-              children: [
-                for (final r in items) _item(context, r),
-                const Divider(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(0, 4, 8, 4),
-                  child: Row(
-                    children: [
-                      Expanded(child: IconText(Icons.flag_rounded, 'Kế hoạch ${money(data['planned_total'])}')),
-                      IconText(
-                        Icons.check_circle_rounded,
-                        '${_doneLabel(_kind)} ${money(data['paid_total'])}',
-                        color: AppColors.income,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+        ),
+      ],
+      empty: switch (_kind) {
+        'income' => 'Chưa có. Bấm ⚙ để thêm khoản thu hàng tháng (vd Lương).',
+        'card' => 'Chưa có. Bấm ⚙ để thêm khoản thanh toán thẻ hàng tháng.',
+        'loan' => 'Chưa có. Bấm ⚙ để thêm khoản trả vay hàng tháng.',
+        'saving' => 'Chưa có. Bấm ⚙ để thêm khoản gửi tích lũy hàng tháng.',
+        _ => 'Chưa có. Khi thêm khoản chi, tích "Chi cố định hàng tháng" hoặc bấm ⚙ để thêm.',
+      },
+      children: [for (final r in items) _item(context, r)],
     );
   }
 
@@ -309,73 +282,73 @@ class RecurringChecklist extends StatelessWidget {
     final skipped = r['is_skipped'] == true;
     final dim = paid || skipped;
     final cs = Theme.of(context).colorScheme;
-    final cat = r['category']?['name'];
     final overdue = !dim && DateTime.parse(r['due_date']).isBefore(DateUtils.dateOnly(DateTime.now()));
+    final s = context.read<AppState>();
+    final term = r['end_period'] != null ? _termLabel(r, DateTime(s.year, s.monthNo)) : null;
     return InkWell(
-      borderRadius: BorderRadius.circular(12),
       onTap: skipped ? () => _setSkipped(context, r, false) : () => _toggle(context, r),
       onLongPress: () => _editMonth(context, r, data['is_past'] == true),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.fromLTRB(8, 8, 0, 8),
         child: Row(
           children: [
-            Checkbox(value: paid, onChanged: skipped ? null : (_) => _toggle(context, r)),
-            IconBubble(categoryIcon(cat), color: dim ? cs.outline : colorFor(cat), size: 34),
-            const SizedBox(width: 10),
+            PlanCheck(
+              done: paid,
+              skipped: skipped,
+              overdue: overdue,
+              onTap: skipped ? null : () => _toggle(context, r),
+            ),
+            const SizedBox(width: 6),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     r['name'],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
+                      fontSize: 14,
                       decoration: dim ? TextDecoration.lineThrough : null,
                       color: dim ? cs.onSurfaceVariant : null,
                     ),
                   ),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      IconText(
-                        overdue ? Icons.error_rounded : Icons.event_rounded,
-                        'Ngày ${dateVn(r['due_date']).substring(0, 5)}',
-                        size: 11,
-                        color: overdue ? AppColors.expense : null,
-                      ),
-                      if ((r['entries_count'] ?? 0) > 1)
-                        IconText(Icons.account_tree_rounded, '${r['entries_count']} giao dịch', size: 11),
-                      if (!paid && r['entered'] == true)
-                        IconText(
-                          Icons.pending_actions_rounded,
-                          _income ? 'Đã ghi nhận, chưa nhận' : 'Đã ghi nhận, chưa thanh toán',
-                          size: 11,
-                          color: AppColors.warning,
-                        ),
-                      if (_targetName(r) != null) IconText(kindIcon(r['kind']), _targetName(r)!, size: 11),
-                      if (skipped) const IconText(Icons.block_rounded, 'Bỏ tháng này', size: 11),
-                      if (r['end_period'] != null)
-                        IconText(
-                          Icons.hourglass_bottom_rounded,
-                          _termLabel(r, DateTime(context.read<AppState>().year, context.read<AppState>().monthNo))!,
-                          size: 11,
-                        ),
-                      if (!skipped && r['is_custom'] == true)
-                        IconText(Icons.edit_note_rounded, 'Sửa riêng tháng này', size: 11, color: cs.primary),
-                    ],
-                  ),
+                  const SizedBox(height: 2),
+                  planMeta(context, [
+                    (
+                      overdue
+                          ? 'Quá hạn ${dateVn(r['due_date']).substring(0, 5)}'
+                          : 'Ngày ${dateVn(r['due_date']).substring(0, 5)}',
+                      overdue ? AppColors.expense : null,
+                    ),
+                    if (skipped) ('Bỏ qua tháng này', cs.outline),
+                    if (!paid && !skipped && r['entered'] == true)
+                      (_income ? 'Đã ghi nhận, chưa nhận' : 'Đã ghi nhận, chưa trả', AppColors.warning),
+                    if ((r['entries_count'] ?? 0) > 1) ('${r['entries_count']} giao dịch', null),
+                    if (_targetName(r) != null) (_targetName(r)!, null),
+                    if (!skipped && r['is_custom'] == true) ('Sửa riêng', cs.primary),
+                    if (term != null) (term, null),
+                  ]),
                 ],
               ),
             ),
-            PlanActualAmounts(
-              planned: r['amount'],
-              actual: r['entered'] == true ? r['actual'] : null,
-              done: paid,
-              expense: !_income,
-            ),
+            const SizedBox(width: 8),
+            if (skipped)
+              Text(
+                money(r['amount'], symbol: false),
+                style: TextStyle(color: cs.outline, decoration: TextDecoration.lineThrough),
+              )
+            else
+              PlanActualAmounts(
+                planned: r['amount'],
+                actual: r['entered'] == true ? r['actual'] : null,
+                done: paid,
+                expense: !_income,
+              ),
             PopupMenuButton<String>(
               tooltip: 'Tuỳ chọn tháng này',
-              icon: const Icon(Icons.more_vert_rounded, size: 20),
+              icon: Icon(Icons.more_vert_rounded, size: 20, color: cs.onSurfaceVariant),
               padding: EdgeInsets.zero,
               onSelected: (v) => switch (v) {
                 'skip' => _setSkipped(context, r, true),
@@ -1293,6 +1266,333 @@ class PlanActualAmounts extends StatelessWidget {
           color: a == null ? cs.outline : (over ? AppColors.expense : (done ? AppColors.income : null)),
         ),
       ],
+    );
+  }
+}
+
+/// Thẻ tổng của tab kế hoạch: Thực tế / Kế hoạch, thanh tiến độ và trạng thái.
+/// [mode]: expense (vượt là xấu) | income (thiếu là xấu) | pay (thẻ, vay, tích lũy: còn phải trả).
+class PlanSummary extends StatelessWidget {
+  const PlanSummary({
+    super.key,
+    required this.planned,
+    required this.actual,
+    required this.color,
+    this.mode = 'expense',
+    this.hint,
+  });
+
+  final double planned;
+  final double actual;
+  final Color color;
+  final String mode;
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final ratio = planned > 0 ? actual / planned : (actual > 0 ? 1.0 : 0.0);
+    final diff = actual - planned;
+    final (String status, Color statusColor) = switch (mode) {
+      'income' =>
+        diff >= 0
+            ? (diff > 0.5 ? 'Vượt KH ${moneyShort(diff)}' : 'Đạt kế hoạch', AppColors.income)
+            : ('Còn thiếu ${moneyShort(-diff)}', AppColors.warning),
+      'pay' =>
+        diff >= -0.5
+            ? (diff > 0.5 ? 'Thêm ${moneyShort(diff)}' : (planned > 0 ? 'Hoàn tất' : 'Không có'), AppColors.income)
+            : ('Còn ${moneyShort(-diff)}', AppColors.warning),
+      _ =>
+        diff > 0.5 ? ('Vượt ${moneyShort(diff)}', AppColors.expense) : ('Còn ${moneyShort(-diff)}', AppColors.income),
+    };
+    final barColor = mode == 'expense' && diff > 0.5 ? AppColors.expense : color;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text('Thực tế / Kế hoạch', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                  const Spacer(),
+                  if (hint != null) HintButton('Kế hoạch', hint!),
+                ],
+              ),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: money(actual, symbol: false),
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w800,
+                          color: barColor,
+                          letterSpacing: -.5,
+                        ),
+                      ),
+                      TextSpan(
+                        text: '  /  ${money(planned, symbol: false)}',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: ratio.clamp(0, 1).toDouble(),
+                  minHeight: 8,
+                  color: barColor,
+                  backgroundColor: barColor.withValues(alpha: .12),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Text(
+                    planned > 0 ? '${(ratio * 100).round()}% kế hoạch' : 'Chưa có kế hoạch',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                  const Spacer(),
+                  StatusPill(status, statusColor),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Nhãn trạng thái nhỏ có nền màu nhạt.
+class StatusPill extends StatelessWidget {
+  const StatusPill(this.text, this.color, {super.key});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)),
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
+    ),
+  );
+}
+
+/// Khối danh sách kế hoạch: tiêu đề gọn (biểu tượng, tên, đếm, TT / KH, nút) + các dòng trong một thẻ.
+class PlanSection extends StatelessWidget {
+  const PlanSection({
+    super.key,
+    required this.title,
+    required this.icon,
+    required this.children,
+    this.color,
+    this.badge,
+    this.actual,
+    this.planned,
+    this.actions = const [],
+    this.empty,
+    this.footer,
+  });
+
+  final String title;
+  final IconData icon;
+  final Color? color;
+  final String? badge;
+  final dynamic actual;
+  final dynamic planned;
+  final List<Widget> actions;
+  final List<Widget> children;
+  final String? empty;
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final c = color ?? cs.primary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(20, 14, actions.isEmpty ? 20 : 8, 4),
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: c),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                ),
+              ),
+              if (badge != null) ...[const SizedBox(width: 6), StatusPill(badge!, c)],
+              const Spacer(),
+              if (planned != null)
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: money(actual, symbol: false),
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                      ),
+                      TextSpan(
+                        text: ' / ${money(planned, symbol: false)}',
+                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              for (final a in actions) a,
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Card(
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (children.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(empty ?? '', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+                  ),
+                for (var i = 0; i < children.length; i++) ...[
+                  if (i > 0) Divider(height: 1, indent: 52, color: cs.outlineVariant.withValues(alpha: .5)),
+                  children[i],
+                ],
+                ?footer,
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Nút tròn tích hoàn tất: xanh khi xong, gạch khi bỏ qua, viền đỏ khi quá hạn.
+class PlanCheck extends StatelessWidget {
+  const PlanCheck({super.key, required this.done, this.skipped = false, this.overdue = false, this.onTap});
+
+  final bool done;
+  final bool skipped;
+  final bool overdue;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return InkResponse(
+      radius: 22,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(6),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: done ? AppColors.income : Colors.transparent,
+            border: done ? null : Border.all(width: 2, color: overdue ? AppColors.expense : cs.outlineVariant),
+          ),
+          child: done
+              ? const Icon(Icons.check_rounded, size: 16, color: Colors.white)
+              : (skipped ? Icon(Icons.remove_rounded, size: 14, color: cs.outline) : null),
+        ),
+      ),
+    );
+  }
+}
+
+/// Dòng thông tin phụ: các phần ngăn bởi " · ", phần có màu được tô riêng.
+Widget planMeta(BuildContext context, List<(String, Color?)> parts) {
+  final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+  final spans = <InlineSpan>[];
+  for (final (text, color) in parts) {
+    if (spans.isNotEmpty) spans.add(const TextSpan(text: ' · '));
+    spans.add(
+      TextSpan(
+        text: text,
+        style: color == null ? null : TextStyle(color: color, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+  return Text.rich(
+    TextSpan(children: spans),
+    maxLines: 2,
+    overflow: TextOverflow.ellipsis,
+    style: TextStyle(fontSize: 11.5, color: muted),
+  );
+}
+
+/// Dòng chi tiết trong khối kế hoạch: nhãn (+ chú thích) bên trái, giá trị (/ giá trị phụ) bên phải.
+class PlanLine extends StatelessWidget {
+  const PlanLine(this.label, this.value, {super.key, this.hint, this.secondary, this.color, this.bold = false});
+
+  final String label;
+  final String value;
+  final String? hint;
+  final String? secondary;
+  final Color? color;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      color: bold ? cs.primary.withValues(alpha: .05) : null,
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600, fontSize: 14)),
+                if (hint != null) ...[
+                  const SizedBox(height: 2),
+                  planMeta(context, [(hint!, null)]),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: value,
+                  style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w700, color: color),
+                ),
+                if (secondary != null)
+                  TextSpan(
+                    text: ' / $secondary',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+              ],
+            ),
+            style: TextStyle(fontSize: bold ? 15 : 13),
+          ),
+        ],
+      ),
     );
   }
 }

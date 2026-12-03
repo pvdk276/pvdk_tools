@@ -43,8 +43,14 @@ Future<bool?> askPaid(
                   ),
                 ...?fields?.call(set),
                 const SizedBox(height: 10),
-                const Text('Trừ số tiền này trực tiếp vào số tiền còn lại thực tế?', textAlign: TextAlign.center),
-                if (source != null && source.isNotEmpty)
+                if (isCard)
+                  InfoNote(
+                    'Đã ghi nợ thẻ${source != null && source.isNotEmpty ? ' $source' : ''} khi lưu khoản chi. '
+                    'Còn lại thực tế trừ khi thanh toán thẻ (tab Thẻ).',
+                  )
+                else
+                  const Text('Trừ số tiền này trực tiếp vào số tiền còn lại thực tế?', textAlign: TextAlign.center),
+                if (source != null && source.isNotEmpty && !isCard)
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     secondary: Icon(isCard ? Icons.credit_card_rounded : Icons.account_balance_wallet_rounded),
@@ -112,8 +118,10 @@ Future<void> togglePaid(BuildContext context, dynamic tx, {VoidCallback? done}) 
     final ok = await confirm(
       context,
       'Bỏ đánh dấu đã thanh toán?',
-      'Hoàn lại Còn lại thực tế${tx['paid_deduct_account'] == true ? ' và số dư tài khoản/dư nợ thẻ' : ''}. '
-          'Khoản chi vẫn được lưu.',
+      tx['payment_method'] == 'credit_card'
+          ? 'Khoản chi và nợ thẻ vẫn giữ (đã quẹt thẻ); chỉ bỏ trạng thái đã thanh toán.'
+          : 'Hoàn lại Còn lại thực tế${tx['paid_deduct_account'] == true ? ' và số dư tài khoản' : ''}. '
+                'Khoản chi vẫn được lưu.',
       ok: 'Bỏ đánh dấu',
     );
     if (!ok || !context.mounted) return;

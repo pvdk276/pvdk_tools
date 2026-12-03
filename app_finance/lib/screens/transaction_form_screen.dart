@@ -426,9 +426,25 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         for (final i in items)
           DropdownMenuItem<int>(
             value: i['id'] as int,
-            child: Text(
-              i['amount'] != null ? '${i['name']} · ${money(i['amount'])}' : '${i['name']}',
-              overflow: TextOverflow.ellipsis,
+            child: Row(
+              children: [
+                if (i['payment_method'] == 'credit_card')
+                  const Padding(
+                    padding: EdgeInsets.only(right: 6),
+                    child: Icon(Icons.credit_card_rounded, size: 16, color: Color(0xFFF59E0B)),
+                  ),
+                Expanded(
+                  child: Text(
+                    [
+                      i['name'],
+                      if (i['amount'] != null) money(i['amount']),
+                      if (i['payment_method'] == 'credit_card' && i['credit_card'] != null)
+                        i['credit_card']['card_name'],
+                    ].join(' · '),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
           ),
       ],
@@ -439,6 +455,12 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         if (p == null) return;
         if (p['category_id'] != null && !_locked) _categoryId = p['category_id'];
         if (_desc.text.trim().isEmpty) _desc.text = p['name'] ?? '';
+        // Theo cách trả của khoản cố định: thẻ tín dụng → ghi nợ vào đúng thẻ đó.
+        if (!_locked && _kind == 'expense' && p['payment_method'] != null) {
+          _method = p['payment_method'];
+          if (p['credit_card_id'] != null) _cardId = p['credit_card_id'];
+          if (p['financial_account_id'] != null) _accountId = p['financial_account_id'];
+        }
       }),
     );
   }
