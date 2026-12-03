@@ -1,0 +1,210 @@
+<?php
+
+namespace App\Services\Finance;
+
+use App\Models\Finance\CreditCard;
+use App\Models\Finance\CreditCardPayment;
+use App\Models\Finance\Family;
+use App\Models\Finance\Liability;
+use App\Models\Finance\LiabilityPayment;
+use App\Models\Finance\LiabilitySchedule;
+use App\Models\Finance\RecurringExpense;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Kế hoạch Thẻ và Vay của tháng, tự tính (không nhập tay):
+ *  - Thẻ: chi tiêu thực tế của kỳ sao kê có hạn thanh toán rơi vào tháng (chi tháng này, trả tháng sau theo ngày thanh toán thẻ).
+ *    Đã có sao kê → số sao kê; chưa có → tổng giao dịch thẻ trong kỳ (tạm tính).
+ *  - Vay: gốc + lãi (+ phí) của các kỳ trong lịch trả nợ có ngày đến hạn trong tháng.
+ * Tích "Đã thanh toán" ghi giao dịch thật (thanh toán thẻ / trả kỳ vay), gắn recurring_period = tháng;
+ * khi đó mới trừ vào Còn lại thực tế.
+ */
+class PlanObligationService
+{
+    public function __construct(private CreditCardService $cards, private LoanService $loans) {}
+
+    public function cards(Family $family, int $year, int $month): array
+    {
+        [$start, $end] = $family->periodRange($year, $month);
+        $key = RecurringExpense::periodKey($year, $month);
+        $items = [];
+        foreach ($family->creditCards()->get() as $card) {
+            foreach ($this->cyclesDueIn($card, $start, $end) as $close) {
+                $prevClose = $card->previousStatementDate($close);
+                $statement = $card->statements()->whereDate('statement_date', $close)->first();
+                $amount = $statement
+                    ? (float) $statement->statement_amount
+                    : (float) $card->entries()->whereNull('voided_at')->where('entry_type', '!=', 'payment')
+                        ->whereDate('entry_date', '>', $prevClose)->whereDate('entry_date', '<=', $close)->sum('amount');
+                $payment = CreditCardPayment::where('credit_card_id', $card->id)->whereNull('recurring_expense_id')
+                    ->whereDate('recurring_period', $key)->where('status', 'confirmed')->first();
+                $paidOutside = $statement && (float) $statement->paid_amount + 0.001 >= (float) $statement->statement_amount && ! $payment;
+                if ($amount <= 0 && ! $payment) {
+                    continue;
+                }
+                $items[] = [
+                    'credit_card_id' => $card->id,
+                    'name' => $card->card_name,
+                    'period_start' => $prevClose->addDay()->toDateString(),
+                    'statement_date' => $close->toDateString(),
+                    'due_date' => $card->dueDateFor($close)->toDateString(),
+                    'amount' => round(max(0, $amount), 2),
+                    'estimated' => $statement === null,
+                    'statement_id' => $statement?->id,
+                    'paid' => $payment !== null || $paidOutside,
+                    'paid_outside' => $paidOutside,
+                    'payment' => $payment ? ['id' => $payment->id, 'amount' => (float) $payment->amount,
+                        'transaction_date' => $payment->payment_date->toDateString()] : null,
+                ];
+            }
+        }
+        $extra = CreditCardPayment::with('card:id,card_name')->where('family_id', $family->id)->where('status', 'confirmed')
+            ->whereNull('recurring_period')->whereBetween('payment_date', [$start->toDateString(), $end->toDateString()])->get()
+            ->map(fn ($p) => ['name' => 'Thanh toán '.$p->card?->card_name, 'amount' => (float) $p->amount,
+                'transaction_date' => $p->payment_date->toDateString()]);
+
+        return $this->summary('card', $items, $extra);
+    }
+
+    /** Các ngày chốt sao kê có hạn thanh toán nằm trong [start, end]. */
+    private function cyclesDueIn(CreditCard $card, CarbonImmutable $start, CarbonImmutable $end): array
+    {
+        $out = [];
+        for ($i = 3; $i >= 0; $i--) {
+            $m = $start->startOfMonth()->subMonths($i);
+            $close = $card->statementDateIn($m->year, $m->month);
+            $due = $card->dueDateFor($close);
+            if ($due->betweenIncluded($start, $end)) {
+                $out[] = $close;
+            }
+        }
+
+        return $out;
+    }
+
+    public function loans(Family $family, int $year, int $month): array
+    {
+        [$start, $end] = $family->periodRange($year, $month);
+        $key = RecurringExpense::periodKey($year, $month);
+        $items = [];
+        foreach ($family->liabilities()->whereIn('status', ['active', 'paused', 'settled'])->with('appliedVersion')->get() as $loan) {
+            if (! $loan->appliedVersion) {
+                continue;
+            }
+            $rows = LiabilitySchedule::where('schedule_version_id', $loan->appliedVersion->id)
+                ->whereBetween('due_date', [$start->toDateString(), $end->toDateString()])->orderBy('period_no')->get();
+            foreach ($rows as $row) {
+                $payment = LiabilityPayment::where('liability_schedule_id', $row->id)->whereDate('recurring_period', $key)
+                    ->where('status', 'confirmed')->first();
+                $items[] = [
+                    'liability_id' => $loan->id,
+                    'schedule_id' => $row->id,
+                    'name' => $loan->name,
+                    'period_no' => $row->period_no,
+                    'due_date' => $row->due_date->toDateString(),
+                    'principal' => (float) $row->planned_principal,
+                    'interest' => (float) $row->planned_interest,
+                    'fee' => (float) $row->planned_fee,
+                    'amount' => (float) $row->planned_total,
+                    'paid' => $payment !== null || $row->status === 'paid',
+                    'paid_outside' => $payment === null && $row->status === 'paid',
+                    'payment' => $payment ? ['id' => $payment->id, 'amount' => (float) $payment->total_paid,
+                        'transaction_date' => $payment->payment_date->toDateString()] : null,
+                ];
+            }
+        }
+        $extra = LiabilityPayment::with('liability:id,name')->where('family_id', $family->id)->where('status', 'confirmed')
+            ->whereNull('recurring_period')->whereBetween('payment_date', [$start->toDateString(), $end->toDateString()])->get()
+            ->map(fn ($p) => ['name' => ($p->payment_type === 'regular' ? 'Trả nợ ' : 'Trả trước ').$p->liability?->name,
+                'amount' => (float) $p->total_paid, 'transaction_date' => $p->payment_date->toDateString()]);
+
+        return $this->summary('loan', $items, $extra);
+    }
+
+    private function summary(string $kind, array $items, $extra): array
+    {
+        $items = collect($items)->sortBy('due_date')->values();
+
+        return [
+            'kind' => $kind,
+            'items' => $items->all(),
+            'planned_total' => round((float) $items->sum('amount'), 2),
+            'paid_total' => round((float) $items->where('paid', true)->sum(fn ($i) => $i['payment']['amount'] ?? $i['amount']), 2),
+            'paid_count' => $items->where('paid', true)->count(),
+            'extra' => ['items' => $extra->values()->all(), 'total' => round((float) $extra->sum('amount'), 2)],
+        ];
+    }
+
+    /** Tích "Đã thanh toán" thẻ của tháng: ghi thanh toán thẻ thật. */
+    public function payCard(Family $family, CreditCard $card, int $year, int $month, array $data): CreditCardPayment
+    {
+        $key = RecurringExpense::periodKey($year, $month);
+        $item = collect($this->cards($family, $year, $month)['items'])->firstWhere('credit_card_id', $card->id);
+        if (! $item) {
+            throw ValidationException::withMessages(['period' => 'Thẻ không có kỳ thanh toán trong tháng này.']);
+        }
+        if ($item['payment']) {
+            throw ValidationException::withMessages(['period' => 'Tháng này đã thanh toán thẻ này.']);
+        }
+
+        return DB::transaction(function () use ($card, $item, $data, $key) {
+            $p = $this->cards->pay($card, [
+                'financial_account_id' => $data['financial_account_id'],
+                'payment_date' => $data['transaction_date'] ?? $item['due_date'],
+                'amount' => $data['amount'] ?? $item['amount'],
+                'credit_card_statement_id' => $item['statement_id'],
+                'note' => 'Thanh toán theo kế hoạch',
+            ]);
+            $p->update(['recurring_period' => $key]);
+
+            return $p;
+        });
+    }
+
+    public function unpayCard(CreditCard $card, int $year, int $month): void
+    {
+        CreditCardPayment::where('credit_card_id', $card->id)->whereNull('recurring_expense_id')
+            ->whereDate('recurring_period', RecurringExpense::periodKey($year, $month))->where('status', 'confirmed')->get()
+            ->each(fn ($p) => $this->cards->cancelPayment($p));
+    }
+
+    /** Tích "Đã thanh toán" kỳ vay: ghi trả nợ gốc + lãi theo lịch. */
+    public function payLoan(Liability $loan, LiabilitySchedule $row, int $year, int $month, array $data): LiabilityPayment
+    {
+        if ($row->liability_id !== $loan->id) {
+            abort(404);
+        }
+        $key = RecurringExpense::periodKey($year, $month);
+        if (LiabilityPayment::where('liability_schedule_id', $row->id)->whereDate('recurring_period', $key)->where('status', 'confirmed')->exists()) {
+            throw ValidationException::withMessages(['period' => 'Kỳ này đã thanh toán.']);
+        }
+        $interest = (float) $row->planned_interest;
+        $fee = (float) $row->planned_fee;
+        $amount = (float) ($data['amount'] ?? $row->planned_total);
+        $principal = round(max(0, min($amount - $interest - $fee, $loan->outstandingPrincipal())), 2);
+
+        return DB::transaction(function () use ($loan, $row, $data, $key, $interest, $fee, $principal) {
+            $p = $this->loans->recordPayment($loan, [
+                'liability_schedule_id' => $row->id,
+                'financial_account_id' => $data['financial_account_id'],
+                'payment_date' => $data['transaction_date'] ?? $row->due_date->toDateString(),
+                'principal_paid' => $principal,
+                'interest_paid' => $interest,
+                'fee_paid' => $fee,
+                'note' => 'Trả theo kế hoạch',
+            ]);
+            $p->update(['recurring_period' => $key]);
+
+            return $p;
+        });
+    }
+
+    public function unpayLoan(LiabilitySchedule $row, int $year, int $month): void
+    {
+        LiabilityPayment::where('liability_schedule_id', $row->id)
+            ->whereDate('recurring_period', RecurringExpense::periodKey($year, $month))->where('status', 'confirmed')->get()
+            ->each(fn ($p) => $this->loans->cancelPayment($p));
+    }
+}

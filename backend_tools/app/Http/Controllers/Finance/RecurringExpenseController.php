@@ -17,7 +17,7 @@ class RecurringExpenseController extends Controller
     {
         $data = $this->period($request);
 
-        $kind = $request->query('kind') === 'income' ? 'income' : 'expense';
+        $kind = $this->kind($request);
 
         return $this->service->forPeriod($family, $data['year'], $data['month'], $kind);
     }
@@ -25,7 +25,8 @@ class RecurringExpenseController extends Controller
     /** Tất cả khoản cố định (kể cả đã ngừng) để quản lý. */
     public function all(Request $request, Family $family)
     {
-        return $family->recurringExpenses()->where('kind', $request->query('kind') === 'income' ? 'income' : 'expense')->with(['category:id,name', 'account:id,name,type', 'creditCard:id,card_name'])
+        return $family->recurringExpenses()->where('kind', $this->kind($request))
+            ->with(['category:id,name', 'account:id,name,type', 'creditCard:id,card_name', 'liability:id,name', 'asset:id,name'])
             ->orderByRaw('end_period IS NOT NULL')->orderBy('day_of_month')->get();
     }
 
@@ -97,6 +98,13 @@ class RecurringExpenseController extends Controller
         return response()->noContent();
     }
 
+    private function kind(Request $request): string
+    {
+        $k = $request->query('kind', 'expense');
+
+        return in_array($k, RecurringExpenseService::KINDS, true) ? $k : 'expense';
+    }
+
     private function period(Request $request): array
     {
         return $request->validate([
@@ -108,9 +116,11 @@ class RecurringExpenseController extends Controller
     private function rules(): array
     {
         return [
-            'kind' => 'nullable|in:expense,income',
+            'kind' => 'nullable|in:expense,income,card,loan,saving',
             'name' => 'required|string|max:150',
-            'category_id' => 'required|integer',
+            'category_id' => 'nullable|integer', // bắt buộc với thu/chi (kiểm tra trong service)
+            'liability_id' => 'nullable|integer',
+            'asset_id' => 'nullable|integer',
             'amount' => 'required|numeric|gt:0',
             'payment_method' => 'nullable|in:cash,bank,ewallet,credit_card,other',
             'financial_account_id' => 'nullable|integer',

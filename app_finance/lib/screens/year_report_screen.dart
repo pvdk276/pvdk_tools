@@ -27,6 +27,7 @@ const _metrics = [
   _Metric('net', 'Thu − Chi', Color(0xFF0EA5E9)),
   _Metric('remaining', 'Còn lại', Color(0xFF6366F1), cumulative: true),
   _Metric('accumulation', 'Tích lũy', Color(0xFFF59E0B), cumulative: true),
+  _Metric('total_assets', 'Tài sản tổng', Color(0xFF8B5CF6), cumulative: true),
 ];
 
 Color _diffColor(BuildContext context, dynamic diff, bool overIsBad) {
@@ -183,7 +184,7 @@ class _YearReportScreenState extends State<YearReportScreen> {
             child: Text(
               until == null
                   ? 'Năm tương lai: chỉ có kế hoạch.'
-                  : 'Thực tế tính đến ${dateVn(until)}. Còn lại, Tích lũy: số cuối kỳ.',
+                  : 'Thực tế tính đến ${dateVn(until)}. Còn lại, Tích lũy, Tài sản tổng: số cuối kỳ.',
               style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
             ),
           ),

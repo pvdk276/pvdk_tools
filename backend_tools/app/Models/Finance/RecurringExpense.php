@@ -22,6 +22,8 @@ class RecurringExpense extends FinanceModel
     public function category(): BelongsTo { return $this->belongsTo(Category::class); }
     public function account(): BelongsTo { return $this->belongsTo(FinancialAccount::class, 'financial_account_id'); }
     public function creditCard(): BelongsTo { return $this->belongsTo(CreditCard::class); }
+    public function liability(): BelongsTo { return $this->belongsTo(Liability::class); }
+    public function asset(): BelongsTo { return $this->belongsTo(Asset::class); }
     public function transactions(): HasMany { return $this->hasMany(Transaction::class); }
 
     public static function periodKey(int $year, int $month): string

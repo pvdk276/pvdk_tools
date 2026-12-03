@@ -11,6 +11,7 @@ use App\Http\Controllers\Finance\FamilyController;
 use App\Http\Controllers\Finance\LoanController;
 use App\Http\Controllers\Finance\RecurringExpenseController;
 use App\Http\Controllers\Finance\RemainingController;
+use App\Http\Controllers\Finance\PlanController;
 use App\Http\Controllers\Finance\ReportController;
 use App\Http\Controllers\Finance\TransactionController;
 use Illuminate\Support\Facades\Route;
@@ -57,7 +58,15 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::get('accumulation', [BudgetController::class, 'accumulation']);
         Route::put('accumulation', [BudgetController::class, 'updateAccumulation']);
 
+        Route::get('plan/cards', [PlanController::class, 'cards']);
+        Route::post('plan/cards/{creditCard}/pay', [PlanController::class, 'payCard']);
+        Route::post('plan/cards/{creditCard}/unpay', [PlanController::class, 'unpayCard']);
+        Route::get('plan/loans', [PlanController::class, 'loans']);
+        Route::post('plan/loans/{liability}/schedules/{schedule}/pay', [PlanController::class, 'payLoan']);
+        Route::post('plan/loans/{liability}/schedules/{schedule}/unpay', [PlanController::class, 'unpayLoan']);
+
         Route::get('remaining', [RemainingController::class, 'index']);
+        Route::get('remaining/plan', [RemainingController::class, 'plan']);
         Route::put('remaining', [RemainingController::class, 'upsert']);
         Route::post('remaining-items', [RemainingController::class, 'storeItem']);
         Route::put('remaining-items/{remainingItem}', [RemainingController::class, 'updateItem']);

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\RemainingItem;
 use App\Services\Finance\RemainingService;
+use App\Services\Finance\ReportService;
 use Illuminate\Http\Request;
 
 /** Mục "Còn lại": do người dùng nhập, lũy kế từ tháng trước, không ghi đè bằng Thu - Chi. */
@@ -21,7 +22,18 @@ class RemainingController extends Controller
         return $service->forPeriod($family, $data['year'], $data['month']);
     }
 
-    /** Lưu số nhập tay; trường không gửi giữ nguyên, gửi null = chuyển từ tháng trước. */
+    /** Còn lại kế hoạch (tự tính) = Còn lại đầu tháng + Thu kế hoạch − Chi kế hoạch. */
+    public function plan(Request $request, Family $family, ReportService $reports)
+    {
+        $data = $request->validate([
+            'year' => 'required|integer|min:2000|max:2100',
+            'month' => 'required|integer|min:1|max:12',
+        ]);
+
+        return $reports->remainingPlanned($family, $data['year'], $data['month']);
+    }
+
+    /** Lưu số nhập tay (thực tế; kế hoạch tự tính nên bỏ qua); trường không gửi giữ nguyên, gửi null = chuyển từ tháng trước. */
     public function upsert(Request $request, Family $family, RemainingService $service)
     {
         $data = $request->validate([
@@ -35,7 +47,7 @@ class RemainingController extends Controller
         ]);
         // validate() bỏ các khóa không gửi lên → giữ phân biệt "không gửi" và "gửi null".
         $items = collect($request->input('items'))->map(fn ($i) => collect($i)
-            ->only(['remaining_item_id', 'planned_amount', 'actual_amount', 'note'])->all())->all();
+            ->only(['remaining_item_id', 'actual_amount', 'note'])->all())->all();
         $service->save($family, $data['year'], $data['month'], $items);
 
         return response()->json(['ok' => true]);

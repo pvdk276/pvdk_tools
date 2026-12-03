@@ -2,7 +2,13 @@
 
 namespace App\Services\Finance;
 
+use App\Models\Finance\Asset;
+use App\Models\Finance\AssetContribution;
 use App\Models\Finance\Category;
+use App\Models\Finance\CreditCardPayment;
+use App\Models\Finance\Liability;
+use App\Models\Finance\LiabilityPayment;
+use App\Models\Finance\LiabilitySchedule;
 use App\Models\Finance\CreditCard;
 use App\Models\Finance\Family;
 use App\Models\Finance\FinancialAccount;
@@ -21,6 +27,9 @@ use Illuminate\Validation\ValidationException;
  *    được đánh dấu đã thanh toán = thực tế đã chi, trừ Còn lại thực tế, tùy chọn trừ tài khoản.
  *    Bỏ tích → hoàn lại, khoản chi vẫn được lưu (chưa thanh toán).
  *
+ * Loại (kind): expense (chi), income (thu), card (thanh toán thẻ), loan (trả nợ vay), saving (gửi tích lũy).
+ * Tích ✓ thẻ/vay/tích lũy ghi giao dịch thật: thanh toán thẻ, trả kỳ vay, gửi thêm tiền vào tài sản tích lũy.
+ *
  * Dữ liệu từng tháng tách riêng (recurring_expense_months):
  *  - Tháng đã qua được chốt lại từ cài đặt lúc đó; sửa cài đặt chung chỉ áp dụng từ tháng hiện tại trở đi.
  *  - Tháng nào cũng sửa riêng được (số tiền, tên, danh mục, ngày, tài khoản) hoặc bỏ khoản đó trong tháng.
@@ -32,12 +41,47 @@ class RecurringExpenseService
         'name', 'category_id', 'amount', 'payment_method', 'financial_account_id', 'credit_card_id', 'day_of_month', 'note',
     ];
 
-    public function __construct(private TransactionService $transactions) {}
+    public const KINDS = ['expense', 'income', 'card', 'loan', 'saving'];
+
+    /** Loại gắn với đối tượng (thẻ/khoản vay/tài sản), không theo danh mục thu chi. */
+    public const TARGET_KINDS = ['card', 'loan', 'saving'];
+
+    public function __construct(
+        private TransactionService $transactions,
+        private CreditCardService $cards,
+        private LoanService $loans,
+        private LedgerService $ledger,
+    ) {}
+
+    /** Chuẩn hóa tài khoản/thẻ theo loại và hình thức. */
+    private function normalizeRefs(string $kind, array $v): array
+    {
+        if (in_array($kind, self::TARGET_KINDS, true)) {
+            $v['payment_method'] = 'bank';
+            $v['category_id'] = null;
+            if ($kind !== 'card') {
+                $v['credit_card_id'] = null;
+            }
+
+            return $v;
+        }
+        if (($v['payment_method'] ?? 'bank') === 'credit_card') {
+            $v['financial_account_id'] = null;
+        } else {
+            $v['credit_card_id'] = null;
+        }
+
+        return $v;
+    }
 
     public function create(Family $family, array $data): RecurringExpense
     {
-        $kind = ($data['kind'] ?? 'expense') === 'income' ? 'income' : 'expense';
+        $kind = in_array($data['kind'] ?? 'expense', self::KINDS, true) ? ($data['kind'] ?? 'expense') : 'expense';
+        $data = $this->normalizeRefs($kind, $data + ['payment_method' => 'bank']);
         $this->assertRefs($family, $data, $kind);
+        if (! in_array($kind, self::TARGET_KINDS, true) && empty($data['category_id'])) {
+            throw ValidationException::withMessages(['category_id' => 'Vui lòng chọn danh mục.']);
+        }
         [$y, $m] = isset($data['start_year'], $data['start_month'])
             ? [(int) $data['start_year'], (int) $data['start_month']]
             : $family->periodOf(now());
@@ -47,11 +91,13 @@ class RecurringExpenseService
         return $family->recurringExpenses()->create([
             'kind' => $kind,
             'name' => $data['name'],
-            'category_id' => $data['category_id'],
+            'category_id' => $data['category_id'] ?? null,
             'amount' => $data['amount'],
             'payment_method' => $data['payment_method'] ?? 'bank',
-            'financial_account_id' => ($data['payment_method'] ?? 'bank') === 'credit_card' ? null : ($data['financial_account_id'] ?? null),
-            'credit_card_id' => ($data['payment_method'] ?? null) === 'credit_card' ? ($data['credit_card_id'] ?? null) : null,
+            'financial_account_id' => $data['financial_account_id'] ?? null,
+            'credit_card_id' => $data['credit_card_id'] ?? null,
+            'liability_id' => $kind === 'loan' ? ($data['liability_id'] ?? null) : null,
+            'asset_id' => $kind === 'saving' ? ($data['asset_id'] ?? null) : null,
             'day_of_month' => $data['day_of_month'] ?? 1,
             'start_period' => $start,
             'end_period' => $end,
@@ -62,11 +108,15 @@ class RecurringExpenseService
     /** Sửa cài đặt chung: chốt các tháng trước trước khi sửa → chỉ áp dụng từ tháng hiện tại trở đi. */
     public function update(RecurringExpense $item, array $data): RecurringExpense
     {
-        $this->assertRefs($item->family_id, $data + $item->only(['category_id', 'payment_method', 'financial_account_id', 'credit_card_id']), $item->kind);
+        $fields = ['category_id', 'payment_method', 'financial_account_id', 'credit_card_id', 'liability_id', 'asset_id'];
+        $merged = $this->normalizeRefs($item->kind, $data + $item->only($fields));
+        $this->assertRefs($item->family_id, $merged, $item->kind);
         $this->freezePast($item);
         $values = collect($data)->only([
             'name', 'category_id', 'amount', 'payment_method', 'financial_account_id', 'credit_card_id', 'day_of_month', 'note',
+            'liability_id', 'asset_id',
         ])->all();
+        $values = array_intersect_key($this->normalizeRefs($item->kind, $values + $item->only(['payment_method'])), $values);
         // Thời hạn: gửi end_year/end_month = null → không thời hạn.
         if (array_key_exists('end_year', $data) || array_key_exists('end_month', $data)) {
             $values['end_period'] = $this->endPeriod($data, $item->start_period->toDateString());
@@ -77,7 +127,7 @@ class RecurringExpenseService
         }
         $item->update($values);
 
-        return $item->fresh(['category', 'account', 'creditCard']);
+        return $item->fresh(['category', 'account', 'creditCard', 'liability:id,name', 'asset:id,name']);
     }
 
     /** Tháng cuối áp dụng (thời hạn) từ end_year/end_month; null = không thời hạn. */
@@ -114,25 +164,24 @@ class RecurringExpenseService
         $items = $this->itemsFor($family, $year, $month, withSkipped: true, kind: $kind);
         $active = $items->where('is_skipped', false);
 
-        $entered = Transaction::whereIn('recurring_expense_id', $items->pluck('id'))
-            ->whereDate('recurring_period', $key)
-            ->where('status', '!=', 'cancelled')
-            ->get()->keyBy('recurring_expense_id');
-        // Chi: đã tích "Đã thanh toán". Thu: đã ghi nhận (xác nhận) là đã nhận.
-        $paid = $entered->filter(fn ($t) => $t->status === 'confirmed' && ($t->kind === 'income' || $t->paid_at !== null));
+        $entered = $this->doneRecords($kind, $items->pluck('id')->all(), $key);
+        // Chi: đã tích "Đã thanh toán". Thu: đã ghi nhận là đã nhận. Thẻ/vay/tích lũy: đã ghi giao dịch.
+        $paid = $entered->filter(fn ($t) => $t->status === 'confirmed' && ($kind !== 'expense' || $t->paid_at !== null));
 
         $list = $items->map(fn (array $r) => $r + [
             'due_date' => $this->dueDate($family, $r['day_of_month'], $year, $month)->toDateString(),
             'paid' => isset($paid[$r['id']]),
             'entered' => isset($entered[$r['id']]),
-            'transaction' => $entered[$r['id']] ?? null,
+            'transaction' => isset($entered[$r['id']]) ? $this->recordView($entered[$r['id']]) : null,
         ])->values();
 
         return [
             'kind' => $kind,
             'items' => $list,
             'planned_total' => round((float) $active->sum('amount'), 2),
-            'paid_total' => round((float) $paid->sum('amount'), 2),
+            'paid_total' => round((float) $paid->sum(fn ($t) => $this->recordView($t)['amount']), 2),
+            // Thẻ/vay/tích lũy: các khoản thực hiện thêm trong tháng (không theo khoản cố định).
+            'extra' => in_array($kind, self::TARGET_KINDS, true) ? $this->extraRecords($family, $kind, $year, $month) : null,
             'paid_count' => $paid->count(),
             'is_past' => $this->isPast($family, $year, $month),
         ];
@@ -165,6 +214,8 @@ class RecurringExpenseService
             return collect(self::MONTH_FIELDS)->mapWithKeys(fn ($f) => [$f => $src->{$f}])->all() + [
                 'id' => $t->id,
                 'kind' => $t->kind,
+                'liability_id' => $t->liability_id,
+                'asset_id' => $t->asset_id,
                 'amount' => round((float) $src->amount, 2),
                 'start_period' => $t->start_period?->toDateString(),
                 'end_period' => $t->end_period?->toDateString(),
@@ -179,10 +230,15 @@ class RecurringExpenseService
         $accs = FinancialAccount::whereIn('id', $items->pluck('financial_account_id')->filter())->get(['id', 'name', 'type'])->keyBy('id');
         $cards = CreditCard::whereIn('id', $items->pluck('credit_card_id')->filter())->get(['id', 'card_name'])->keyBy('id');
 
+        $loans = Liability::whereIn('id', $items->pluck('liability_id')->filter())->get(['id', 'name'])->keyBy('id');
+        $assets = Asset::withTrashed()->whereIn('id', $items->pluck('asset_id')->filter())->get(['id', 'name', 'asset_type'])->keyBy('id');
+
         return $items->map(fn ($i) => $i + [
             'category' => $cats[$i['category_id']] ?? null,
             'account' => $accs[$i['financial_account_id']] ?? null,
             'credit_card' => $cards[$i['credit_card_id']] ?? null,
+            'liability' => $loans[$i['liability_id']] ?? null,
+            'asset' => $assets[$i['asset_id']] ?? null,
         ])->sortBy([['day_of_month', 'asc'], ['id', 'asc']])->values();
     }
 
@@ -195,12 +251,8 @@ class RecurringExpenseService
             throw ValidationException::withMessages(['period' => 'Khoản cố định không áp dụng cho tháng này.']);
         }
         $values = collect($current)->only(self::MONTH_FIELDS)->merge(collect($data)->only(self::MONTH_FIELDS))->all();
-        if (($values['payment_method'] ?? 'bank') === 'credit_card') {
-            $values['financial_account_id'] = null;
-        } else {
-            $values['credit_card_id'] = null;
-        }
-        $this->assertRefs($family, $values, $item->kind);
+        $values = $this->normalizeRefs($item->kind, $values);
+        $this->assertRefs($family, $values + $item->only(['liability_id', 'asset_id']), $item->kind);
 
         RecurringExpenseMonth::updateOrCreate(
             ['recurring_expense_id' => $item->id, 'period' => RecurringExpense::periodKey($year, $month)],
@@ -273,7 +325,7 @@ class RecurringExpenseService
     }
 
     /** Tích "Đã thanh toán" khoản cố định của tháng: thanh toán khoản đã nhập, hoặc tạo mới rồi thanh toán. */
-    public function pay(RecurringExpense $item, int $year, int $month, array $data = []): Transaction
+    public function pay(RecurringExpense $item, int $year, int $month, array $data = []): mixed
     {
         $family = Family::findOrFail($item->family_id);
         $key = RecurringExpense::periodKey($year, $month);
@@ -283,6 +335,9 @@ class RecurringExpenseService
         }
         if ($item->kind === 'income') {
             return $this->receive($family, $item, $eff, $key, $year, $month, $data);
+        }
+        if (in_array($item->kind, self::TARGET_KINDS, true)) {
+            return $this->payTarget($family, $item, $eff, $key, $year, $month, $data);
         }
         $deductAccount = (bool) ($data['deduct_account'] ?? true);
         $deductRemaining = (bool) ($data['deduct_remaining'] ?? true);
@@ -364,6 +419,18 @@ class RecurringExpenseService
      */
     public function unpay(RecurringExpense $item, int $year, int $month): void
     {
+        if (in_array($item->kind, self::TARGET_KINDS, true)) {
+            $rec = $this->doneRecords($item->kind, [$item->id], RecurringExpense::periodKey($year, $month))->first();
+            if ($rec) {
+                match ($item->kind) {
+                    'card' => $this->cards->cancelPayment($rec),
+                    'loan' => $this->loans->cancelPayment($rec),
+                    'saving' => $this->cancelContribution($rec),
+                };
+            }
+
+            return;
+        }
         $tx = $item->transactions()->whereDate('recurring_period', RecurringExpense::periodKey($year, $month))
             ->where('status', '!=', 'cancelled')->first();
         if (! $tx) {
@@ -421,6 +488,11 @@ class RecurringExpenseService
     private function assertRefs(Family|int $family, array $data, string $kind = 'expense'): void
     {
         $fid = $family instanceof Family ? $family->id : $family;
+        if (in_array($kind, self::TARGET_KINDS, true)) {
+            $this->assertTargetRefs($fid, $data, $kind);
+
+            return;
+        }
         if (isset($data['category_id']) && ! Category::where('family_id', $fid)->where('type', $kind)->whereKey($data['category_id'])->exists()) {
             throw ValidationException::withMessages(['category_id' => $kind === 'income' ? 'Danh mục thu không hợp lệ.' : 'Danh mục chi không hợp lệ.']);
         }
@@ -437,5 +509,185 @@ class RecurringExpenseService
                 throw ValidationException::withMessages(['financial_account_id' => 'Vui lòng chọn tài khoản tiền hợp lệ.']);
             }
         }
+    }
+
+    private function assertTargetRefs(int $fid, array $data, string $kind): void
+    {
+        if (empty($data['financial_account_id']) || ! FinancialAccount::where('family_id', $fid)->whereKey($data['financial_account_id'])->exists()) {
+            throw ValidationException::withMessages(['financial_account_id' => 'Vui lòng chọn tài khoản trả tiền hợp lệ.']);
+        }
+        $ok = match ($kind) {
+            'card' => ! empty($data['credit_card_id']) && CreditCard::where('family_id', $fid)->whereKey($data['credit_card_id'])->exists(),
+            'loan' => ! empty($data['liability_id']) && Liability::where('family_id', $fid)->whereKey($data['liability_id'])->exists(),
+            'saving' => ! empty($data['asset_id']) && Asset::where('family_id', $fid)->whereKey($data['asset_id'])->exists(),
+        };
+        if (! $ok) {
+            $field = ['card' => 'credit_card_id', 'loan' => 'liability_id', 'saving' => 'asset_id'][$kind];
+            $label = ['card' => 'thẻ tín dụng', 'loan' => 'khoản vay', 'saving' => 'tài sản tích lũy'][$kind];
+            throw ValidationException::withMessages([$field => "Vui lòng chọn {$label} hợp lệ."]);
+        }
+    }
+
+    /** Bản ghi đã thực hiện của khoản cố định trong tháng, theo loại. */
+    private function doneRecords(string $kind, array $ids, string $key): Collection
+    {
+        $q = match ($kind) {
+            'card' => CreditCardPayment::query(),
+            'loan' => LiabilityPayment::query(),
+            'saving' => AssetContribution::query(),
+            default => Transaction::query(),
+        };
+
+        return $q->whereIn('recurring_expense_id', $ids)->whereDate('recurring_period', $key)
+            ->where('status', '!=', 'cancelled')->get()->keyBy('recurring_expense_id');
+    }
+
+    /** Dạng chung: số tiền + ngày của bản ghi đã thực hiện. */
+    private function recordView($r): array
+    {
+        return match (true) {
+            $r instanceof CreditCardPayment => ['id' => $r->id, 'amount' => (float) $r->amount, 'transaction_date' => $r->payment_date->toDateString()],
+            $r instanceof LiabilityPayment => ['id' => $r->id, 'amount' => (float) $r->total_paid, 'transaction_date' => $r->payment_date->toDateString(),
+                'principal_paid' => (float) $r->principal_paid, 'interest_paid' => (float) $r->interest_paid],
+            $r instanceof AssetContribution => ['id' => $r->id, 'amount' => (float) $r->amount, 'transaction_date' => $r->contribution_date->toDateString()],
+            default => $r->toArray(),
+        };
+    }
+
+    /** Thẻ/vay/tích lũy thực hiện thêm trong tháng, không gắn khoản cố định. */
+    private function extraRecords(Family $family, string $kind, int $year, int $month): array
+    {
+        [$start, $end] = $family->periodRange($year, $month);
+        $range = [$start->toDateString(), $end->toDateString()];
+        $rows = match ($kind) {
+            'card' => CreditCardPayment::with('card:id,card_name')->where('family_id', $family->id)->where('status', 'confirmed')
+                ->whereNull('recurring_expense_id')->whereBetween('payment_date', $range)->get()
+                ->map(fn ($p) => ['name' => 'Thanh toán '.$p->card?->card_name] + $this->recordView($p)),
+            'loan' => LiabilityPayment::with('liability:id,name')->where('family_id', $family->id)->where('status', 'confirmed')
+                ->whereNull('recurring_expense_id')->whereBetween('payment_date', $range)->get()
+                ->map(fn ($p) => ['name' => ($p->payment_type === 'regular' ? 'Trả nợ ' : 'Trả trước ').$p->liability?->name] + $this->recordView($p)),
+            'saving' => AssetContribution::with('asset:id,name')->where('family_id', $family->id)->where('status', 'confirmed')
+                ->whereNull('recurring_expense_id')->whereBetween('contribution_date', $range)->get()
+                ->map(fn ($p) => ['name' => 'Gửi thêm '.$p->asset?->name] + $this->recordView($p)),
+        };
+
+        return ['items' => $rows->values()->all(), 'total' => round((float) $rows->sum('amount'), 2)];
+    }
+
+    /** Tích ✓ thẻ/vay/tích lũy: ghi giao dịch thật. */
+    private function payTarget(Family $family, RecurringExpense $item, array $eff, string $key, int $year, int $month, array $data): mixed
+    {
+        if ($this->doneRecords($item->kind, [$item->id], $key)->isNotEmpty()) {
+            throw ValidationException::withMessages(['period' => 'Tháng này đã thực hiện khoản này.']);
+        }
+        $amount = round((float) ($data['amount'] ?? $eff['amount']), 2);
+        $date = $data['transaction_date'] ?? $this->dueDate($family, $eff['day_of_month'], $year, $month)->toDateString();
+        $accountId = $data['financial_account_id'] ?? $eff['financial_account_id'];
+        $link = ['recurring_expense_id' => $item->id, 'recurring_period' => $key];
+
+        return DB::transaction(function () use ($item, $eff, $amount, $date, $accountId, $link, $data) {
+            if ($item->kind === 'card') {
+                $card = CreditCard::findOrFail($eff['credit_card_id']);
+                $p = $this->cards->pay($card, ['financial_account_id' => $accountId, 'payment_date' => $date, 'amount' => $amount, 'note' => $data['note'] ?? $eff['name']]);
+                $p->update($link);
+
+                return $p;
+            }
+            if ($item->kind === 'loan') {
+                $loan = Liability::findOrFail($item->liability_id);
+                [$principal, $interest, $fee] = $this->splitLoan($loan, $amount, $data);
+                $p = $this->loans->recordPayment($loan, [
+                    'financial_account_id' => $accountId, 'payment_date' => $date,
+                    'principal_paid' => $principal, 'interest_paid' => $interest, 'fee_paid' => $fee,
+                    'note' => $data['note'] ?? $eff['name'],
+                ]);
+                $p->update($link);
+
+                return $p;
+            }
+
+            return $this->contribute(Asset::findOrFail($item->asset_id), $accountId, $amount, $date, $link, $data['note'] ?? $eff['name']);
+        });
+    }
+
+    /** Tách số trả vay thành gốc/lãi/phí theo kỳ chưa trả gần nhất (lãi, phí theo lịch; còn lại là gốc). */
+    private function splitLoan(Liability $loan, float $amount, array $data): array
+    {
+        if (isset($data['principal_paid']) || isset($data['interest_paid'])) {
+            return [(float) ($data['principal_paid'] ?? 0), (float) ($data['interest_paid'] ?? 0), (float) ($data['fee_paid'] ?? 0)];
+        }
+        $version = $loan->appliedVersion()->first();
+        $row = $version ? LiabilitySchedule::where('schedule_version_id', $version->id)
+            ->whereIn('status', ['unpaid', 'partial'])->orderBy('period_no')->first() : null;
+        $interest = min($amount, round((float) ($row->planned_interest ?? 0), 2));
+        $fee = min($amount - $interest, round((float) ($row->planned_fee ?? 0), 2));
+        $principal = round(min($amount - $interest - $fee, $loan->outstandingPrincipal()), 2);
+
+        return [$principal, $interest, round($amount - $interest - $principal, 2)];
+    }
+
+    /**
+     * Gửi thêm tiền vào tài sản tích lũy: tài khoản giảm, giá trị (và giá vốn) tài sản tăng đúng số tiền;
+     * ghi một lần định giá để tích lũy các tháng tính đúng.
+     */
+    public function contribute(Asset $asset, int $accountId, float $amount, string $date, array $link = [], ?string $note = null): AssetContribution
+    {
+        $account = FinancialAccount::where('family_id', $asset->family_id)->find($accountId);
+        if (! $account) {
+            throw ValidationException::withMessages(['financial_account_id' => 'Tài khoản tiền không hợp lệ.']);
+        }
+        $qty = (float) $asset->quantity;
+        if ($qty <= 0) {
+            throw ValidationException::withMessages(['asset_id' => 'Tài sản đã bán hết, không gửi thêm được.']);
+        }
+
+        return DB::transaction(function () use ($asset, $account, $amount, $date, $link, $note, $qty) {
+            $per = $amount / $qty;
+            $asset->update([
+                'original_unit_price' => round((float) $asset->original_unit_price + $per, 6),
+                'current_unit_price' => round((float) $asset->current_unit_price + $per, 6),
+            ]);
+            $valuation = $asset->valuations()->create([
+                'valuation_date' => $date,
+                'quantity' => $asset->quantity,
+                'unit_price' => $asset->current_unit_price,
+                'total_value' => $asset->current_value,
+                'note' => 'Gửi thêm '.number_format($amount, 0, ',', '.'),
+            ]);
+            $c = AssetContribution::create($link + [
+                'family_id' => $asset->family_id,
+                'asset_id' => $asset->id,
+                'financial_account_id' => $account->id,
+                'asset_valuation_id' => $valuation->id,
+                'contribution_date' => $date,
+                'amount' => $amount,
+                'note' => $note,
+            ]);
+            $this->ledger->post($account, -$amount, $date, 'asset_contribution', $c, 'Gửi tích lũy '.$asset->name);
+
+            return $c;
+        });
+    }
+
+    /** Hoàn tác gửi tích lũy: trả lại tài khoản, giảm giá trị tài sản, xoá lần định giá đã tạo. */
+    public function cancelContribution(AssetContribution $c): void
+    {
+        if ($c->status === 'cancelled') {
+            return;
+        }
+        DB::transaction(function () use ($c) {
+            $asset = $c->asset;
+            $qty = max((float) $asset->quantity, 1e-9);
+            $per = (float) $c->amount / $qty;
+            $asset->update([
+                'original_unit_price' => round(max(0, (float) $asset->original_unit_price - $per), 6),
+                'current_unit_price' => round(max(0, (float) $asset->current_unit_price - $per), 6),
+            ]);
+            if ($c->asset_valuation_id) {
+                $asset->valuations()->whereKey($c->asset_valuation_id)->delete();
+            }
+            $this->ledger->voidFor($c);
+            $c->update(['status' => 'cancelled', 'cancelled_at' => now()]);
+        });
     }
 }

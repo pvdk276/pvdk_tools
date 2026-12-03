@@ -85,14 +85,33 @@ class RemainingService
      */
     private function deductions(Family $family, int $upTo): \Illuminate\Support\Collection
     {
-        return $family->transactions()->spent()->where('kind', 'expense')
+        $bucket = function ($item, $date, $amount) use ($family) {
+            [$y, $m] = $family->periodOf($date);
+
+            return ['item' => $item, 'm' => $y * 12 + $m, 'amount' => (float) $amount];
+        };
+        $rows = $family->transactions()->spent()->where('kind', 'expense')
             ->whereNotNull('paid_remaining_item_id')
             ->get(['paid_remaining_item_id', 'transaction_date', 'amount'])
-            ->map(function ($t) use ($family) {
-                [$y, $m] = $family->periodOf($t->transaction_date);
+            ->map(fn ($t) => $bucket($t->paid_remaining_item_id, $t->transaction_date, $t->amount));
 
-                return ['item' => $t->paid_remaining_item_id, 'm' => $y * 12 + $m, 'amount' => (float) $t->amount];
-            })
+        // Tích "Đã thanh toán" thẻ / vay và gửi tích lũy cố định trên kế hoạch → trừ vào mục Còn lại chính.
+        $planned = collect()
+            ->merge(\App\Models\Finance\CreditCardPayment::where('family_id', $family->id)->where('status', 'confirmed')
+                ->whereNotNull('recurring_period')->get(['payment_date', 'amount'])
+                ->map(fn ($p) => [$p->payment_date, $p->amount]))
+            ->merge(\App\Models\Finance\LiabilityPayment::where('family_id', $family->id)->where('status', 'confirmed')
+                ->whereNotNull('recurring_period')->get(['payment_date', 'total_paid'])
+                ->map(fn ($p) => [$p->payment_date, $p->total_paid]))
+            ->merge(\App\Models\Finance\AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
+                ->whereNotNull('recurring_period')->get(['contribution_date', 'amount'])
+                ->map(fn ($p) => [$p->contribution_date, $p->amount]));
+        if ($planned->isNotEmpty()) {
+            $main = $this->mainItem($family)->id;
+            $rows = $rows->merge($planned->map(fn ($p) => $bucket($main, $p[0], $p[1])));
+        }
+
+        return $rows
             ->filter(fn ($d) => $d['m'] <= $upTo)
             ->groupBy('item')
             ->map(fn ($rows) => $rows->groupBy('m')->map(fn ($r) => (float) $r->sum('amount')));

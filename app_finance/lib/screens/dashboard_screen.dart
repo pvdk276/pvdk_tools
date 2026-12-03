@@ -76,7 +76,19 @@ class DashboardScreen extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(child: _TotalAssetsTile(d['net_worth'])),
+                        Expanded(
+                          child: _PlanActualTile(
+                            icon: Icons.account_balance_rounded,
+                            label: 'Tài sản tổng',
+                            color: const Color(0xFF6366F1),
+                            data: d['total_assets'],
+                            hint:
+                                '${d['total_assets']['scope']}\n\n'
+                                'Hiện tại: tiền trong tài khoản ${money(d['net_worth']['cash_accounts'])}, '
+                                'tài sản ${money(d['net_worth']['assets'])}, nợ ${money(d['net_worth']['total_debt'])}, '
+                                'tài sản ròng ${money(d['net_worth']['net_worth'])}.',
+                          ),
+                        ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: _PlanActualTile(
@@ -190,7 +202,6 @@ Future<void> editRemaining(BuildContext context) async {
     return;
   }
   final actual = [for (final i in items) TextEditingController(text: moneyInput(i['actual_amount']))];
-  final planned = [for (final i in items) TextEditingController(text: moneyInput(i['planned_amount']))];
   final ok = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
@@ -209,7 +220,8 @@ Future<void> editRemaining(BuildContext context) async {
               ),
               const SizedBox(height: 4),
               const InfoNote(
-                'Do bạn tự nhập, lũy kế từ tháng trước — tháng chưa nhập sẽ lấy Còn lại cuối tháng trước.',
+                'Thực tế do bạn nhập, lũy kế từ tháng trước — tháng chưa nhập sẽ lấy Còn lại cuối tháng trước. '
+                'Kế hoạch tự tính = Còn lại đầu tháng + Thu kế hoạch − Chi kế hoạch.',
               ),
               for (var i = 0; i < items.length; i++) ...[
                 const SizedBox(height: 12),
@@ -231,26 +243,11 @@ Future<void> editRemaining(BuildContext context) async {
                     size: 11,
                     color: AppColors.income,
                   ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: MoneyField(
-                        controller: actual[i],
-                        label: 'Thực tế',
-                        required: false,
-                        icon: Icons.check_circle_outline_rounded,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: MoneyField(
-                        controller: planned[i],
-                        label: 'Kế hoạch',
-                        required: false,
-                        icon: Icons.flag_rounded,
-                      ),
-                    ),
-                  ],
+                MoneyField(
+                  controller: actual[i],
+                  label: 'Thực tế',
+                  required: false,
+                  icon: Icons.check_circle_outline_rounded,
                 ),
               ],
               const SizedBox(height: 16),
@@ -275,10 +272,7 @@ Future<void> editRemaining(BuildContext context) async {
         for (var i = 0; i < items.length; i++)
           {
             'remaining_item_id': items[i]['remaining_item_id'],
-            ...changedMoney({
-              'planned_amount': (items[i]['planned_amount'], planned[i].text),
-              'actual_amount': (items[i]['actual_amount'], actual[i].text),
-            }),
+            ...changedMoney({'actual_amount': (items[i]['actual_amount'], actual[i].text)}),
           },
       ],
     }),
@@ -562,82 +556,6 @@ class _Unpaid extends StatelessWidget {
             TransactionTile(items[i], showDate: true),
           ],
         ],
-      ),
-    );
-  }
-}
-
-/// Tài sản tổng (giá trị hiện tại): tiền trong tài khoản + tài sản; kèm nợ và tài sản ròng.
-class _TotalAssetsTile extends StatelessWidget {
-  const _TotalAssetsTile(this.data);
-
-  final dynamic data;
-
-  static const _color = Color(0xFF6366F1);
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final net = toNum(data['net_worth']);
-    Widget line(String k, dynamic v, {Color? c, bool bold = false}) => Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Row(
-        children: [
-          Text(k, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-          const SizedBox(width: 6),
-          Expanded(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: Text(
-                money(v, symbol: false),
-                style: TextStyle(
-                  fontSize: bold ? 15 : 13,
-                  fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
-                  color: c,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                IconBubble(Icons.account_balance_rounded, color: _color, size: 32),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Tài sản tổng',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                  ),
-                ),
-                HintButton(
-                  'Tài sản tổng',
-                  'Giá trị hiện tại (không phụ thuộc tháng đang xem).\n\n'
-                      'Tiền = số dư các tài khoản đang dùng.\n'
-                      'Tài sản = giá trị hiện tại của tài sản đang nắm giữ (có tính vào tài sản ròng).\n'
-                      'Nợ = dư nợ thẻ tín dụng + gốc khoản vay còn lại.',
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            line('Tiền', data['cash_accounts']),
-            line('Tài sản', data['assets']),
-            line('Tổng', data['total_assets'], c: _color, bold: true),
-            const Divider(height: 14),
-            line('Nợ', data['total_debt'], c: AppColors.expense),
-            line('Ròng', net, c: net >= 0 ? AppColors.income : AppColors.expense),
-          ],
-        ),
       ),
     );
   }

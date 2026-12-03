@@ -130,6 +130,35 @@ class LoanService
         });
     }
 
+    /** Hủy một lần trả nợ thường: hoàn tài khoản, trả lại số đã ghi vào kỳ của lịch. */
+    public function cancelPayment(LiabilityPayment $payment): LiabilityPayment
+    {
+        if ($payment->status === 'cancelled') {
+            return $payment;
+        }
+
+        return DB::transaction(function () use ($payment) {
+            $this->ledger->voidFor($payment);
+            if ($payment->liability_schedule_id && $row = LiabilitySchedule::find($payment->liability_schedule_id)) {
+                $row->actual_principal = max(0, (float) $row->actual_principal - (float) $payment->principal_paid);
+                $row->actual_interest = max(0, (float) $row->actual_interest - (float) $payment->interest_paid);
+                $row->actual_fee = max(0, (float) $row->actual_fee - (float) $payment->fee_paid);
+                $row->status = $row->actual_total > 0.001 ? 'partial' : 'unpaid';
+                if ($row->status === 'unpaid') {
+                    $row->paid_date = null;
+                }
+                $row->save();
+            }
+            $payment->update(['status' => 'cancelled', 'cancelled_at' => now()]);
+            $loan = $payment->liability;
+            if ($loan->status === 'settled' && $loan->outstandingPrincipal() > 0) {
+                $loan->update(['status' => 'active']);
+            }
+
+            return $payment->fresh();
+        });
+    }
+
     /**
      * Tính lại lịch trả nợ → tạo phiên bản preview (chưa áp dụng).
      *

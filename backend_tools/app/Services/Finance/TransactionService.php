@@ -77,7 +77,9 @@ class TransactionService
             $tx->update([
                 'paid_at' => now(),
                 'paid_deduct_account' => $deductAccount,
-                'paid_remaining_item_id' => $deductRemaining ? $this->remaining->mainItem($family)->id : null,
+                // Chi bằng thẻ: chưa trừ Còn lại, sẽ trừ khi tích thanh toán thẻ.
+                'paid_remaining_item_id' => $deductRemaining && $tx->payment_method !== 'credit_card'
+                    ? $this->remaining->mainItem($family)->id : null,
             ]);
 
             return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
