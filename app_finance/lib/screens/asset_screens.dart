@@ -306,7 +306,16 @@ class AssetDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
     return Scaffold(
-      appBar: AppBar(title: const Text('Tài sản')),
+      appBar: AppBar(
+        title: const Text('Tài sản'),
+        actions: [
+          IconButton(
+            tooltip: 'Xoá tài sản',
+            icon: const Icon(Icons.delete_outline_rounded),
+            onPressed: () => _delete(context),
+          ),
+        ],
+      ),
       body: AsyncView(
         watchMonth: false,
         load: () => s.api.get(s.api.f('assets/$id')),
@@ -378,37 +387,105 @@ class AssetDetailScreen extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(14, 14, 4, 4),
                 child: Column(children: [for (final sale in List.from(a['sales'])) _saleTile(context, a, sale)]),
               ),
-            if (a['asset_type'] != 'stock')
-              SectionCard(
-                title: 'Lịch sử định giá',
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
-                child: Column(
-                  children: [
-                    for (final v in List.from(a['valuations']))
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(dateVn(v['valuation_date'])),
-                        subtitle: Text(
-                          '${_qty(v['quantity'])} × ${number(v['unit_price'])}${v['note'] != null ? ' · ${v['note']}' : ''}',
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(money(v['total_value'])),
-                            const SizedBox(width: 4),
-                            const Icon(Icons.edit_rounded, size: 16),
-                          ],
-                        ),
-                        onTap: () => _revalue(context, a, existing: v),
+            SectionCard(
+              title: 'Lịch sử định giá',
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+              child: Column(
+                children: [
+                  for (final v in List.from(a['valuations']))
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(dateVn(v['valuation_date'])),
+                      subtitle: Text(
+                        a['asset_type'] == 'stock'
+                            ? (v['note'] ?? '')
+                            : '${_qty(v['quantity'])} × ${number(v['unit_price'])}${v['note'] != null ? ' · ${v['note']}' : ''}',
                       ),
-                  ],
-                ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(money(v['total_value'])),
+                          const SizedBox(width: 4),
+                          Icon(
+                            a['asset_type'] == 'stock' ? Icons.delete_outline_rounded : Icons.edit_rounded,
+                            size: 16,
+                          ),
+                        ],
+                      ),
+                      onTap: () => a['asset_type'] == 'stock'
+                          ? _deleteValuation(context, v, List.from(a['valuations']).length)
+                          : _revalue(context, a, existing: v),
+                    ),
+                ],
               ),
+            ),
           ],
         ),
       ),
     );
+  }
+
+  /// Xoá một lần định giá (tài khoản chứng khoán: chỉ xoá điểm lịch sử, giá trị hiện tại không đổi).
+  Future<void> _deleteValuation(BuildContext context, dynamic v, int total) async {
+    if (total <= 1) {
+      showError(context, 'Phải giữ lại ít nhất một lần định giá.');
+      return;
+    }
+    final ok = await confirm(
+      context,
+      'Xoá lần định giá ${dateVn(v['valuation_date'])}?',
+      'Chỉ xoá điểm lịch sử (ảnh hưởng giá trị các tháng trước); giá trị hiện tại không đổi.',
+      ok: 'Xoá',
+    );
+    if (!ok || !context.mounted) return;
+    final s = context.read<AppState>();
+    await runAction(context, () => s.api.delete(s.api.f('assets/$id/valuations/${v['id']}')), success: 'Đã xoá');
+  }
+
+  /// Xoá tài sản; mặc định hoàn lại các giao dịch tiền liên quan (nạp, bán, rút) vào tài khoản.
+  Future<void> _delete(BuildContext context) async {
+    var revert = true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          icon: Icon(Icons.delete_outline_rounded, color: Theme.of(c).colorScheme.error),
+          title: const Text('Xoá tài sản?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Tài sản và lịch sử định giá sẽ bị xoá khỏi tổng tài sản và tích lũy (kể cả các tháng trước). '
+                'Nếu đã bán thật, nên dùng "Bán" thay vì xoá.',
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: revert,
+                onChanged: (v) => set(() => revert = v ?? true),
+                title: const Text('Hoàn lại tiền vào tài khoản'),
+                subtitle: const Text('Huỷ các lần nạp/gửi thêm, bán, rút tiền đã ghi vào tài khoản'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Theme.of(c).colorScheme.error),
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Xoá'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final s = context.read<AppState>();
+    final r = await runAction(context, () async {
+      await s.api.delete(s.api.f('assets/$id'), query: {'revert_money': revert ? '1' : '0'});
+      return true;
+    }, success: 'Đã xoá tài sản');
+    if (r == true && context.mounted) Navigator.pop(context, true);
   }
 
   Widget _saleTile(BuildContext context, dynamic a, dynamic sale) {
@@ -599,7 +676,7 @@ class AssetDetailScreen extends StatelessWidget {
       final sure = await confirm(
         context,
         'Xoá lần định giá?',
-        'Giá hiện tại sẽ lấy theo lần định giá mới nhất còn lại.',
+        'Giá hiện tại sẽ lấy theo lần định giá mới nhất còn lại. Nếu lần này tạo từ khoản gửi thêm, khoản gửi vẫn giữ.',
         ok: 'Xoá',
       );
       if (!sure || !context.mounted) return;

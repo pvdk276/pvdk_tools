@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Finance;
 
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Asset;
+use App\Models\Finance\AssetContribution;
 use App\Models\Finance\AssetSale;
 use App\Models\Finance\AssetValuation;
 use App\Services\Finance\AssetSaleService;
 use App\Models\Finance\Family;
+use App\Models\Finance\RecurringExpense;
+use App\Services\Finance\LedgerService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -136,9 +139,35 @@ class AssetController extends Controller
         return $asset;
     }
 
-    public function destroy(Family $family, Asset $asset)
+    /**
+     * Xoá tài sản. Đang gắn với khoản tích lũy cố định còn hiệu lực → không cho xoá.
+     * revert_money (mặc định có): hoàn lại các giao dịch tiền liên quan (nạp/gửi thêm, bán, rút) vào tài khoản.
+     */
+    public function destroy(Request $request, Family $family, Asset $asset, LedgerService $ledger)
     {
-        $asset->delete();
+        [$y, $m] = $family->periodOf(now());
+        $used = RecurringExpense::where('family_id', $family->id)->where('kind', 'saving')
+            ->where('asset_id', $asset->id)->where(fn ($q) => $q->whereNull('end_period')
+                ->orWhereDate('end_period', '>=', RecurringExpense::periodKey($y, $m)))
+            ->pluck('name');
+        if ($used->isNotEmpty()) {
+            throw ValidationException::withMessages(['asset' => 'Tài sản đang dùng trong tích lũy cố định: '
+                .$used->join(', ').'. Hãy xoá hoặc kết thúc khoản đó trước.']);
+        }
+
+        DB::transaction(function () use ($request, $asset, $ledger) {
+            if ($request->boolean('revert_money', true)) {
+                $records = collect()
+                    ->merge($asset->contributions()->where('status', 'confirmed')->get())
+                    ->merge($asset->sales()->where('status', 'confirmed')->get())
+                    ->merge($asset->trades()->where('status', 'confirmed')->get());
+                foreach ($records as $r) {
+                    $ledger->voidFor($r);
+                    $r->update(['status' => 'cancelled', 'cancelled_at' => now()]);
+                }
+            }
+            $asset->delete();
+        });
 
         return response()->noContent();
     }
@@ -191,14 +220,18 @@ class AssetController extends Controller
     public function destroyValuation(Family $family, Asset $asset, AssetValuation $valuation)
     {
         abort_unless($valuation->asset_id === $asset->id, 404);
-        $this->assertNotPortfolio($asset, 'Lịch sử định giá của tài khoản chứng khoán được ghi tự động.');
         if ($asset->valuations()->count() <= 1) {
             throw ValidationException::withMessages(['valuation' => 'Phải giữ lại ít nhất một lần định giá.']);
         }
 
         return DB::transaction(function () use ($asset, $valuation) {
+            // Lần định giá tạo từ khoản gửi thêm: bỏ liên kết (khoản gửi vẫn giữ) rồi mới xoá được.
+            AssetContribution::where('asset_valuation_id', $valuation->id)->update(['asset_valuation_id' => null]);
             $valuation->delete();
-            $this->syncFromValuations($asset);
+            // Tài khoản chứng khoán: giá trị hiện tại tính từ tiền mặt + các mã, chỉ xoá điểm lịch sử.
+            if (! $asset->isPortfolio()) {
+                $this->syncFromValuations($asset);
+            }
 
             return $this->detail($asset->fresh());
         });
