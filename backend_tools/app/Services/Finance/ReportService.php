@@ -382,8 +382,8 @@ class ReportService
         $target = $year * 12 + $month;
         [$cy, $cm] = $family->periodOf(now());
         $current = $cy * 12 + $cm;
-        // Tháng trước đã qua/đang diễn ra → đầu kỳ = thực tế; tháng ở xa trong tương lai → lũy kế kế hoạch từ tháng hiện tại.
-        // Kế hoạch cuối tháng sửa tay (kể cả tháng trước) → làm đầu kỳ cho tháng sau.
+        // Tháng trước đã kết thúc → đầu kỳ = thực tế tháng trước; tháng ở xa trong tương lai → lũy kế kế hoạch từ tháng hiện tại.
+        // Kế hoạch cuối tháng sửa tay của tháng chưa kết thúc → làm đầu kỳ cho tháng sau.
         $from = min($target, $current + 1);
         $opening = null;
         $openingSource = null;
@@ -395,7 +395,10 @@ class ReportService
             if (! isset($this->remainingPlanCache[$cacheKey])) {
                 if ($opening === null) {
                     $p = CarbonImmutable::create($y, $m, 1)->subMonth();
-                    $prevInput = $family->period($p->year, $p->month)->remaining_planned;
+                    // Tháng trước đã kết thúc (hiện tại thuộc tháng tài chính sau đó) → đầu kỳ luôn = thực tế tháng trước,
+                    // bỏ qua kế hoạch cuối tháng sửa tay của tháng đó.
+                    $prevEnded = $k - 1 < $current;
+                    $prevInput = $prevEnded ? null : $family->period($p->year, $p->month)->remaining_planned;
                     $opening = $prevInput !== null
                         ? (float) $prevInput
                         : (float) app(RemainingService::class)->totals($family, $p->year, $p->month)['actual'];
