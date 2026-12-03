@@ -103,3 +103,23 @@ String monthVn(dynamic v) {
 const loanStatusLabels = {'active': 'Đang vay', 'settled': 'Đã tất toán', 'paused': 'Tạm ngừng', 'closed': 'Đã đóng'};
 
 const txStatusLabels = {'draft': 'Nháp', 'confirmed': 'Đã xác nhận', 'cancelled': 'Đã hủy'};
+
+/// Số kỳ trả hàng tháng từ kỳ đầu [first] đến ngày đáo hạn [maturity] (tính cả hai đầu).
+int periodsUntil(DateTime first, DateTime maturity) {
+  final n = (maturity.year - first.year) * 12 + maturity.month - first.month + 1;
+  return n < 1 ? 1 : n;
+}
+
+/// Ngày đáo hạn (kỳ cuối) khi trả [periods] kỳ hàng tháng bắt đầu từ [first].
+DateTime maturityFrom(DateTime first, int periods) {
+  final m = DateTime(first.year, first.month + periods - 1);
+  final days = DateTime(m.year, m.month + 1, 0).day;
+  return DateTime(m.year, m.month, first.day > days ? days : first.day);
+}
+
+/// Các trường tiền đã sửa trong form: chỉ gửi trường thay đổi (ô trống = null).
+/// Dùng cho "Còn lại" lũy kế: không gửi = giữ số chuyển từ tháng trước.
+Map<String, dynamic> changedMoney(Map<String, (dynamic, String)> fields) => {
+  for (final e in fields.entries)
+    if (e.value.$2.trim() != moneyInput(e.value.$1)) e.key: parseMoney(e.value.$2),
+};

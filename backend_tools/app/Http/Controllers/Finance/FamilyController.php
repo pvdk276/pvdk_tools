@@ -32,7 +32,10 @@ class FamilyController extends Controller
 
     public function show(Request $request, Family $family)
     {
-        return $family->load('members:id,name,email') ->toArray() + ['role' => $request->attributes->get('family_role')];
+        return $family->load('members:id,name,email')->toArray() + [
+            'role' => $request->attributes->get('family_role'),
+            'me' => $request->user()->id,
+        ];
     }
 
     public function update(Request $request, Family $family)

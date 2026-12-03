@@ -16,10 +16,10 @@ class TransactionController extends Controller
     public function index(Request $request, Family $family)
     {
         $q = $family->transactions()->with([
-            'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name', 'group:id,name',
+            'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name', 'group:id,name', 'performer:id,name',
         ]);
 
-        foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method', 'expense_group_id'] as $f) {
+        foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method', 'expense_group_id', 'performed_by'] as $f) {
             $q->when($request->query($f), fn ($q, $v) => $q->where($f, $v));
         }
         if ($request->filled('year') && $request->filled('month')) {
@@ -110,6 +110,7 @@ class TransactionController extends Controller
             'note' => 'nullable|string|max:1000',
             'expense_group_id' => 'nullable|integer',
             'make_recurring' => 'nullable|boolean',
+            'performed_by' => 'nullable|integer',
         ];
     }
 }

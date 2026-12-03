@@ -42,6 +42,10 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   bool _recurring = false;
   int? _groupId;
   List _groups = [];
+
+  /// Thành viên thực hiện giao dịch.
+  int? _performerId;
+  List _members = [];
   bool _busy = false;
 
   List _categories = [];
@@ -78,6 +82,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _note.text = e['note'] ?? '';
       _draft = e['status'] == 'draft';
       _groupId = e['expense_group_id'];
+      _performerId = e['performed_by'];
     }
     _load();
   }
@@ -90,12 +95,16 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         api.get(api.f('accounts')),
         api.get(api.f('credit-cards')),
         api.get(api.f('expense-groups'), query: {'status': 'open'}),
+        api.get(api.f('')),
       ]);
       setState(() {
         _categories = r[0] as List;
         _accounts = r[1] as List;
         _cards = r[2] as List;
         _groups = r[3] as List;
+        final fam = r[4] as Map;
+        _members = List.from(fam['members'] ?? []);
+        _performerId ??= fam['me'] as int?;
         _groupId ??= widget.initialGroupId;
         // Khoản chi đã đóng nhưng giao dịch đang thuộc về nó vẫn phải hiển thị được.
         if (_groupId != null && !_groups.any((g) => g['id'] == _groupId)) {
@@ -140,6 +149,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       if (card) 'credit_card_id': _cardId,
       if (!_isEdit) 'status': _draft ? 'draft' : 'confirmed',
       if (_kind == 'expense') 'expense_group_id': _groupId,
+      if (_performerId != null) 'performed_by': _performerId,
       if (!_isEdit && _kind == 'expense' && _recurring) 'make_recurring': true,
     };
     setState(() => _busy = true);
@@ -282,6 +292,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       ],
                     ),
                   ),
+                  if (_members.length > 1 && _kind != 'transfer') _memberSection(),
                   if (_kind == 'expense') _planSection(),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -315,6 +326,46 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                 ],
               ),
             ),
+    );
+  }
+
+  /// Chọn thành viên thực hiện khoản thu/chi.
+  Widget _memberSection() {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.person_pin_rounded, size: 18, color: cs.onSurfaceVariant),
+                  const SizedBox(width: 8),
+                  Text('Thành viên', style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final m in _members)
+                    ChoiceChip(
+                      avatar: MemberAvatar(m['name'], size: 22),
+                      label: Text(m['name']),
+                      selected: _performerId == m['id'],
+                      showCheckmark: false,
+                      onSelected: (_) => setState(() => _performerId = m['id'] as int),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

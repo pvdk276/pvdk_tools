@@ -147,7 +147,7 @@ Future<void> _editStartDay(BuildContext context, AppState s) async {
                   : 'Tháng 1 bắt đầu $day/01, kết thúc trước ngày bắt đầu tháng 2. Tháng được đặt tên theo tháng bắt đầu.',
             ),
             const InfoNote(
-              'Áp dụng cho thu chi, ngân sách, còn lại, dòng tiền và báo cáo của cả gia đình, kể cả dữ liệu cũ. '
+              'Áp dụng cho thu chi, kế hoạch, còn lại, dòng tiền và báo cáo của cả gia đình, kể cả dữ liệu cũ. '
               'Ngày chốt sao kê thẻ và lịch trả nợ vay không bị ảnh hưởng. '
               'Tháng có ít ngày hơn sẽ bắt đầu từ ngày cuối tháng.',
             ),

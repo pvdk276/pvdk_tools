@@ -1133,3 +1133,53 @@ service độc lập trong Laravel (ví dụ `LoanScheduleCalculator`). Service
 nhận snapshot thông số khoản vay, các lần thanh toán đã xác nhận và các
 sự kiện trả trước; trả về lịch dự kiến mới. Không đặt công thức tính lãi
 rải rác trong Controller hoặc Livewire Component.
+
+------------------------------------------------------------------------
+
+## 18. Yêu cầu bổ sung
+
+### 18.1. Màn hình Dashboard
+
+#### Thẻ chính (main card)
+
+-   Đổi thẻ chính từ **Tài sản ròng** sang **Còn lại**.
+-   Người dùng có thể nhấn vào thẻ **Còn lại** để nhập/cập nhật trực tiếp
+    số tiền còn lại thực tế ngay trên Dashboard.
+
+#### Bố cục tổng quan
+
+-   Bỏ mục **Dòng tiền** khỏi Dashboard.
+-   Đổi tên **Ngân sách** thành **Kế hoạch** trên toàn bộ giao diện.
+-   Chia tổng quan thành 4 mục, mỗi mục hiển thị 3 chỉ số:
+
+  Mục        Kế hoạch   Thực tế   Chênh lệch
+  ---------- ---------- --------- ------------
+  Thu        ✓          ✓         ✓
+  Chi        ✓          ✓         ✓
+  Còn lại    ✓          ✓         ✓
+  Tích lũy   ✓          ✓         ✓
+
+-   Giá trị **Kế hoạch** và **Thực tế** hiển thị rõ con số, tách thành 2
+    dòng riêng biệt (không gộp chung một dòng hoặc chỉ hiển thị dạng %).
+-   Mục **Chi**: nếu có hạng mục chi con thì hiển thị dạng danh sách cha –
+    con (hạng mục cha tổng hợp từ các hạng mục con).
+
+#### Ghi nhận thực tế bằng checkbox "Đã thanh toán"
+
+-   Khoản thực tế **không** tự động phản ánh vào số tiền còn lại.
+-   Mỗi khoản có thêm checkbox **Đã thanh toán**.
+-   Khi người dùng tích chọn, hệ thống hiển thị hộp thoại xác nhận:
+    *"Trừ số tiền này trực tiếp vào số tiền còn lại thực tế?"*
+    -   **Đồng ý:** chuyển số tiền thực tế còn phải trả của khoản đó về
+        0 đồng, trừ số tiền vào **Còn lại – Thực tế** và đánh dấu khoản
+        là đã thanh toán.
+    -   **Hủy:** bỏ tích checkbox, không thay đổi số liệu.
+
+- Kế hoạch, thực tế hàng tháng sẽ được tính lũy kế của tháng trước đó
+### 18.2. Khoản vay
+
+-   Thay hiển thị **Số kỳ (tháng còn lại)** bằng **Ngày đáo hạn**.
+
+### 18.3 Member:
+- Các mục thu chi đều hiển thị thêm icon của member. 
+- Dashboard cũng tách theo member và có tổng

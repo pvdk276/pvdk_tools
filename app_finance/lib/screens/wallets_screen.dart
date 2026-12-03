@@ -415,7 +415,8 @@ class _LoansTab extends StatelessWidget {
                   children: [
                     IconText(Icons.done_all_rounded, '${(paid * 100).toStringAsFixed(0)}%'),
                     const SizedBox(width: 12),
-                    if (l['projected_end_date'] != null) IconText(Icons.flag_rounded, monthVn(l['projected_end_date'])),
+                    if (l['projected_end_date'] != null)
+                      IconText(Icons.flag_rounded, 'Đáo hạn ${dateVn(l['projected_end_date'])}'),
                     const Spacer(),
                     if (next != null)
                       IconText(

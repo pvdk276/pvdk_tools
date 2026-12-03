@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 
@@ -80,6 +81,48 @@ class _AsyncViewState extends State<AsyncView> {
       );
     }
     return RefreshIndicator(onRefresh: _reload, child: widget.builder(context, _data, _reload));
+  }
+}
+
+/// Icon thành viên: vòng tròn màu theo tên, hiển thị chữ cái đầu của tên.
+class MemberAvatar extends StatelessWidget {
+  const MemberAvatar(this.name, {super.key, this.size = 20, this.border = false});
+
+  final String? name;
+  final double size;
+
+  /// Viền nền để nổi trên icon khác (dùng khi gắn góc).
+  final bool border;
+
+  static String initials(String? name) {
+    final parts = (name ?? '').trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
+    return parts.last.characters.first.toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isCommon = name == null;
+    final c = isCommon ? Theme.of(context).colorScheme.outline : colorFor('member:$name');
+    return Tooltip(
+      message: name ?? 'Chung',
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: c,
+          shape: BoxShape.circle,
+          border: border ? Border.all(color: Theme.of(context).colorScheme.surface, width: 1.5) : null,
+        ),
+        child: isCommon
+            ? Icon(Icons.groups_rounded, size: size * .62, color: Colors.white)
+            : Text(
+                initials(name),
+                style: TextStyle(color: Colors.white, fontSize: size * .5, fontWeight: FontWeight.w800, height: 1),
+              ),
+      ),
+    );
   }
 }
 

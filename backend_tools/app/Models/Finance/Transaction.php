@@ -17,6 +17,7 @@ class Transaction extends FinanceModel
         'recurring_period' => 'date:Y-m-d',
     ];
 
+    public function family(): BelongsTo { return $this->belongsTo(Family::class); }
     public function category(): BelongsTo { return $this->belongsTo(Category::class); }
     public function account(): BelongsTo { return $this->belongsTo(FinancialAccount::class, 'financial_account_id'); }
     public function toAccount(): BelongsTo { return $this->belongsTo(FinancialAccount::class, 'to_account_id'); }

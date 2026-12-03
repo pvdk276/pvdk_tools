@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
@@ -22,11 +21,13 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
   final _principal = TextEditingController();
   final _tracking = TextEditingController();
   final _rate = TextEditingController();
-  final _term = TextEditingController(text: '120');
   final _feeRate = TextEditingController();
   DateTime _disbursed = DateTime.now();
   DateTime _firstPayment = DateTime(DateTime.now().year, DateTime.now().month + 1, DateTime.now().day);
   DateTime? _trackingStart;
+
+  /// Ngày đáo hạn (kỳ trả cuối cùng); số kỳ được tính từ ngày trả kỳ đầu đến ngày này.
+  late DateTime _maturity = maturityFrom(_firstPayment, 120);
   String _method = 'equal_principal';
   String _interestType = 'fixed';
   String _interestMethod = 'reducing_balance';
@@ -47,6 +48,10 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
+    if (_maturity.isBefore(_firstPayment)) {
+      showError(context, 'Ngày đáo hạn phải sau ngày trả kỳ đầu');
+      return;
+    }
     final s = context.read<AppState>();
     final body = {
       'name': _name.text.trim(),
@@ -64,7 +69,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
       if (_ratePeriods.isNotEmpty) 'rate_periods': _ratePeriods.map((r) => r.toJson()).toList(),
       'payment_day': _firstPayment.day,
       'first_payment_date': dateIso(_firstPayment),
-      'term_periods': int.parse(_term.text),
+      'term_periods': periodsUntil(_firstPayment, _maturity),
       'prepayment_fee_rate': _feeRate.text.trim().isEmpty ? null : double.tryParse(_feeRate.text.replaceAll(',', '.')),
       if (_recordDisbursement && !_existingLoan) 'receive_account_id': _receiveAccount,
     };
@@ -184,13 +189,13 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
               value: _firstPayment,
               onChanged: (d) => setState(() => _firstPayment = d),
             ),
-            TextFormField(
-              controller: _term,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: const InputDecoration(labelText: 'Số kỳ (tháng) còn lại'),
-              validator: (v) => (int.tryParse(v ?? '') ?? 0) < 1 ? 'Nhập số kỳ' : null,
+            DateField(
+              label: 'Ngày đáo hạn',
+              value: _maturity,
+              onChanged: (d) => setState(() => _maturity = d),
             ),
+            if (_maturity.isBefore(_firstPayment))
+              const InfoNote('Ngày đáo hạn phải sau ngày trả kỳ đầu.', warning: true),
             const SizedBox(height: 16),
             Text('Lãi suất theo từng tháng', style: Theme.of(context).textTheme.titleSmall),
             Text(

@@ -18,10 +18,10 @@ class BudgetScreen extends StatelessWidget {
       length: 3,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Ngân sách'),
+          title: const Text('Kế hoạch'),
           actions: [
             IconButton(
-              tooltip: 'Sao chép dự kiến từ tháng trước',
+              tooltip: 'Sao chép kế hoạch từ tháng trước',
               icon: const Icon(Icons.content_copy_rounded),
               onPressed: () async {
                 final r = await runAction(
@@ -152,7 +152,7 @@ class _BudgetTab extends StatelessWidget {
     );
   }
 
-  /// Thẻ tổng: Dự kiến – Thực tế – Còn lại/Vượt.
+  /// Thẻ tổng: Kế hoạch – Thực tế – Còn lại/Vượt.
   Widget _summary(BuildContext context, double planned, double actual, Color color) {
     final diff = planned - actual;
     final over = _expense ? actual > planned && planned > 0 : false;
@@ -183,7 +183,7 @@ class _BudgetTab extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  col('Dự kiến', money(planned, symbol: false), Icons.flag_rounded, null),
+                  col('Kế hoạch', money(planned, symbol: false), Icons.flag_rounded, null),
                   col('Thực tế', money(actual, symbol: false), Icons.check_circle_rounded, color),
                   col(
                     _expense ? (over ? 'Vượt' : 'Còn lại') : (actual >= planned ? 'Vượt kế hoạch' : 'Còn thiếu'),
@@ -226,6 +226,7 @@ class _BudgetTab extends StatelessWidget {
     final c = colorFor(name);
     final cs = Theme.of(context).colorScheme;
     final diff = p - a;
+    final paid = l['paid'] == true;
     return InkWell(
       onTap: () => _edit(context, l),
       child: Padding(
@@ -249,7 +250,13 @@ class _BudgetTab extends StatelessWidget {
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
-                      if (p > 0 || a > 0)
+                      if (paid)
+                        IconText(
+                          Icons.check_circle_rounded,
+                          'Đã thanh toán ${moneyShort(l['paid_amount'])}',
+                          color: AppColors.income,
+                        )
+                      else if (p > 0 || a > 0)
                         Text(
                           over
                               ? 'Vượt ${moneyShort(-diff)}'
@@ -275,7 +282,7 @@ class _BudgetTab extends StatelessWidget {
                           TextSpan(
                             children: [
                               TextSpan(
-                                text: 'Dự kiến ',
+                                text: 'Kế hoạch ',
                                 style: TextStyle(color: cs.onSurfaceVariant),
                               ),
                               TextSpan(
@@ -304,6 +311,15 @@ class _BudgetTab extends StatelessWidget {
                       ),
                     ],
                   ),
+                  if (_expense && !paid && toNum(l['outstanding']) > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: IconText(
+                        Icons.pending_actions_rounded,
+                        'Còn phải trả ${money(l['outstanding'])}',
+                        size: 11,
+                      ),
+                    ),
                   if (rec > 0 || l['note'] != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
@@ -318,6 +334,7 @@ class _BudgetTab extends StatelessWidget {
                 ],
               ),
             ),
+            if (_expense) PlanPaidCheckbox(l),
           ],
         ),
       ),
@@ -344,7 +361,7 @@ class _BudgetTab extends StatelessWidget {
               if (rec > 0) KV('Chi cố định', money(rec), icon: Icons.repeat_rounded),
               MoneyField(
                 controller: amount,
-                label: rec > 0 ? 'Dự kiến thêm' : 'Dự kiến',
+                label: rec > 0 ? 'Kế hoạch thêm' : 'Kế hoạch',
                 allowZero: true,
                 icon: Icons.flag_rounded,
               ),
@@ -400,7 +417,9 @@ class _RemainingTab extends StatelessWidget {
           children: [
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
-              child: InfoNote('Do bạn tự nhập — không tự tính bằng Thu − Chi.'),
+              child: InfoNote(
+                'Do bạn tự nhập, lũy kế từ tháng trước — tháng chưa nhập sẽ lấy Còn lại cuối tháng trước.',
+              ),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -459,6 +478,15 @@ class _RemainingTab extends StatelessWidget {
                     Text(i['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
                     const SizedBox(height: 4),
                     IconText(Icons.flag_rounded, p == null ? '—' : money(p), size: 12),
+                    if (i['actual_carried'] == true)
+                      const IconText(Icons.redo_rounded, 'Chuyển từ tháng trước', size: 11),
+                    if (toNum(i['paid_deducted']) > 0)
+                      IconText(
+                        Icons.check_circle_rounded,
+                        'Đã trừ ${moneyShort(i['paid_deducted'])} đã thanh toán',
+                        size: 11,
+                        color: AppColors.income,
+                      ),
                     if (i['note'] != null) IconText(Icons.notes_rounded, i['note'], size: 12),
                   ],
                 ),
@@ -487,7 +515,7 @@ class _RemainingTab extends StatelessWidget {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            MoneyField(controller: planned, label: 'Dự kiến', required: false, icon: Icons.flag_rounded),
+            MoneyField(controller: planned, label: 'Kế hoạch', required: false, icon: Icons.flag_rounded),
             MoneyField(controller: actual, label: 'Thực tế', required: false, icon: Icons.check_circle_outline_rounded),
             TextField(
               controller: note,
@@ -510,12 +538,82 @@ class _RemainingTab extends StatelessWidget {
         'items': [
           {
             'remaining_item_id': i['remaining_item_id'],
-            'planned_amount': parseMoney(planned.text),
-            'actual_amount': parseMoney(actual.text),
+            ...changedMoney({
+              'planned_amount': (i['planned_amount'], planned.text),
+              'actual_amount': (i['actual_amount'], actual.text),
+            }),
             'note': note.text.trim().isEmpty ? null : note.text.trim(),
           },
         ],
       }),
     );
   }
+}
+
+/// Checkbox "Đã thanh toán" của dòng kế hoạch chi (mục 18.1).
+class PlanPaidCheckbox extends StatelessWidget {
+  const PlanPaidCheckbox(this.line, {super.key});
+
+  final dynamic line;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: 'Đã thanh toán',
+    child: Checkbox(value: line['paid'] == true, onChanged: (_) => togglePlanPaid(context, line)),
+  );
+}
+
+/// Tích: hỏi xác nhận trừ trực tiếp vào Còn lại thực tế (Đồng ý → trừ, còn phải trả = 0; Hủy → không đổi).
+/// Bỏ tích: cộng trả lại số đã trừ.
+Future<void> togglePlanPaid(BuildContext context, dynamic l) async {
+  final s = context.read<AppState>();
+  final q = {'year': s.year, 'month': s.monthNo, 'category_id': l['category_id']};
+  final name = l['category_name'] as String;
+  if (l['paid'] == true) {
+    final ok = await confirm(
+      context,
+      'Bỏ đánh dấu đã thanh toán?',
+      'Cộng trả lại ${money(l['paid_amount'])} vào Còn lại thực tế.',
+      ok: 'Bỏ đánh dấu',
+    );
+    if (!ok || !context.mounted) return;
+    await runAction(context, () => s.api.post(s.api.f('budgets/unpay'), q));
+    return;
+  }
+  final p = toNum(l['planned_amount']);
+  final amount = TextEditingController(text: moneyInput(p > 0 ? p : toNum(l['actual_amount'])));
+  final key = GlobalKey<FormState>();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: IconBubble(categoryIcon(name), color: colorFor(name), size: 48),
+      title: Text('Đã thanh toán: $name'),
+      content: Form(
+        key: key,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Trừ số tiền này trực tiếp vào số tiền còn lại thực tế?'),
+            const SizedBox(height: 8),
+            MoneyField(controller: amount, label: 'Số tiền', allowZero: true, icon: Icons.payments_rounded),
+            const SizedBox(height: 8),
+            const InfoNote('Còn phải trả của khoản này chuyển về 0. Số dư tài khoản không thay đổi.'),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+        FilledButton(
+          onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+          child: const Text('Đồng ý'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  await runAction(
+    context,
+    () => s.api.post(s.api.f('budgets/pay'), {...q, 'amount': parseMoney(amount.text) ?? 0}),
+    success: 'Đã trừ vào Còn lại thực tế',
+  );
 }

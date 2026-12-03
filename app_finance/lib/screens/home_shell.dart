@@ -60,7 +60,7 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(
             icon: Icon(Icons.donut_large_outlined),
             selectedIcon: Icon(Icons.donut_large_rounded),
-            label: 'Ngân sách',
+            label: 'Kế hoạch',
           ),
           NavigationDestination(
             icon: Icon(Icons.account_balance_wallet_outlined),

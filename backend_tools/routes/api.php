@@ -53,6 +53,10 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::get('budgets', [BudgetController::class, 'index']);
         Route::put('budgets', [BudgetController::class, 'upsert']);
         Route::post('budgets/copy-previous', [BudgetController::class, 'copyPrevious']);
+        Route::post('budgets/pay', [BudgetController::class, 'pay']);
+        Route::post('budgets/unpay', [BudgetController::class, 'unpay']);
+        Route::get('accumulation', [BudgetController::class, 'accumulation']);
+        Route::put('accumulation', [BudgetController::class, 'updateAccumulation']);
 
         Route::get('remaining', [RemainingController::class, 'index']);
         Route::put('remaining', [RemainingController::class, 'upsert']);

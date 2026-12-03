@@ -1,5 +1,15 @@
 // Dữ liệu mẫu cho ảnh chụp giao diện.
-final family = <String, dynamic>{'id': 1, 'name': 'Nhà Minh An', 'role': 'owner', 'month_start_day': 1};
+final family = <String, dynamic>{
+  'id': 1,
+  'name': 'Nhà Minh An',
+  'role': 'owner',
+  'month_start_day': 1,
+  'me': 1,
+  'members': [
+    {'id': 1, 'name': 'Minh An', 'email': 'an@example.com'},
+    {'id': 2, 'name': 'Thu Lan', 'email': 'lan@example.com'},
+  ],
+};
 
 Map<String, dynamic> _cat(int id, String name, String type) => {
   'id': id,
@@ -179,9 +189,12 @@ final transactions = {
   ],
 };
 
-Map<String, dynamic> _line(int catId, int planned, int actual, [String? note, int recurring = 0]) {
+Map<String, dynamic> _line(int catId, int planned, int actual, [String? note, int recurring = 0, int? paid]) {
   final c = categories.firstWhere((c) => c['id'] == catId);
   return {
+    'paid': paid != null,
+    'paid_amount': paid,
+    'outstanding': paid != null ? 0 : (planned > actual ? planned - actual : 0),
     'category_id': catId,
     'category_name': c['name'],
     'planned_amount': planned,
@@ -195,7 +208,7 @@ Map<String, dynamic> _line(int catId, int planned, int actual, [String? note, in
 
 final expenseBudgets = [
   _line(1, 6000000, 4850000),
-  _line(2, 1500000, 1250000),
+  _line(2, 1500000, 1250000, null, 0, 1500000),
   _line(4, 300000, 300000, null, 300000),
   _line(5, 6500000, 6500000, null, 6500000),
   _line(7, 1200000, 1450000),
@@ -207,10 +220,16 @@ final incomeBudgets = [_line(50, 32000000, 32000000), _line(51, 5000000, 4500000
 
 final dashboard = {
   'period': {'year': 2026, 'month': 12, 'start': '2026-12-01', 'end': '2026-12-31'},
-  'income': {'planned': 37200000, 'actual': 36500000, 'scope': 'Tổng giao dịch thu đã xác nhận trong tháng'},
+  'income': {
+    'planned': 37200000,
+    'actual': 36500000,
+    'difference': -700000,
+    'scope': 'Tổng giao dịch thu đã xác nhận trong tháng',
+  },
   'expense': {
     'planned': 20000000,
     'actual': 18820000,
+    'difference': -1180000,
     'consumption': 16470000,
     'financial': 2350000,
     'scope': 'Chi tiêu theo ngày giao dịch (gồm mua bằng thẻ), không gồm trả nợ gốc và thanh toán thẻ',
@@ -218,6 +237,7 @@ final dashboard = {
   'remaining': {
     'planned': 15000000,
     'actual': 12500000,
+    'difference': -2500000,
     'scope': 'Do người dùng tự nhập',
     'reference_income_minus_expense': 17680000,
   },
@@ -259,6 +279,37 @@ final dashboard = {
         'overdue': false,
       },
     ],
+  },
+  'accumulation': {
+    'planned': 5000000,
+    'actual': 6000000,
+    'difference': 1000000,
+    'planned_input': 5000000,
+    'actual_input': 6000000,
+    'assets_total': 685000000,
+    'scope': 'Do người dùng tự nhập theo tháng',
+  },
+  'expense_lines': expenseBudgets,
+  'expense_groups': [
+    {
+      'id': 1,
+      'name': 'Đi về Tết',
+      'planned_amount': 8000000,
+      'total': 6950000,
+      'items': [
+        {'id': 1, 'name': 'Vé xe', 'transaction_date': '2026-12-20', 'amount': 1800000, 'performer': {'id': 1, 'name': 'Minh An'}},
+        {'id': 2, 'name': 'Quà biếu', 'transaction_date': '2026-12-22', 'amount': 4200000, 'performer': {'id': 2, 'name': 'Thu Lan'}},
+        {'id': 3, 'name': 'Ăn uống', 'transaction_date': '2026-12-24', 'amount': 950000, 'performer': null},
+      ],
+    },
+  ],
+  'by_member': {
+    'items': [
+      {'id': 1, 'name': 'Minh An', 'income': 32000000, 'expense': 9800000, 'net': 22200000},
+      {'id': 2, 'name': 'Thu Lan', 'income': 4500000, 'expense': 7400000, 'net': -2900000},
+      {'id': null, 'name': 'Chung', 'income': 0, 'expense': 1620000, 'net': -1620000},
+    ],
+    'total': {'income': 36500000, 'expense': 18820000, 'net': 17680000},
   },
   'over_budget': [_line(7, 1200000, 1450000), _line(11, 3000000, 4350000)],
   'trend': [

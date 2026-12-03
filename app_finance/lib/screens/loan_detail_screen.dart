@@ -86,7 +86,8 @@ class LoanDetailScreen extends StatelessWidget {
               KV('Trả gốc', loanMethodLabels[l['repayment_method']] ?? ''),
               KV('Tính lãi theo', interestMethodLabels[l['interest_method']] ?? ''),
               KV('Lãi còn lại dự kiến', money(l['remaining_interest'])),
-              if (l['projected_end_date'] != null) KV('Kết thúc dự kiến', dateVn(l['projected_end_date'])),
+              if (l['projected_end_date'] != null)
+                KV('Ngày đáo hạn', dateVn(l['projected_end_date']), icon: Icons.flag_rounded),
               if (l['next_due'] != null)
                 KV(
                   'Kỳ tới ${dateVn(l['next_due']['due_date'])}',
@@ -603,7 +604,11 @@ class LoanDetailScreen extends StatelessWidget {
   Future<void> _recalculate(BuildContext context, dynamic l) async {
     final s = context.read<AppState>();
     final rate = TextEditingController(text: '${toNum(l['annual_interest_rate'])}');
-    final periods = TextEditingController();
+    DateTime? maturity;
+    // Số kỳ còn lại tính từ kỳ chưa trả gần nhất đến ngày đáo hạn mới.
+    final nextDue = l['next_due'] != null
+        ? DateTime.parse(l['next_due']['due_date'])
+        : DateTime(DateTime.now().year, DateTime.now().month + 1, DateTime.now().day);
     final fixed = TextEditingController();
     final reason = TextEditingController();
     var mode = 'reduce_payment';
@@ -664,10 +669,24 @@ class LoanDetailScreen extends StatelessWidget {
                   onChanged: (v) => set(() => mode = v!),
                 ),
                 if (mode == 'reduce_payment')
-                  TextField(
-                    controller: periods,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Số kỳ còn lại (để trống = giữ nguyên)'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DateField(
+                          label: maturity == null ? 'Ngày đáo hạn (giữ nguyên)' : 'Ngày đáo hạn mới',
+                          value: maturity ?? (l['projected_end_date'] != null
+                              ? DateTime.parse(l['projected_end_date'])
+                              : nextDue),
+                          onChanged: (d) => set(() => maturity = d),
+                        ),
+                      ),
+                      if (maturity != null)
+                        IconButton(
+                          tooltip: 'Giữ nguyên',
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => set(() => maturity = null),
+                        ),
+                    ],
                   )
                 else
                   MoneyField(
@@ -698,7 +717,7 @@ class LoanDetailScreen extends StatelessWidget {
         'repayment_method': method,
         'interest_method': interestMethod,
         'annual_interest_rate': double.tryParse(rate.text.replaceAll(',', '.')),
-        if (periods.text.trim().isNotEmpty) 'remaining_periods': int.tryParse(periods.text.trim()),
+        if (mode == 'reduce_payment' && maturity != null) 'remaining_periods': periodsUntil(nextDue, maturity!),
         if (fixed.text.trim().isNotEmpty) 'fixed_amount': parseMoney(fixed.text),
         'reason': reason.text.trim().isEmpty ? null : reason.text.trim(),
       }),
@@ -754,7 +773,7 @@ class LoanPreviewScreen extends StatelessWidget {
                           v['status'],
                     ),
                     KV('Tổng lãi còn lại dự kiến', money(v['total_remaining_interest'])),
-                    if (v['projected_end_date'] != null) KV('Kết thúc dự kiến', dateVn(v['projected_end_date'])),
+                    if (v['projected_end_date'] != null) KV('Ngày đáo hạn', dateVn(v['projected_end_date'])),
                   ],
                 ),
               ),
@@ -891,8 +910,7 @@ class LoanPreviewScreen extends StatelessWidget {
                 moneyShort(a['total_remaining_interest']),
                 moneyShort(b['total_remaining_interest']),
               ),
-              row('Số kỳ còn lại', '${a['remaining_periods']}', '${b['remaining_periods']}'),
-              row('Kết thúc', dateVn(a['end_date']), dateVn(b['end_date'])),
+              row('Ngày đáo hạn', dateVn(a['end_date']), dateVn(b['end_date'])),
               row(
                 'Phí trả trước',
                 money(a['prepayment_fee'], symbol: false),
@@ -943,7 +961,7 @@ class LoanVersionsScreen extends StatelessWidget {
                 title: Text(v['reason'] ?? ''),
                 subtitle: Text(
                   '${statusLabels[v['status']]} · ${loanMethodLabels[v['calculation_method']] ?? v['calculation_method']}'
-                  '\nLãi còn lại ${money(v['total_remaining_interest'])} · Kết thúc ${dateVn(v['projected_end_date'])}'
+                  '\nLãi còn lại ${money(v['total_remaining_interest'])} · Đáo hạn ${dateVn(v['projected_end_date'])}'
                   '${v['creator'] != null ? ' · ${v['creator']['name']}' : ''}',
                 ),
                 isThreeLine: true,

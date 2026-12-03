@@ -6,6 +6,8 @@ use Carbon\CarbonImmutable;
 
 class FinancePeriod extends FinanceModel
 {
+    protected $casts = ['accumulation_planned' => 'decimal:2', 'accumulation_actual' => 'decimal:2'];
+
     public function family(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
         return $this->belongsTo(Family::class);

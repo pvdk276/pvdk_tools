@@ -21,8 +21,11 @@ class ReportService
         $income = $this->incomeExpense($family, $start, $end);
         $budgets = $this->budgetSummary($family, $period->id, $year, $month);
 
-        $remaining = $family->remainingRecords()->where('finance_period_id', $period->id);
         $netWorth = $this->netWorth($family);
+        $expenseActual = round($income['consumption'] + $income['financial'], 2);
+        $remaining = app(RemainingService::class)->totals($family, $year, $month);
+        $remainingPlanned = $remaining['planned'];
+        $remainingActual = $remaining['actual'];
 
         return [
             'period' => [
@@ -34,21 +37,29 @@ class ReportService
             'income' => [
                 'planned' => $budgets['income'],
                 'actual' => $income['income'],
+                'difference' => round($income['income'] - $budgets['income'], 2),
                 'scope' => 'Tổng giao dịch thu đã xác nhận trong tháng',
             ],
             'expense' => [
                 'planned' => $budgets['expense'],
-                'actual' => round($income['consumption'] + $income['financial'], 2),
+                'actual' => $expenseActual,
+                'difference' => round($expenseActual - $budgets['expense'], 2),
                 'consumption' => $income['consumption'],
                 'financial' => $income['financial'],
                 'scope' => 'Chi tiêu ghi nhận theo ngày giao dịch (gồm mua bằng thẻ), không gồm trả nợ gốc và thanh toán thẻ',
             ],
             'remaining' => [
-                'planned' => round((float) (clone $remaining)->sum('planned_amount'), 2),
-                'actual' => round((float) (clone $remaining)->sum('actual_amount'), 2),
-                'scope' => 'Do người dùng tự nhập, không tự tính',
+                'planned' => $remainingPlanned,
+                'actual' => $remainingActual,
+                'difference' => round($remainingActual - $remainingPlanned, 2),
+                'scope' => 'Do người dùng tự nhập, không tự tính Thu − Chi. Lũy kế: tháng không nhập thì lấy Còn lại cuối tháng trước. Tích "Đã thanh toán" trên dòng kế hoạch sẽ trừ vào Còn lại thực tế',
                 'reference_income_minus_expense' => round($income['income'] - $income['consumption'] - $income['financial'], 2),
             ],
+            'accumulation' => $this->accumulation($family, $year, $month, $netWorth),
+            'expense_lines' => collect($this->budgetLines($family, 'expense', $year, $month))
+                ->filter(fn ($l) => $l['planned_amount'] > 0 || $l['actual_amount'] > 0 || $l['paid'])->values()->all(),
+            'expense_groups' => $this->expenseGroups($family, $start, $end),
+            'by_member' => $this->byMember($family, $start, $end, $income),
             'cash_flow' => $this->cashFlow($family, $start, $end),
             'net_worth' => $netWorth,
             'due_soon' => $this->dueSoon($family),
@@ -80,6 +91,98 @@ class ReportService
             'financial' => round((float) $base()->where('kind', 'expense')->where('expense_nature', 'financial')->sum('amount') + $loanCosts, 2),
             'loan_principal_paid' => round($loanPrincipal, 2),
             'card_payments' => round($cardPayments, 2),
+        ];
+    }
+
+    /** Tích lũy kế hoạch/thực tế của tháng (người dùng nhập), kèm tổng tài sản hiện có để tham khảo. */
+    public function accumulation(Family $family, int $year, int $month, ?array $netWorth = null): array
+    {
+        $period = $family->period($year, $month);
+        $planned = $period->accumulation_planned !== null ? round((float) $period->accumulation_planned, 2) : null;
+        $actual = $period->accumulation_actual !== null ? round((float) $period->accumulation_actual, 2) : null;
+        $netWorth ??= $this->netWorth($family);
+
+        return [
+            'planned' => $planned ?? 0.0,
+            'actual' => $actual ?? 0.0,
+            'difference' => round(($actual ?? 0) - ($planned ?? 0), 2),
+            'planned_input' => $planned,
+            'actual_input' => $actual,
+            'assets_total' => $netWorth['assets'],
+            'scope' => 'Do người dùng tự nhập theo tháng. Tổng tài sản tích lũy hiện có chỉ để tham khảo',
+        ];
+    }
+
+    /**
+     * Khoản chi có chi tiết phát sinh trong tháng, dạng cha – con: cha = tổng các khoản con đã xác nhận trong tháng.
+     */
+    public function expenseGroups(Family $family, CarbonImmutable $start, CarbonImmutable $end): array
+    {
+        $txs = $family->transactions()->where('status', 'confirmed')->where('kind', 'expense')
+            ->whereNotNull('expense_group_id')
+            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+            ->with(['group:id,name,planned_amount', 'category:id,name', 'performer:id,name'])
+            ->orderBy('transaction_date')->orderBy('id')->get();
+
+        return $txs->groupBy('expense_group_id')->map(function ($items) {
+            $g = $items->first()->group;
+
+            return [
+                'id' => $g?->id,
+                'name' => $g?->name,
+                'planned_amount' => $g?->planned_amount !== null ? (float) $g->planned_amount : null,
+                'total' => round((float) $items->sum('amount'), 2),
+                'items' => $items->map(fn ($t) => [
+                    'id' => $t->id,
+                    'name' => $t->description ?: $t->category?->name,
+                    'category_name' => $t->category?->name,
+                    'transaction_date' => $t->transaction_date->toDateString(),
+                    'amount' => round((float) $t->amount, 2),
+                    'performer' => $t->performer ? ['id' => $t->performer->id, 'name' => $t->performer->name] : null,
+                ])->values()->all(),
+            ];
+        })->sortByDesc('total')->values()->all();
+    }
+
+    /**
+     * Thu/chi thực tế theo thành viên thực hiện (performed_by) và tổng.
+     * Phần không gắn được cho thành viên (lãi/phí khoản vay, giao dịch không có người thực hiện)
+     * gom vào dòng "Chung" để tổng các dòng khớp với tổng Thu/Chi của Dashboard.
+     */
+    public function byMember(Family $family, CarbonImmutable $start, CarbonImmutable $end, ?array $ie = null): array
+    {
+        $ie ??= $this->incomeExpense($family, $start, $end);
+        $rows = $family->transactions()->where('status', 'confirmed')->whereIn('kind', ['income', 'expense'])
+            ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+            ->whereNotNull('performed_by')
+            ->selectRaw('performed_by, kind, SUM(amount) as total')->groupBy('performed_by', 'kind')->get();
+        $sum = fn (int $uid, string $kind) => round((float) $rows
+            ->filter(fn ($r) => (int) $r->performed_by === $uid && $r->kind === $kind)->sum('total'), 2);
+
+        $items = $family->members()->orderBy('family_members.id')->get(['users.id', 'users.name'])
+            ->map(fn ($u) => [
+                'id' => $u->id,
+                'name' => $u->name,
+                'income' => $sum($u->id, 'income'),
+                'expense' => $sum($u->id, 'expense'),
+            ])->values()->all();
+
+        $totalIncome = $ie['income'];
+        $totalExpense = round($ie['consumption'] + $ie['financial'], 2);
+        $otherIncome = round($totalIncome - array_sum(array_column($items, 'income')), 2);
+        $otherExpense = round($totalExpense - array_sum(array_column($items, 'expense')), 2);
+        if ($otherIncome != 0 || $otherExpense != 0) {
+            $items[] = ['id' => null, 'name' => 'Chung', 'income' => $otherIncome, 'expense' => $otherExpense];
+        }
+
+        return [
+            'items' => array_map(fn ($i) => $i + ['net' => round($i['income'] - $i['expense'], 2)], $items),
+            'total' => [
+                'income' => $totalIncome,
+                'expense' => $totalExpense,
+                'net' => round($totalIncome - $totalExpense, 2),
+            ],
+            'scope' => 'Theo thành viên thực hiện giao dịch; "Chung" gồm lãi/phí khoản vay và giao dịch chưa gán thành viên',
         ];
     }
 
@@ -124,6 +227,7 @@ class ReportService
                 $rec = round((float) ($recurring[$c->id]->total ?? 0), 2);
                 $p = round($extra + $rec, 2);
                 $a = round((float) ($actual[$c->id] ?? 0), 2);
+                $paidAt = $planned[$c->id]->paid_at ?? null;
 
                 return [
                     'category_id' => $c->id,
@@ -136,6 +240,11 @@ class ReportService
                     'actual_amount' => $a,
                     'difference' => round($a - $p, 2),
                     'note' => $planned[$c->id]->note ?? null,
+                    // Mục 18.1: đã thanh toán → còn phải trả = 0, số tiền đã trừ vào Còn lại thực tế.
+                    'paid' => $paidAt !== null,
+                    'paid_at' => $paidAt?->toDateTimeString(),
+                    'paid_amount' => $paidAt ? round((float) $planned[$c->id]->paid_amount, 2) : null,
+                    'outstanding' => $paidAt ? 0.0 : round(max($p - $a, 0), 2),
                 ];
             })->values()->all();
     }

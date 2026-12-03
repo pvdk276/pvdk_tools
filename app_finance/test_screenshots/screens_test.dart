@@ -81,6 +81,13 @@ void main() {
   testWidgets('screens', (tester) async {
     await boot(tester);
     await shot(tester, '1_dashboard');
+    await tester.drag(find.byType(ListView).last, const Offset(0, -900));
+    await shot(tester, '1b_dashboard_scrolled');
+    await tester.tap(find.text('Đi về Tết'));
+    await tester.drag(find.byType(ListView).last, const Offset(0, -500));
+    await shot(tester, '1c_dashboard_members');
+    await tester.drag(find.byType(ListView).last, const Offset(0, 1400));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byIcon(Icons.receipt_long_outlined));
     await shot(tester, '2_transactions');

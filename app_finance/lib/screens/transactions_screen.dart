@@ -280,6 +280,10 @@ class _GroupRow extends StatelessWidget {
       for (final t in items)
         if (t['category'] != null) t['category']['name'],
     };
+    final members = <String>{
+      for (final t in items)
+        if (t['performer'] != null) t['performer']['name'],
+    };
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
       leading: const IconBubble(Icons.folder_open_rounded, color: groupColor, size: 42),
@@ -298,6 +302,9 @@ class _GroupRow extends StatelessWidget {
               padding: const EdgeInsets.only(right: 3),
               child: Icon(categoryIcon(c), size: 15, color: colorFor(c)),
             ),
+          if (members.isNotEmpty) const SizedBox(width: 4),
+          for (final m in members.take(4))
+            Padding(padding: const EdgeInsets.only(right: 2), child: MemberAvatar(m, size: 16)),
         ],
       ),
       trailing: Text(
@@ -342,6 +349,8 @@ class TransactionTile extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           IconBubble(icon, color: bubbleColor, size: 42),
+          if (tx['performer'] != null)
+            Positioned(left: -4, bottom: -4, child: MemberAvatar(tx['performer']['name'], size: 18, border: true)),
           if (draft || tx['expense_nature'] == 'financial')
             Positioned(
               right: -4,
@@ -464,6 +473,8 @@ class TransactionDetailScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     KV('Ngày', dateVn(tx['transaction_date']), icon: Icons.event_rounded),
+                    if (tx['performer'] != null)
+                      KV('Thành viên', tx['performer']['name'], icon: Icons.person_pin_rounded),
                     if (tx['group'] != null)
                       KV('Thuộc khoản chi', tx['group']['name'], icon: Icons.folder_open_rounded),
                     if (tx['recurring_expense'] != null)

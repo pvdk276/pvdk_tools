@@ -41,7 +41,7 @@ class TransactionService
             return $tx;
         });
 
-        return [$tx->fresh(['category', 'account', 'toAccount', 'creditCard']), $warnings];
+        return [$tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']), $warnings];
     }
 
     public function update(Transaction $tx, array $data): Transaction
@@ -52,16 +52,19 @@ class TransactionService
 
         if ($tx->status === 'confirmed') {
             // Giao dịch đã xác nhận chỉ cho sửa thông tin mô tả; thay đổi tiền/tài khoản phải hủy và tạo lại.
-            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'reference_no', 'expense_group_id']));
+            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'reference_no', 'expense_group_id', 'performed_by']));
             if (isset($allowed['category_id'])) {
                 $this->assertCategory($tx->family, $tx->kind, $allowed['category_id']);
+            }
+            if (array_key_exists('performed_by', $allowed)) {
+                $allowed['performed_by'] = $this->assertMember($tx->family, $allowed['performed_by']) ?? $tx->performed_by;
             }
             if (array_key_exists('expense_group_id', $allowed)) {
                 $allowed['expense_group_id'] = $tx->kind === 'expense' ? $this->assertGroup($tx->family, $allowed['expense_group_id']) : null;
             }
             $tx->update($allowed);
 
-            return $tx->fresh(['category', 'account', 'toAccount', 'creditCard']);
+            return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
         }
 
         $merged = array_merge($tx->only([
@@ -72,7 +75,7 @@ class TransactionService
         $merged['transaction_date'] = (string) ($data['transaction_date'] ?? $tx->transaction_date->toDateString());
         $tx->update($this->normalize($tx->family, $merged));
 
-        return $tx->fresh(['category', 'account', 'toAccount', 'creditCard']);
+        return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
     }
 
     public function confirm(Transaction $tx): Transaction
@@ -151,6 +154,14 @@ class TransactionService
         $data['status'] ??= 'confirmed';
         $data['confirmed_at'] = $data['status'] === 'confirmed' ? now() : null;
 
+        // Thành viên thực hiện: bỏ trống thì giữ mặc định (người nhập).
+        if (array_key_exists('performed_by', $data)) {
+            $data['performed_by'] = $this->assertMember($family, $data['performed_by']);
+            if ($data['performed_by'] === null) {
+                unset($data['performed_by']);
+            }
+        }
+
         if ($kind !== 'expense') {
             $data['expense_group_id'] = null;
             $data['recurring_expense_id'] = null;
@@ -201,6 +212,19 @@ class TransactionService
         }
 
         return $data;
+    }
+
+    /** Thành viên thực hiện phải thuộc gia đình. */
+    private function assertMember(Family $family, $id): ?int
+    {
+        if (empty($id)) {
+            return null;
+        }
+        if (! $family->memberships()->where('member_id', $id)->exists()) {
+            throw ValidationException::withMessages(['performed_by' => 'Thành viên không thuộc gia đình.']);
+        }
+
+        return (int) $id;
     }
 
     /** Khoản chi có chi tiết phải thuộc cùng gia đình. */
