@@ -1288,26 +1288,53 @@ class _AccumulationBreakdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final opening = List.from(acc['opening_items'] ?? []);
-    final fixedItems = List.from(fixed['items'] ?? []).where((r) => r['is_skipped'] != true).toList();
-    final extra = List.from(items['items'] ?? []);
+    // Mỗi khoản (theo tài sản) = đầu tháng (thực tế tháng trước) + gửi cố định ± kế hoạch thêm của tháng.
+    final rows = <String, ({String name, double opening, double add})>{};
+    void put(String key, String name, {double opening = 0, double add = 0}) {
+      final r = rows[key];
+      rows[key] = (name: r?.name ?? name, opening: (r?.opening ?? 0) + opening, add: (r?.add ?? 0) + add);
+    }
+
+    var split = 0.0;
+    for (final a in List.from(acc['opening_items'] ?? [])) {
+      put('a${a['id']}', a['name'], opening: toNum(a['value']));
+      split += toNum(a['value']);
+    }
+    // Đầu tháng không tách được theo tài sản (vd nhập tay thực tế) → một dòng riêng.
+    final rest = toNum(acc['opening_planned']) - split;
+    if (rest.abs() >= 1) {
+      put('opening', acc['opening_source'] == 'actual' ? 'Thực tế tháng trước' : 'Kế hoạch tháng trước', opening: rest);
+    }
+    for (final r in List.from(fixed['items'] ?? []).where((r) => r['is_skipped'] != true)) {
+      r['asset_id'] != null
+          ? put('a${r['asset_id']}', r['asset']?['name'] ?? r['name'], add: toNum(r['amount']))
+          : put('f${r['id']}', r['name'], add: toNum(r['amount']));
+    }
+    for (final i in List.from(items['items'] ?? [])) {
+      i['asset_id'] != null
+          ? put('a${i['asset_id']}', i['asset']?['name'] ?? i['name'], add: toNum(i['amount']))
+          : put('p${i['id']}', i['name'], add: toNum(i['amount']));
+    }
     String m(dynamic v) => money(v, symbol: false);
     return PlanSection(
-      title: 'Tổng kế hoạch lũy kế',
+      title: 'Tổng kế hoạch tích lũy',
       icon: Icons.stacked_line_chart_rounded,
       color: color,
+      empty: 'Chưa có khoản tích lũy.',
       children: [
-        PlanLine(
-          acc['opening_source'] == 'actual' ? 'Thực tế tháng trước' : 'Kế hoạch tháng trước',
-          m(acc['opening_planned']),
-          bold: true,
-        ),
-        for (final a in opening) PlanLine('   ${a['name']}', m(a['value'])),
-        PlanLine('+ Gửi tích lũy cố định', m(acc['saving_fixed_planned'] ?? 0), bold: true),
-        for (final r in fixedItems) PlanLine('   ${r['name']}', m(r['amount'])),
-        PlanLine('± Kế hoạch thêm', _SavingPlanItems._signed(items['total']), bold: true),
-        for (final i in extra) PlanLine('   ${i['name']}', _SavingPlanItems._signed(i['amount'])),
-        PlanLine('= Tổng lũy kế', m(acc['computed'] ?? acc['planned']), bold: true, color: color),
+        for (final r in rows.values)
+          PlanLine(
+            r.name,
+            m(r.opening + r.add),
+            hint: r.add == 0 ? null : 'Đầu tháng ${m(r.opening)} ${_SavingPlanItems._signed(r.add)}',
+          ),
+        if (rows.isNotEmpty)
+          PlanLine(
+            'Tổng kế hoạch tích lũy đến hiện tại',
+            m(acc['computed'] ?? acc['planned']),
+            bold: true,
+            color: color,
+          ),
       ],
     );
   }
