@@ -7,6 +7,7 @@ use App\Models\Finance\Category;
 use App\Models\Finance\Family;
 use App\Models\Finance\LiabilitySchedule;
 use App\Models\Finance\PlanItem;
+use App\Models\Finance\RecurringExpense;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -544,49 +545,90 @@ class ReportService
     }
 
     /**
-     * Chi tiết dòng "Chi" của Còn lại (không gồm chi bằng thẻ):
-     *  - planned: khoản chi cố định của tháng + dự kiến nhập thêm theo danh mục (tổng = Chi KH);
-     *  - actual: khoản chi đã thanh toán trong tháng (tổng = Chi TT).
+     * Chi tiết một dòng của Còn lại theo từng khoản: Còn lại = KH − TT (đã trả / đã nhận / đã gửi).
+     *  - expense: chi cố định (không trả bằng thẻ) + dự kiến thêm theo danh mục; TT = khoản chi đã thanh toán, không gồm thẻ.
+     *  - income : thu cố định + dự kiến thêm theo danh mục; TT = khoản thu đã nhận.
+     *  - saving : gửi tích lũy cố định + kế hoạch lẻ; TT = số đã gửi vào tài sản.
+     * TT không khớp khoản kế hoạch nào → dòng "ngoài kế hoạch" (KH = 0). Tổng khớp với dòng tương ứng của Còn lại.
      */
-    public function expenseDetail(Family $family, int $year, int $month): array
+    public function remainingDetail(Family $family, int $year, int $month, string $kind): array
     {
-        $period = $family->period($year, $month);
         [$start, $end] = $family->periodRange($year, $month);
+        $range = [$start->toDateString(), $end->toDateString()];
+        $rows = [];
+        $row = fn (string $name, ?string $category, float $planned, float $actual, string $type, ?string $note = null) => [
+            'name' => $name,
+            'category' => $category,
+            'planned' => round($planned, 2),
+            'actual' => round($actual, 2),
+            'left' => round($planned - $actual, 2),
+            'type' => $type, // fixed | extra | unplanned
+            'note' => $note,
+        ];
 
-        $fixed = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: 'expense')
-            ->where('payment_method', '!=', 'credit_card')
-            ->map(fn ($i) => [
-                'name' => $i['name'] ?: $i['category']?->name,
-                'category' => $i['category']?->name,
-                'amount' => $i['amount'],
-                'day' => $i['day_of_month'],
-                'fixed' => true,
-            ]);
-        $extra = $family->budgets()->where('finance_period_id', $period->id)
-            ->join('categories', 'categories.id', '=', 'budgets.category_id')->where('categories.type', 'expense')
-            ->where('budgets.planned_amount', '!=', 0)
-            ->get(['categories.name as name', 'budgets.planned_amount as amount'])
-            ->map(fn ($b) => ['name' => $b->name, 'category' => $b->name, 'amount' => round((float) $b->amount, 2),
-                'day' => null, 'fixed' => false]);
-        $planned = $fixed->concat($extra)->values();
+        if ($kind === 'saving') {
+            $fixed = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: 'saving');
+            $done = AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
+                ->whereBetween('contribution_date', $range)->with('asset:id,name')->get();
+            $fixedIds = $fixed->pluck('id')->all();
+            foreach ($fixed as $i) {
+                $rows[] = $row($i['name'] ?: ($i['asset']?->name ?? 'Tích lũy'), null, (float) $i['amount'],
+                    (float) $done->where('recurring_expense_id', $i['id'])->sum('amount'), 'fixed', 'Ngày '.$i['day_of_month']);
+            }
+            // Số gửi lẻ (không theo khoản cố định), theo tài sản; trừ dần vào kế hoạch lẻ cùng tài sản.
+            $loose = $done->reject(fn ($c) => in_array($c->recurring_expense_id, $fixedIds))
+                ->groupBy('asset_id')->map(fn ($g) => (float) $g->sum('amount'))->all();
+            foreach (PlanItem::where('family_id', $family->id)->where('kind', 'saving')
+                ->whereDate('period', RecurringExpense::periodKey($year, $month))->orderBy('id')->get() as $p) {
+                $used = $p->amount > 0 ? min((float) $p->amount, $loose[$p->asset_id] ?? 0) : 0;
+                if ($p->asset_id && $used > 0) {
+                    $loose[$p->asset_id] -= $used;
+                }
+                $rows[] = $row($p->name, null, (float) $p->amount, $used, 'extra');
+            }
+            foreach ($loose as $assetId => $amount) {
+                if (round($amount, 2) != 0) {
+                    $rows[] = $row($done->firstWhere('asset_id', $assetId)?->asset?->name ?? 'Tích lũy', null, 0, $amount, 'unplanned');
+                }
+            }
+        } else {
+            $fixed = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: $kind)
+                ->when($kind === 'expense', fn ($c) => $c->where('payment_method', '!=', 'credit_card'));
+            $done = $family->transactions()->spent()->where('kind', $kind)
+                ->when($kind === 'expense', fn ($q) => $q->where('payment_method', '!=', 'credit_card'))
+                ->whereBetween('report_date', $range)->with('category:id,name')->get();
+            $fixedIds = $fixed->pluck('id')->all();
+            foreach ($fixed as $i) {
+                $rows[] = $row($i['name'] ?: ($i['category']?->name ?? ''), $i['category']?->name, (float) $i['amount'],
+                    (float) $done->where('recurring_expense_id', $i['id'])->sum('amount'), 'fixed', 'Ngày '.$i['day_of_month']);
+            }
+            $loose = $done->reject(fn ($t) => $t->recurring_expense_id && in_array($t->recurring_expense_id, $fixedIds));
+            $budgets = $family->budgets()->where('finance_period_id', $family->period($year, $month)->id)
+                ->join('categories', 'categories.id', '=', 'budgets.category_id')->where('categories.type', $kind)
+                ->where('budgets.planned_amount', '!=', 0)
+                ->get(['budgets.category_id', 'categories.name as name', 'budgets.planned_amount as amount']);
+            foreach ($budgets as $b) {
+                $rows[] = $row($b->name, $b->name, (float) $b->amount,
+                    (float) $loose->where('category_id', $b->category_id)->sum('amount'), 'extra');
+            }
+            $budgetCats = $budgets->pluck('category_id')->all();
+            foreach ($loose->reject(fn ($t) => in_array($t->category_id, $budgetCats))->groupBy('category_id') as $g) {
+                $cat = $g->first()->category?->name;
+                $name = $g->count() === 1 ? ($g->first()->description ?: $cat) : ($cat ?? 'Khác');
+                $rows[] = $row($name ?? 'Khác', $cat, 0, (float) $g->sum('amount'), 'unplanned',
+                    $g->count() > 1 ? $g->count().' khoản' : null);
+            }
+        }
 
-        $actual = $family->transactions()->spent()->where('kind', 'expense')->where('payment_method', '!=', 'credit_card')
-            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
-            ->with(['category:id,name', 'account:id,name'])
-            ->orderBy('transaction_date')->orderBy('id')->get()
-            ->map(fn ($t) => [
-                'id' => $t->id,
-                'name' => $t->description ?: $t->category?->name,
-                'category' => $t->category?->name,
-                'amount' => round((float) $t->amount, 2),
-                'date' => $t->transaction_date->toDateString(),
-                'account' => $t->account?->name,
-                'fixed' => $t->recurring_expense_id !== null,
-            ])->values();
+        $planned = round(array_sum(array_column($rows, 'planned')), 2);
+        $actual = round(array_sum(array_column($rows, 'actual')), 2);
 
         return [
-            'planned' => ['total' => round((float) $planned->sum('amount'), 2), 'items' => $planned->all()],
-            'actual' => ['total' => round((float) $actual->sum('amount'), 2), 'items' => $actual->all()],
+            'kind' => $kind,
+            'planned' => $planned,
+            'actual' => $actual,
+            'left' => round($planned - $actual, 2),
+            'items' => $rows,
         ];
     }
 

@@ -77,7 +77,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
 
         Route::get('remaining', [RemainingController::class, 'index']);
         Route::get('remaining/plan', [RemainingController::class, 'plan']);
-        Route::get('remaining/expense-detail', [RemainingController::class, 'expenseDetail']);
+        Route::get('remaining/detail', [RemainingController::class, 'detail']);
         Route::put('remaining/plan', [RemainingController::class, 'updatePlan']);
         Route::put('remaining/actual', [RemainingController::class, 'updateActual']);
         Route::put('remaining', [RemainingController::class, 'upsert']);

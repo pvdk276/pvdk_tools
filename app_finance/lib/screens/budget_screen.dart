@@ -1214,21 +1214,31 @@ class _RemainingTab extends StatelessWidget {
                   ? [
                       // Tháng hiện tại: dự báo từ thực tế.
                       PlanLine('Còn lại thực tế', m(plan['actual_now']), hint: 'Số dư ví'),
-                      if (toNum(plan['income_left']) != 0)
-                        PlanLine('+ Thu', m(plan['income_left']), color: AppColors.income, hint: 'KH − TT'),
+                      PlanLine(
+                        '+ Thu',
+                        m(plan['income_left']),
+                        color: AppColors.income,
+                        hint: 'KH − TT',
+                        onTap: () => showRemainingDetail(context, 'income'),
+                      ),
                       PlanLine(
                         '− Chi',
                         m(plan['expense_left']),
                         color: AppColors.expense,
                         hint: plan['expense_over'] == true ? 'Vượt kế hoạch (TT − KH)' : 'KH − TT, không gồm thẻ',
-                        onTap: () => showExpenseDetail(context),
+                        onTap: () => showRemainingDetail(context, 'expense'),
                       ),
                       if (toNum(plan['card_left']) != 0)
                         PlanLine('− Thẻ', m(plan['card_left']), color: AppColors.expense, hint: 'KH − TT'),
                       if (toNum(plan['loan_left']) != 0)
                         PlanLine('− Trả vay', m(plan['loan_left']), color: AppColors.expense, hint: 'KH − TT'),
-                      if (toNum(plan['saving_left']) != 0)
-                        PlanLine('− Tích lũy', m(plan['saving_left']), color: AppColors.expense, hint: 'KH − TT'),
+                      PlanLine(
+                        '− Tích lũy',
+                        m(plan['saving_left']),
+                        color: AppColors.expense,
+                        hint: 'KH − TT',
+                        onTap: () => showRemainingDetail(context, 'saving'),
+                      ),
                       PlanLine(
                         '= Còn lại kế hoạch',
                         m(plan['planned']),
@@ -1249,7 +1259,12 @@ class _RemainingTab extends StatelessWidget {
                           _ => 'Theo KH tháng trước',
                         },
                       ),
-                      PlanLine('+ Thu', m(plan['income_planned']), color: AppColors.income),
+                      PlanLine(
+                        '+ Thu',
+                        m(plan['income_planned']),
+                        color: AppColors.income,
+                        onTap: () => showRemainingDetail(context, 'income'),
+                      ),
                       PlanLine(
                         '− Chi',
                         m(plan['expense_planned']),
@@ -1257,7 +1272,7 @@ class _RemainingTab extends StatelessWidget {
                         hint: toNum(plan['expense_by_card']) > 0
                             ? 'Không gồm ${moneyShort(plan['expense_by_card'])} chi bằng thẻ'
                             : null,
-                        onTap: () => showExpenseDetail(context),
+                        onTap: () => showRemainingDetail(context, 'expense'),
                       ),
                       if (toNum(plan['card_planned']) > 0)
                         PlanLine(
@@ -1269,7 +1284,12 @@ class _RemainingTab extends StatelessWidget {
                       if (toNum(plan['loan_planned']) > 0)
                         PlanLine('− Trả vay', m(plan['loan_planned']), color: AppColors.expense, hint: 'Gốc + lãi'),
                       if (toNum(plan['saving_planned']) != 0)
-                        PlanLine('− Gửi tích lũy', m(plan['saving_planned']), color: AppColors.expense),
+                        PlanLine(
+                          '− Gửi tích lũy',
+                          m(plan['saving_planned']),
+                          color: AppColors.expense,
+                          onTap: () => showRemainingDetail(context, 'saving'),
+                        ),
                       PlanLine(
                         '= Còn lại kế hoạch',
                         m(plan['planned']),
@@ -1298,19 +1318,30 @@ class _RemainingTab extends StatelessWidget {
                   m(act['opening']),
                   hint: act['opening_source'] == 'actual' ? 'Theo thực tế tháng trước' : 'Chưa có dữ liệu tháng trước',
                 ),
-                PlanLine('+ Thu', m(act['income']), color: AppColors.income),
+                PlanLine(
+                  '+ Thu',
+                  m(act['income']),
+                  color: AppColors.income,
+                  onTap: () => showRemainingDetail(context, 'income'),
+                ),
                 PlanLine(
                   '− Chi',
                   m(act['expense']),
                   color: AppColors.expense,
                   hint: 'Đã thanh toán, không gồm chi bằng thẻ',
-                  onTap: () => showExpenseDetail(context, actual: true),
+                  onTap: () => showRemainingDetail(context, 'expense'),
                 ),
                 if (toNum(act['card']) > 0)
                   PlanLine('− Thẻ', m(act['card']), color: AppColors.expense, hint: 'Đã thanh toán sao kê'),
                 if (toNum(act['loan']) > 0)
                   PlanLine('− Trả vay', m(act['loan']), color: AppColors.expense, hint: 'Gốc + lãi + phí đã trả'),
-                if (toNum(act['saving']) != 0) PlanLine('− Gửi tích lũy', m(act['saving']), color: AppColors.expense),
+                if (toNum(act['saving']) != 0)
+                  PlanLine(
+                    '− Gửi tích lũy',
+                    m(act['saving']),
+                    color: AppColors.expense,
+                    onTap: () => showRemainingDetail(context, 'saving'),
+                  ),
                 PlanLine(
                   '= Còn lại thực tế',
                   m(actual),
@@ -1327,10 +1358,15 @@ class _RemainingTab extends StatelessWidget {
   }
 }
 
-/// Chi tiết dòng Chi của Còn lại: Kế hoạch (cố định + dự kiến thêm) / Thực tế (đã thanh toán), không gồm chi bằng thẻ.
-Future<void> showExpenseDetail(BuildContext context, {bool actual = false}) {
+/// Chi tiết một dòng của Còn lại ([kind] = expense | income | saving): từng khoản, Còn lại = KH − TT.
+Future<void> showRemainingDetail(BuildContext context, String kind) {
   final s = context.read<AppState>();
-  final future = s.api.get(s.api.f('remaining/expense-detail'), query: {'year': s.year, 'month': s.monthNo});
+  final future = s.api.get(s.api.f('remaining/detail'), query: {'year': s.year, 'month': s.monthNo, 'kind': kind});
+  final (title, doneLabel, leftLabel) = switch (kind) {
+    'income' => ('Thu', 'đã nhận', 'Còn chờ nhận'),
+    'saving' => ('Tích lũy', 'đã gửi', 'Còn phải gửi'),
+    _ => ('Chi (không gồm thẻ)', 'đã trả', 'Còn phải chi'),
+  };
   return showModalBottomSheet(
     context: context,
     isScrollControlled: true,
@@ -1339,73 +1375,66 @@ Future<void> showExpenseDetail(BuildContext context, {bool actual = false}) {
       expand: false,
       initialChildSize: .7,
       maxChildSize: .95,
-      builder: (c, scroll) => DefaultTabController(
-        length: 2,
-        initialIndex: actual ? 1 : 0,
-        child: FutureBuilder(
-          future: future,
-          builder: (c, snap) {
-            if (snap.hasError) return Center(child: Text('${snap.error}'));
-            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-            final d = snap.data as Map;
-            Widget list(dynamic part, bool isActual) {
-              final items = List.from(part['items'] ?? []);
-              return ListView(
-                controller: scroll,
-                padding: const EdgeInsets.only(bottom: 24),
-                children: [
-                  ListTile(
-                    dense: true,
-                    title: Text('${items.length} khoản', style: const TextStyle(fontWeight: FontWeight.w600)),
-                    trailing: Text(
-                      money(part['total']),
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: AppColors.expense),
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  if (items.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(child: Text('Chưa có khoản nào')),
-                    ),
-                  for (final i in items)
-                    ListTile(
-                      dense: true,
-                      leading: IconBubble(categoryIcon(i['category']), color: colorFor(i['category']), size: 34),
-                      title: Text('${i['name'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text(
-                        [
-                          if (isActual) dateVn(i['date']) else if (i['day'] != null) 'Ngày ${i['day']}',
-                          if (i['fixed'] == true) 'Cố định' else if (!isActual) 'Dự kiến thêm',
-                          if (isActual && i['account'] != null) i['account'],
-                        ].join(' · '),
-                      ),
-                      trailing: Text(
-                        money(i['amount'], symbol: false),
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                ],
-              );
-            }
-
-            return Column(
-              children: [
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: Text('Chi (không gồm thẻ)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+      builder: (c, scroll) => FutureBuilder(
+        future: future,
+        builder: (c, snap) {
+          if (snap.hasError) return Center(child: Text('${snap.error}'));
+          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          final d = snap.data as Map;
+          final items = List.from(d['items'] ?? []);
+          final cs = Theme.of(c).colorScheme;
+          Color leftColor(dynamic v) => toNum(v) < 0 ? AppColors.expense : (toNum(v) == 0 ? cs.outline : cs.onSurface);
+          return ListView(
+            controller: scroll,
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
+              ListTile(
+                title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                subtitle: Text(
+                  'KH ${money(d['planned'], symbol: false)} − TT $doneLabel ${money(d['actual'], symbol: false)}',
                 ),
-                TabBar(
-                  tabs: [
-                    Tab(text: 'Kế hoạch · ${moneyShort(d['planned']['total'])}'),
-                    Tab(text: 'Thực tế · ${moneyShort(d['actual']['total'])}'),
+                trailing: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(leftLabel, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                    Text(
+                      money(d['left'], symbol: false),
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: leftColor(d['left'])),
+                    ),
                   ],
                 ),
-                Expanded(child: TabBarView(children: [list(d['planned'], false), list(d['actual'], true)])),
-              ],
-            );
-          },
-        ),
+              ),
+              const Divider(height: 1),
+              if (items.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: Text('Không có khoản nào')),
+                ),
+              for (final i in items)
+                ListTile(
+                  dense: true,
+                  leading: IconBubble(
+                    categoryIcon(i['category'] ?? i['name']),
+                    color: colorFor(i['category'] ?? i['name']),
+                    size: 34,
+                  ),
+                  title: Text('${i['name'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(
+                    [
+                      'KH ${money(i['planned'], symbol: false)} − TT ${money(i['actual'], symbol: false)}',
+                      if (i['type'] == 'unplanned') 'Ngoài KH' else if (i['type'] == 'extra') 'Dự kiến thêm',
+                      if (i['note'] != null) i['note'],
+                    ].join(' · '),
+                  ),
+                  trailing: Text(
+                    money(i['left'], symbol: false),
+                    style: TextStyle(fontWeight: FontWeight.w700, color: leftColor(i['left'])),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     ),
   );
