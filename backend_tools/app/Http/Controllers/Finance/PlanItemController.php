@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\PlanItem;
 use App\Models\Finance\RecurringExpense;
+use App\Services\Finance\PlanItemService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -25,19 +26,10 @@ class PlanItemController extends Controller
             ->whereDate('period', RecurringExpense::periodKey($data['year'], $data['month']))->orderBy('id')->get();
 
         if ($kind !== 'saving') {
-            // Thực tế = giao dịch gắn vào khoản (chi: đã thanh toán; chưa thanh toán tính riêng).
-            $txs = $family->transactions()->whereIn('plan_item_id', $items->pluck('id'))->where('status', 'confirmed')
-                ->get(['plan_item_id', 'kind', 'amount', 'paid_at', 'payment_method']);
-            $items = $items->map(function (PlanItem $i) use ($txs) {
-                $mine = $txs->where('plan_item_id', $i->id);
-                $paid = $mine->filter(fn ($t) => $t->kind !== 'expense' || $t->paid_at !== null);
+            // Trạng thái như khoản cố định: đã tích, đã ghi nhận, thực tế, giao dịch chờ.
+            $total = round((float) $items->sum('amount'), 2);
 
-                return $i->toArray() + [
-                    'actual_amount' => round((float) $paid->sum('amount'), 2),
-                    'pending_amount' => round((float) $mine->sum('amount') - (float) $paid->sum('amount'), 2),
-                    'items_count' => $mine->count(),
-                ];
-            });
+            return ['items' => app(PlanItemService::class)->present($items), 'total' => $total];
         }
 
         return ['items' => $items->values(), 'total' => round((float) $items->sum('amount'), 2)];
@@ -68,6 +60,28 @@ class PlanItemController extends Controller
         $planItem->update($data);
 
         return $planItem->load(['asset:id,name', 'category:id,name']);
+    }
+
+    /** Tích "Đã thanh toán" / "Đã nhận", hoặc chỉ ghi nhận số thực tế (record_only). */
+    public function pay(Request $request, Family $family, PlanItem $planItem, PlanItemService $service)
+    {
+        abort_unless(in_array($planItem->kind, ['expense', 'income'], true), 422, 'Chỉ áp dụng cho kế hoạch thu/chi.');
+        $data = $request->validate([
+            'amount' => 'nullable|numeric|gt:0|max:9999999999999999',
+            'transaction_date' => 'nullable|date',
+            'financial_account_id' => 'nullable|integer',
+            'record_only' => 'nullable|boolean',
+        ]);
+        if (! empty($data['financial_account_id']) && ! $family->accounts()->whereKey($data['financial_account_id'])->exists()) {
+            throw ValidationException::withMessages(['financial_account_id' => 'Tài khoản không hợp lệ.']);
+        }
+
+        return $service->pay($family, $planItem, $data);
+    }
+
+    public function unpay(Family $family, PlanItem $planItem, PlanItemService $service)
+    {
+        return $service->unpay($planItem);
     }
 
     public function destroy(Family $family, PlanItem $planItem)

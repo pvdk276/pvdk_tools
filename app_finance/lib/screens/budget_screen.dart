@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/pay_dialog.dart';
 import 'expense_group_screens.dart';
 import 'loan_detail_screen.dart';
 import 'plan_timeline_screen.dart';
@@ -515,21 +516,22 @@ Future<void> showPlanItemForm(BuildContext context, String type, {dynamic existi
   );
 }
 
-/// Khoản kế hoạch phát sinh thêm: tên = nội dung, loại phụ; TT = giao dịch gắn vào khoản / KH.
+/// Khoản kế hoạch phát sinh thêm — giống dòng khoản cố định: ô tích Đã thanh toán / Đã nhận,
+/// tên = nội dung, loại phụ, thực tế / kế hoạch; menu ⋮ để sửa / xóa.
 Widget planItemRow(BuildContext context, dynamic i, String type) {
   final cs = Theme.of(context).colorScheme;
-  final p = toNum(i['amount']);
-  final a = toNum(i['actual_amount']);
-  final over = type == 'expense' && a > p + 0.5;
+  final income = type == 'income';
+  final paid = i['paid'] == true;
   final cat = i['category']?['name'] as String?;
   return InkWell(
-    onTap: () => showPlanItemForm(context, type, existing: i),
+    onTap: () => togglePlanItem(context, i, type),
+    onLongPress: () => showPlanItemForm(context, type, existing: i),
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 16, 10),
+      padding: const EdgeInsets.fromLTRB(8, 8, 0, 8),
       child: Row(
         children: [
-          IconBubble(categoryIcon(cat ?? i['name'], type: type), color: colorFor(cat ?? i['name']), size: 30),
-          const SizedBox(width: 10),
+          PlanCheck(done: paid, onTap: () => togglePlanItem(context, i, type)),
+          const SizedBox(width: 6),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -538,35 +540,113 @@ Widget planItemRow(BuildContext context, dynamic i, String type) {
                   i['name'] ?? '',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    decoration: paid ? TextDecoration.lineThrough : null,
+                    color: paid ? cs.onSurfaceVariant : null,
+                  ),
                 ),
+                const SizedBox(height: 2),
                 planMeta(context, [
                   if (cat != null) (cat, null),
-                  if (toNum(i['pending_amount']) > 0)
-                    ('Chưa thanh toán ${moneyShort(i['pending_amount'])}', AppColors.warning),
-                  if (over) ('Vượt ${moneyShort(a - p)}', AppColors.expense),
+                  if (!paid && i['entered'] == true)
+                    (income ? 'Đã ghi nhận, chưa nhận' : 'Đã ghi nhận, chưa trả', AppColors.warning),
+                  if ((i['entries_count'] ?? 0) > 1) ('${i['entries_count']} giao dịch', null),
                 ]),
               ],
             ),
           ),
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: money(a, symbol: false),
-                  style: TextStyle(fontWeight: FontWeight.w800, color: over ? AppColors.expense : null),
-                ),
-                TextSpan(
-                  text: ' / ${money(p, symbol: false)}',
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                ),
-              ],
-            ),
-            style: const TextStyle(fontSize: 13),
+          const SizedBox(width: 8),
+          PlanActualAmounts(
+            planned: i['amount'],
+            actual: i['entered'] == true ? i['actual'] : null,
+            done: paid,
+            expense: !income,
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Tuỳ chọn',
+            icon: Icon(Icons.more_vert_rounded, size: 20, color: cs.onSurfaceVariant),
+            padding: EdgeInsets.zero,
+            onSelected: (_) => showPlanItemForm(context, type, existing: i),
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'edit',
+                child: ListTile(leading: Icon(Icons.edit_rounded), title: Text('Sửa / xóa')),
+              ),
+            ],
           ),
         ],
       ),
     ),
+  );
+}
+
+/// Tích / bỏ tích khoản kế hoạch (như khoản cố định):
+///  - chưa có số thực tế: nhập số + ngày, chọn "Đã thanh toán/Đã nhận" hoặc "Chỉ ghi nhận";
+///  - đã ghi nhận: tích → thanh toán / xác nhận các giao dịch chờ;
+///  - đã tích: bỏ tích → hoàn tiền ví, số đã ghi nhận vẫn giữ.
+Future<void> togglePlanItem(BuildContext context, dynamic i, String type) async {
+  final s = context.read<AppState>();
+  final income = type == 'income';
+  final done = income ? 'Đã nhận' : 'Đã thanh toán';
+  final id = i['id'];
+  if (i['paid'] == true) {
+    final ok = await confirm(
+      context,
+      'Bỏ đánh dấu ${done.toLowerCase()}?',
+      income
+          ? 'Bỏ xác nhận đã nhận, số dư ví giảm lại. Số đã ghi nhận vẫn giữ.'
+          : 'Hoàn lại số dư ví và Còn lại. Số đã ghi nhận vẫn giữ.',
+      ok: 'Bỏ đánh dấu',
+    );
+    if (!ok || !context.mounted) return;
+    await runAction(context, () => s.api.post(s.api.f('plan-items/$id/unpay')));
+    return;
+  }
+  if (i['entered'] == true && (i['pending_count'] ?? 0) == 0) {
+    final ok = await confirm(
+      context,
+      'Hoàn tất "${i['name']}"?',
+      'Các giao dịch đã ghi nhận (${money(i['actual'])}) đều đã ${income ? 'nhận' : 'thanh toán'}.',
+      ok: done,
+    );
+    if (!ok || !context.mounted) return;
+    await runAction(context, () => s.api.post(s.api.f('plan-items/$id/pay')));
+    return;
+  }
+  final entered = i['transaction'];
+  final amount = TextEditingController(text: moneyInput(entered?['amount'] ?? i['amount']));
+  // Ngày mặc định: hôm nay nếu thuộc tháng của khoản, không thì ngày đầu tháng đó.
+  final (start, end) = s.periodRange;
+  final today = DateUtils.dateOnly(DateTime.now());
+  var date = entered != null
+      ? DateTime.parse(entered['transaction_date'])
+      : (today.isBefore(start) || today.isAfter(end) ? start : today);
+  final pay = await askPaid(
+    context,
+    title: i['name'] ?? '',
+    category: i['category']?['name'],
+    income: income,
+    recordOption: entered == null,
+    fields: (set) => [
+      if (entered != null)
+        KV('Thực tế đã ghi nhận', money(i['actual']), icon: Icons.functions_rounded, bold: true)
+      else ...[
+        MoneyField(controller: amount, label: 'Số tiền thực tế', icon: Icons.payments_rounded),
+        DateField(label: income ? 'Ngày nhận' : 'Ngày chi', value: date, onChanged: (d) => set(() => date = d)),
+      ],
+    ],
+  );
+  if (pay == null || !context.mounted) return;
+  await runAction(
+    context,
+    () => s.api.post(s.api.f('plan-items/$id/pay'), {
+      if (entered == null) 'amount': parseMoney(amount.text),
+      if (entered == null) 'transaction_date': dateIso(date),
+      if (!pay) 'record_only': true,
+    }),
+    success: pay ? '$done ${i['name']}' : 'Đã ghi nhận ${i['name']}',
   );
 }
 

@@ -22,8 +22,12 @@ Future<bool?> askPaid(
   String? source,
   bool isCard = false,
   bool recordOption = false,
+  bool income = false,
   List<Widget> Function(StateSetter set)? fields,
 }) async {
+  // Khoản thu: "Đã nhận", cộng vào ví.
+  final doneLabel = income ? 'Đã nhận' : 'Đã thanh toán';
+  String effect(String? w) => income ? (w != null ? 'Cộng $w' : 'Cộng Còn lại') : (w != null ? 'Trừ $w' : 'Trừ Còn lại');
   var pay = true;
   final key = GlobalKey<FormState>();
   final wallet = source != null && source.isNotEmpty ? source : null;
@@ -57,7 +61,7 @@ Future<bool?> askPaid(
         );
         return AlertDialog(
           icon: IconBubble(categoryIcon(category), color: colorFor(category), size: 48),
-          title: Text(canRecord ? title : 'Đã thanh toán: $title'),
+          title: Text(canRecord ? title : '$doneLabel: $title'),
           content: Form(
             key: key,
             child: SingleChildScrollView(
@@ -67,22 +71,21 @@ Future<bool?> askPaid(
                   if (amount != null)
                     Text(
                       amount,
-                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.expense),
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: income ? AppColors.income : AppColors.expense,
+                      ),
                     ),
                   ...?fields?.call(set),
                   const SizedBox(height: 6),
                   if (isCard)
                     InfoNote('Đã ghi nợ thẻ${wallet != null ? ' $wallet' : ''}. Trừ Còn lại khi trả sao kê.')
                   else if (canRecord) ...[
-                    option(
-                      true,
-                      Icons.check_circle_rounded,
-                      'Đã thanh toán',
-                      wallet != null ? 'Trừ $wallet' : 'Trừ Còn lại',
-                    ),
+                    option(true, Icons.check_circle_rounded, doneLabel, effect(wallet)),
                     option(false, Icons.edit_note_rounded, 'Chỉ ghi nhận', 'Chưa trừ, tích sau'),
                   ] else
-                    Text(wallet != null ? 'Trừ $wallet' : 'Trừ Còn lại', textAlign: TextAlign.center),
+                    Text(effect(wallet), textAlign: TextAlign.center),
                 ],
               ),
             ),
@@ -91,7 +94,7 @@ Future<bool?> askPaid(
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
             FilledButton(
               onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
-              child: Text(canRecord && !pay ? 'Ghi nhận' : 'Đã thanh toán'),
+              child: Text(canRecord && !pay ? 'Ghi nhận' : doneLabel),
             ),
           ],
         );

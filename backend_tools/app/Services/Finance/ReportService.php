@@ -630,17 +630,19 @@ class ReportService
             // Còn lại = phần KH chưa chi, nhưng không ít hơn số đã ghi nhận mà chưa thanh toán.
             $planItems = PlanItem::where('family_id', $family->id)->where('kind', $kind)
                 ->whereDate('period', RecurringExpense::periodKey($year, $month))->with('category:id,name')->orderBy('id')->get();
-            $pendingByItem = $kind === 'expense'
+            // Đã ghi nhận nhưng chưa thanh toán (chi) / chưa nhận (thu nháp).
+            $pendingByItem = ($kind === 'expense'
                 ? $family->transactions()->unpaidExpense()->where('payment_method', '!=', 'credit_card')
-                    ->whereIn('plan_item_id', $planItems->pluck('id'))->whereBetween('report_date', $range)
-                    ->selectRaw('plan_item_id, SUM(amount) as total')->groupBy('plan_item_id')->pluck('total', 'plan_item_id')
-                : collect();
+                : $family->transactions()->where('kind', 'income')->where('status', 'draft'))
+                ->whereIn('plan_item_id', $planItems->pluck('id'))->whereBetween('report_date', $range)
+                ->selectRaw('plan_item_id, SUM(amount) as total')->groupBy('plan_item_id')->pluck('total', 'plan_item_id');
             foreach ($planItems as $pi) {
                 $spent = (float) $loose->where('plan_item_id', $pi->id)->sum('amount');
                 $pend = (float) ($pendingByItem[$pi->id] ?? 0);
+                // Đã tích → 0; chưa: phần KH chưa chi, nhưng không ít hơn số đã ghi nhận mà chưa thanh toán.
                 $r = $row($pi->name, $pi->category?->name, (float) $pi->amount, $spent, 'item', $pi->category?->name, false);
-                $r['left'] = round(max((float) $pi->amount - $spent, $pend), 2);
-                $r['paid'] = $r['left'] == 0.0;
+                $r['paid'] = $pi->paid_at !== null;
+                $r['left'] = $r['paid'] ? 0.0 : round(max((float) $pi->amount - $spent, $pend, 0), 2);
                 $rows[] = $r;
             }
             $loose = $loose->reject(fn ($t) => $t->plan_item_id && $planItems->contains('id', $t->plan_item_id));

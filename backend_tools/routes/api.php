@@ -62,6 +62,8 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::post('plan-items', [PlanItemController::class, 'store']);
         Route::put('plan-items/{planItem}', [PlanItemController::class, 'update']);
         Route::delete('plan-items/{planItem}', [PlanItemController::class, 'destroy']);
+        Route::post('plan-items/{planItem}/pay', [PlanItemController::class, 'pay']);
+        Route::post('plan-items/{planItem}/unpay', [PlanItemController::class, 'unpay']);
         Route::get('accumulation', [BudgetController::class, 'accumulation']);
         Route::put('accumulation', [BudgetController::class, 'updateAccumulation']);
 
