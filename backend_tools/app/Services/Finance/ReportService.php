@@ -543,6 +543,53 @@ class ReportService
         return $result;
     }
 
+    /**
+     * Chi tiết dòng "Chi" của Còn lại (không gồm chi bằng thẻ):
+     *  - planned: khoản chi cố định của tháng + dự kiến nhập thêm theo danh mục (tổng = Chi KH);
+     *  - actual: khoản chi đã thanh toán trong tháng (tổng = Chi TT).
+     */
+    public function expenseDetail(Family $family, int $year, int $month): array
+    {
+        $period = $family->period($year, $month);
+        [$start, $end] = $family->periodRange($year, $month);
+
+        $fixed = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: 'expense')
+            ->where('payment_method', '!=', 'credit_card')
+            ->map(fn ($i) => [
+                'name' => $i['name'] ?: $i['category']?->name,
+                'category' => $i['category']?->name,
+                'amount' => $i['amount'],
+                'day' => $i['day_of_month'],
+                'fixed' => true,
+            ]);
+        $extra = $family->budgets()->where('finance_period_id', $period->id)
+            ->join('categories', 'categories.id', '=', 'budgets.category_id')->where('categories.type', 'expense')
+            ->where('budgets.planned_amount', '!=', 0)
+            ->get(['categories.name as name', 'budgets.planned_amount as amount'])
+            ->map(fn ($b) => ['name' => $b->name, 'category' => $b->name, 'amount' => round((float) $b->amount, 2),
+                'day' => null, 'fixed' => false]);
+        $planned = $fixed->concat($extra)->values();
+
+        $actual = $family->transactions()->spent()->where('kind', 'expense')->where('payment_method', '!=', 'credit_card')
+            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
+            ->with(['category:id,name', 'account:id,name'])
+            ->orderBy('transaction_date')->orderBy('id')->get()
+            ->map(fn ($t) => [
+                'id' => $t->id,
+                'name' => $t->description ?: $t->category?->name,
+                'category' => $t->category?->name,
+                'amount' => round((float) $t->amount, 2),
+                'date' => $t->transaction_date->toDateString(),
+                'account' => $t->account?->name,
+                'fixed' => $t->recurring_expense_id !== null,
+            ])->values();
+
+        return [
+            'planned' => ['total' => round((float) $planned->sum('amount'), 2), 'items' => $planned->all()],
+            'actual' => ['total' => round((float) $actual->sum('amount'), 2), 'items' => $actual->all()],
+        ];
+    }
+
     /** Tổng dự kiến: nhập tay theo danh mục + khoản chi cố định hàng tháng. */
     private function budgetSummary(Family $family, int $periodId, int $year, int $month): array
     {

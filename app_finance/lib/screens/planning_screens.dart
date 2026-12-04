@@ -1635,7 +1635,19 @@ Widget planMeta(BuildContext context, List<(String, Color?)> parts) {
 
 /// Dòng chi tiết trong khối kế hoạch: nhãn (+ chú thích) bên trái, giá trị (/ giá trị phụ) bên phải.
 class PlanLine extends StatelessWidget {
-  const PlanLine(this.label, this.value, {super.key, this.hint, this.secondary, this.color, this.bold = false});
+  const PlanLine(
+    this.label,
+    this.value, {
+    super.key,
+    this.hint,
+    this.secondary,
+    this.color,
+    this.bold = false,
+    this.onTap,
+  });
+
+  /// Bấm để xem chi tiết (hiện mũi tên bên phải).
+  final VoidCallback? onTap;
 
   final String label;
   final String value;
@@ -1647,9 +1659,9 @@ class PlanLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Container(
+    final line = Container(
       color: bold ? cs.primary.withValues(alpha: .05) : null,
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      padding: EdgeInsets.fromLTRB(16, 10, onTap != null ? 8 : 16, 10),
       child: Row(
         children: [
           Expanded(
@@ -1681,8 +1693,10 @@ class PlanLine extends StatelessWidget {
             ),
             style: TextStyle(fontSize: bold ? 15 : 13),
           ),
+          if (onTap != null) Icon(Icons.chevron_right_rounded, size: 20, color: cs.outline),
         ],
       ),
     );
+    return onTap == null ? line : InkWell(onTap: onTap, child: line);
   }
 }

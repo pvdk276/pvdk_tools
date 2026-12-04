@@ -1221,6 +1221,7 @@ class _RemainingTab extends StatelessWidget {
                         m(plan['expense_left']),
                         color: AppColors.expense,
                         hint: plan['expense_over'] == true ? 'Vượt kế hoạch (TT − KH)' : 'KH − TT, không gồm thẻ',
+                        onTap: () => showExpenseDetail(context),
                       ),
                       if (toNum(plan['card_left']) != 0)
                         PlanLine('− Thẻ', m(plan['card_left']), color: AppColors.expense, hint: 'KH − TT'),
@@ -1256,6 +1257,7 @@ class _RemainingTab extends StatelessWidget {
                         hint: toNum(plan['expense_by_card']) > 0
                             ? 'Không gồm ${moneyShort(plan['expense_by_card'])} chi bằng thẻ'
                             : null,
+                        onTap: () => showExpenseDetail(context),
                       ),
                       if (toNum(plan['card_planned']) > 0)
                         PlanLine(
@@ -1302,6 +1304,7 @@ class _RemainingTab extends StatelessWidget {
                   m(act['expense']),
                   color: AppColors.expense,
                   hint: 'Đã thanh toán, không gồm chi bằng thẻ',
+                  onTap: () => showExpenseDetail(context, actual: true),
                 ),
                 if (toNum(act['card']) > 0)
                   PlanLine('− Thẻ', m(act['card']), color: AppColors.expense, hint: 'Đã thanh toán sao kê'),
@@ -1322,4 +1325,88 @@ class _RemainingTab extends StatelessWidget {
       },
     );
   }
+}
+
+/// Chi tiết dòng Chi của Còn lại: Kế hoạch (cố định + dự kiến thêm) / Thực tế (đã thanh toán), không gồm chi bằng thẻ.
+Future<void> showExpenseDetail(BuildContext context, {bool actual = false}) {
+  final s = context.read<AppState>();
+  final future = s.api.get(s.api.f('remaining/expense-detail'), query: {'year': s.year, 'month': s.monthNo});
+  return showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (c) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: .7,
+      maxChildSize: .95,
+      builder: (c, scroll) => DefaultTabController(
+        length: 2,
+        initialIndex: actual ? 1 : 0,
+        child: FutureBuilder(
+          future: future,
+          builder: (c, snap) {
+            if (snap.hasError) return Center(child: Text('${snap.error}'));
+            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            final d = snap.data as Map;
+            Widget list(dynamic part, bool isActual) {
+              final items = List.from(part['items'] ?? []);
+              return ListView(
+                controller: scroll,
+                padding: const EdgeInsets.only(bottom: 24),
+                children: [
+                  ListTile(
+                    dense: true,
+                    title: Text('${items.length} khoản', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    trailing: Text(
+                      money(part['total']),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: AppColors.expense),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  if (items.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(child: Text('Chưa có khoản nào')),
+                    ),
+                  for (final i in items)
+                    ListTile(
+                      dense: true,
+                      leading: IconBubble(categoryIcon(i['category']), color: colorFor(i['category']), size: 34),
+                      title: Text('${i['name'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        [
+                          if (isActual) dateVn(i['date']) else if (i['day'] != null) 'Ngày ${i['day']}',
+                          if (i['fixed'] == true) 'Cố định' else if (!isActual) 'Dự kiến thêm',
+                          if (isActual && i['account'] != null) i['account'],
+                        ].join(' · '),
+                      ),
+                      trailing: Text(
+                        money(i['amount'], symbol: false),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                ],
+              );
+            }
+
+            return Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: Text('Chi (không gồm thẻ)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                ),
+                TabBar(
+                  tabs: [
+                    Tab(text: 'Kế hoạch · ${moneyShort(d['planned']['total'])}'),
+                    Tab(text: 'Thực tế · ${moneyShort(d['actual']['total'])}'),
+                  ],
+                ),
+                Expanded(child: TabBarView(children: [list(d['planned'], false), list(d['actual'], true)])),
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  );
 }

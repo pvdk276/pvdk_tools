@@ -36,6 +36,17 @@ class RemainingController extends Controller
             + ['actual' => $reports->remainingActual($family, $data['year'], $data['month'])];
     }
 
+    /** Chi tiết dòng Chi (kế hoạch / thực tế) của Còn lại. */
+    public function expenseDetail(Request $request, Family $family, ReportService $reports)
+    {
+        $data = $request->validate([
+            'year' => 'required|integer|min:2000|max:2100',
+            'month' => 'required|integer|min:1|max:12',
+        ]);
+
+        return $reports->expenseDetail($family, $data['year'], $data['month']);
+    }
+
     /** Sửa kế hoạch Còn lại cuối tháng (kể cả tháng trước); null = tự tính. Các tháng sau lấy số này làm đầu kỳ. */
     public function updatePlan(Request $request, Family $family, ReportService $reports)
     {
