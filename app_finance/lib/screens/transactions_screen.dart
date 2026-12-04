@@ -8,6 +8,7 @@ import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 import '../widgets/pay_dialog.dart';
+import 'budget_screen.dart' show planItemRow;
 import 'expense_group_screens.dart';
 import 'planning_screens.dart';
 import 'transaction_form_screen.dart';
@@ -122,7 +123,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             for (final k in ['expense', 'income']) ...[
               s.api.get(s.api.f('recurring-expenses'), query: {...period, 'kind': k}),
               s.api.get(s.api.f('budgets'), query: {...period, 'type': k}),
+              s.api.get(s.api.f('plan-items'), query: {...period, 'kind': k}),
             ],
+            s.api.get(s.api.f('expense-groups'), query: period),
           ]);
         },
         builder: (context, data, reload) {
@@ -131,8 +134,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               ? null
               : _MonthPlan(
                   kind: _kind,
-                  recurring: {'expense': data[1], 'income': data[3]},
-                  budgets: {'expense': List.from(data[2]), 'income': List.from(data[4])},
+                  recurring: {'expense': data[1], 'income': data[4]},
+                  budgets: {'expense': List.from(data[2]), 'income': List.from(data[5])},
+                  items: {'expense': List.from(data[3]['items'] ?? []), 'income': List.from(data[6]['items'] ?? [])},
+                  groups: List.from(data[7]),
                 );
           if (list.isEmpty) {
             return ListView(
@@ -305,11 +310,21 @@ class _GroupedList extends StatelessWidget {
 /// Các mục đã có kế hoạch trong tháng: khoản thu/chi cố định và danh mục có dự kiến phát sinh thêm.
 /// Bấm một mục để nhập giao dịch thuộc mục đó (khoản cố định → làm khoản cha, tính vào thực tế).
 class _MonthPlan extends StatelessWidget {
-  const _MonthPlan({required this.kind, required this.recurring, required this.budgets});
+  const _MonthPlan({
+    required this.kind,
+    required this.recurring,
+    required this.budgets,
+    required this.items,
+    required this.groups,
+  });
 
   final String? kind;
   final Map<String, dynamic> recurring;
   final Map<String, List> budgets;
+
+  /// Kế hoạch chi/thu ngoài cố định: từng khoản phát sinh thêm + khoản chi có chi tiết của tháng.
+  final Map<String, List> items;
+  final List groups;
 
   @override
   Widget build(BuildContext context) {
@@ -324,6 +339,18 @@ class _MonthPlan extends StatelessWidget {
         planned += toNum(i['amount']);
         actual += toNum(i['actual']);
         rows.add(_ParentRow(i, kind: k));
+      }
+      if (k == 'expense') {
+        for (final g in groups) {
+          planned += toNum(g['planned_amount']);
+          actual += toNum(g['actual_amount']);
+          rows.add(_groupRow(context, g));
+        }
+      }
+      for (final i in this.items[k]!) {
+        planned += toNum(i['amount']);
+        actual += toNum(i['actual_amount']);
+        rows.add(planItemRow(context, i, k));
       }
       for (final l in lines) {
         planned += toNum(l['extra_planned']);
@@ -362,7 +389,7 @@ class _MonthPlan extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                     child: Text(
-                      'Thêm khoản cố định hoặc dự kiến theo danh mục ở màn Kế hoạch.',
+                      'Thêm khoản cố định hoặc kế hoạch chi/thu ở màn Kế hoạch.',
                       style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                     ),
                   ),
@@ -372,6 +399,45 @@ class _MonthPlan extends StatelessWidget {
       ),
     );
   }
+
+  /// Khoản chi có chi tiết của tháng: ô tích đã thanh toán, bấm để xem chi tiết.
+  Widget _groupRow(BuildContext context, dynamic g) => InkWell(
+    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ExpenseGroupDetailScreen(id: g['id']))),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(6, 6, 16, 6),
+      child: Row(
+        children: [
+          GroupPaidCheck(g, compact: true),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  g['name'],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                planMeta(context, [
+                  ('Có chi tiết', null),
+                  ('${g['items_count']} chi tiết', null),
+                  if (toNum(g['pending_amount']) > 0)
+                    ('Chưa thanh toán ${moneyShort(g['pending_amount'])}', AppColors.warning),
+                ]),
+              ],
+            ),
+          ),
+          PlanActualAmounts(
+            planned: g['planned_amount'] ?? 0,
+            actual: toNum(g['actual_amount']) > 0 ? g['actual_amount'] : null,
+            done: g['paid'] == true,
+            expense: true,
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _row(
     BuildContext context,

@@ -172,6 +172,9 @@ class ReportService
             'value_change_actual' => round($actual - $openingActual - $contributed, 2),
             'actual_input' => $actualInput,
             'assets_total' => $assetsTotal,
+            // Đầu tháng (= thực tế tháng trước) tách theo từng tài sản; tháng trước nhập tay thực tế thì không tách.
+            'opening_items' => ($plan['opening_source'] ?? null) === 'actual' && $prevActual === null
+                ? $this->assetValuesAt($family, $family->periodRange($prev->year, $prev->month)[1])->all() : [],
             'scope' => 'Lũy kế đến cuối tháng. Kế hoạch = đầu tháng + gửi tích lũy cố định (hoặc số bạn sửa tay). '
                 .'Đầu tháng = thực tế tháng trước. Thực tế = tổng giá trị tài sản tích lũy (mục Tài sản), '
                 .'trừ khi bạn nhập tay số thực tế',
@@ -239,25 +242,32 @@ class ReportService
      */
     public function assetsValueAt(Family $family, CarbonImmutable $date): float
     {
-        $assets = $family->assets()->where('include_in_net_worth', true)->with(['valuations', 'sales'])->get();
+        return round((float) $this->assetValuesAt($family, $date)->sum('value'), 2);
+    }
+
+    /** Giá trị từng tài sản tích lũy tại một ngày: [{id, name, value}]. */
+    public function assetValuesAt(Family $family, CarbonImmutable $date): \Illuminate\Support\Collection
+    {
+        $assets = $family->assets()->where('include_in_net_worth', true)->with(['valuations', 'sales'])->orderBy('id')->get();
+        $row = fn ($a, float $v) => ['id' => $a->id, 'name' => $a->name, 'value' => round($v, 2)];
         if ($date->greaterThanOrEqualTo(now()->startOfDay())) {
-            return round((float) $assets->where('status', 'holding')->sum(fn ($a) => $a->current_value), 2);
+            return $assets->where('status', 'holding')->map(fn ($a) => $row($a, (float) $a->current_value))->values();
         }
 
         $day = $date->toDateString();
 
-        return round((float) $assets
+        return $assets
             ->filter(fn ($a) => ($a->acquired_at?->toDateString() ?? $a->created_at->toDateString()) <= $day)
             // Đánh dấu đã bán thủ công trước đây (không có lần bán) → hết nắm giữ từ ngày bán.
             ->reject(fn ($a) => $a->sold_at && $a->sold_at->toDateString() <= $day
                 && $a->sales->where('status', 'confirmed')->isEmpty())
-            ->sum(function ($a) use ($day) {
+            ->map(function ($a) use ($day, $row) {
                 $v = $a->valuations->filter(fn ($v) => $v->valuation_date->toDateString() <= $day)
                     ->sortBy(fn ($v) => $v->valuation_date->toDateString().sprintf('%010d', $v->id))->last();
                 $price = $v ? (float) $v->unit_price : (float) $a->original_unit_price;
 
-                return AssetSaleService::quantityAt($a, $day) * $price;
-            }), 2);
+                return $row($a, AssetSaleService::quantityAt($a, $day) * $price);
+            })->filter(fn ($r) => $r['value'] != 0)->values();
     }
 
     /**

@@ -1258,6 +1258,7 @@ class _SavingTab extends StatelessWidget {
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
             _AccumulationCard(all[1], color: _color),
+            _AccumulationBreakdown(acc: all[1], fixed: data, items: all[2], color: _color),
             _SavingPlanItems(all[2], acc: all[1], color: _color),
             RecurringChecklist(data),
             if (items.isNotEmpty)
@@ -1272,6 +1273,42 @@ class _SavingTab extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// Tổng kế hoạch lũy kế tách từng khoản: thực tế tháng trước theo tài sản + từng khoản gửi cố định ± từng kế hoạch thêm.
+class _AccumulationBreakdown extends StatelessWidget {
+  const _AccumulationBreakdown({required this.acc, required this.fixed, required this.items, required this.color});
+
+  final dynamic acc;
+  final dynamic fixed;
+  final dynamic items;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final opening = List.from(acc['opening_items'] ?? []);
+    final fixedItems = List.from(fixed['items'] ?? []).where((r) => r['is_skipped'] != true).toList();
+    final extra = List.from(items['items'] ?? []);
+    String m(dynamic v) => money(v, symbol: false);
+    return PlanSection(
+      title: 'Tổng kế hoạch lũy kế',
+      icon: Icons.stacked_line_chart_rounded,
+      color: color,
+      children: [
+        PlanLine(
+          acc['opening_source'] == 'actual' ? 'Thực tế tháng trước' : 'Kế hoạch tháng trước',
+          m(acc['opening_planned']),
+          bold: true,
+        ),
+        for (final a in opening) PlanLine('   ${a['name']}', m(a['value'])),
+        PlanLine('+ Gửi tích lũy cố định', m(acc['saving_fixed_planned'] ?? 0), bold: true),
+        for (final r in fixedItems) PlanLine('   ${r['name']}', m(r['amount'])),
+        PlanLine('± Kế hoạch thêm', _SavingPlanItems._signed(items['total']), bold: true),
+        for (final i in extra) PlanLine('   ${i['name']}', _SavingPlanItems._signed(i['amount'])),
+        PlanLine('= Tổng lũy kế', m(acc['computed'] ?? acc['planned']), bold: true, color: color),
+      ],
     );
   }
 }

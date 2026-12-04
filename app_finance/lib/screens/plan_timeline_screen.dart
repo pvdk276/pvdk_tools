@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import 'transactions_screen.dart';
 import 'year_report_screen.dart';
 
 /// Timeline tóm tắt theo năm và tháng tài chính: Thu, Chi (gồm thẻ), Vay, Còn lại, Tích lũy, Tổng tài sản.
@@ -299,7 +300,12 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
                         isCurrent: _current == DateTime(y, i + 1),
                         onTap: () {
                           context.read<AppState>().setMonth(DateTime(y, i + 1));
-                          if (!widget.embedded) Navigator.pop(context);
+                          // Thành viên (tab Kế hoạch): mở màn Giao dịch của tháng đó.
+                          if (widget.embedded) {
+                            Navigator.push(context, MaterialPageRoute(builder: (_) => const TransactionsScreen()));
+                          } else {
+                            Navigator.pop(context);
+                          }
                         },
                       );
                     }, childCount: 12),
