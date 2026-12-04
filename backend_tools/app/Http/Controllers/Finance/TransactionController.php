@@ -16,10 +16,10 @@ class TransactionController extends Controller
     public function index(Request $request, Family $family)
     {
         $q = $family->transactions()->with([
-            'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name', 'group:id,name', 'performer:id,name', 'recurringExpense:id,name',
+            'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name', 'group:id,name', 'performer:id,name', 'recurringExpense:id,name', 'planItem:id,name',
         ]);
 
-        foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method', 'expense_group_id', 'performed_by', 'recurring_expense_id'] as $f) {
+        foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method', 'expense_group_id', 'performed_by', 'recurring_expense_id', 'plan_item_id'] as $f) {
             $q->when($request->query($f), fn ($q, $v) => $q->where($f, $v));
         }
         if ($request->filled('paid')) {
@@ -86,7 +86,7 @@ class TransactionController extends Controller
     {
         return $transaction->load([
             'category', 'account', 'toAccount', 'creditCard', 'performer:id,name', 'creator:id,name', 'accountEntries',
-            'cardEntries', 'group:id,name', 'recurringExpense:id,name',
+            'cardEntries', 'group:id,name', 'recurringExpense:id,name', 'planItem:id,name',
         ]);
     }
 
@@ -152,6 +152,7 @@ class TransactionController extends Controller
             'status' => 'nullable|in:draft,confirmed',
             'note' => 'nullable|string|max:1000',
             'expense_group_id' => 'nullable|integer',
+            'plan_item_id' => 'nullable|integer',
             'make_recurring' => 'nullable|boolean',
             'recurring_expense_id' => 'nullable|integer',
             'recurring_period' => 'nullable|date',

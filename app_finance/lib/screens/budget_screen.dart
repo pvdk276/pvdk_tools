@@ -196,8 +196,6 @@ class _BudgetTab extends StatelessWidget {
         final shown = lines
             .where((l) => toNum(l['extra_planned']) > 0 || toNum(l['extra_actual'] ?? l['actual_amount']) > 0)
             .toList();
-        final hidden = lines.length - shown.length;
-        void openPlan() => Navigator.push(context, MaterialPageRoute(builder: (_) => PlanScreen(type: type)));
         return ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
@@ -222,8 +220,8 @@ class _BudgetTab extends StatelessWidget {
               empty: 'Chưa có kế hoạch hay phát sinh theo danh mục.',
               footer: TextButton.icon(
                 icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(hidden > 0 ? 'Lập kế hoạch ($hidden danh mục chưa có)' : 'Lập kế hoạch'),
-                onPressed: openPlan,
+                label: Text(_expense ? 'Thêm kế hoạch chi' : 'Thêm kế hoạch thu'),
+                onPressed: () => showAddPlan(context, type),
               ),
               children: [for (final l in shown) _line(context, l)],
             ),
@@ -384,6 +382,112 @@ class _BudgetTab extends StatelessWidget {
       }),
     );
   }
+}
+
+/// Thêm kế hoạch phát sinh thêm: loại (danh mục), số tiền, tháng, nội dung.
+/// Danh mục đã có kế hoạch trong tháng → cộng thêm số tiền, nối nội dung.
+Future<void> showAddPlan(BuildContext context, String type) async {
+  final s = context.read<AppState>();
+  final expense = type == 'expense';
+  List cats;
+  try {
+    cats = List.from(await s.api.get(s.api.f('categories')))
+        .where((c) => c['type'] == type && c['is_hidden'] != true)
+        .toList();
+  } catch (e) {
+    if (context.mounted) showError(context, e);
+    return;
+  }
+  if (!context.mounted) return;
+  int? catId;
+  var month = DateTime(s.year, s.monthNo);
+  final cur = s.currentPeriod;
+  final months = {for (var i = -1; i <= 12; i++) DateTime(cur.year, cur.month + i), month}.toList()..sort();
+  final amount = TextEditingController();
+  final content = TextEditingController();
+  final key = GlobalKey<FormState>();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: Text(expense ? 'Thêm kế hoạch chi' : 'Thêm kế hoạch thu'),
+        content: Form(
+          key: key,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<int>(
+                  initialValue: catId,
+                  isExpanded: true,
+                  menuMaxHeight: 360,
+                  decoration: const InputDecoration(labelText: 'Loại', prefixIcon: Icon(Icons.category_rounded)),
+                  items: [
+                    for (final cat in cats)
+                      DropdownMenuItem(
+                        value: cat['id'] as int,
+                        child: Row(
+                          children: [
+                            IconBubble(categoryIcon(cat['name'], type: type), color: colorFor(cat['name']), size: 24),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text(cat['name'], overflow: TextOverflow.ellipsis)),
+                          ],
+                        ),
+                      ),
+                  ],
+                  validator: (v) => v == null ? 'Chọn loại' : null,
+                  onChanged: (v) => set(() => catId = v),
+                ),
+                MoneyField(controller: amount, label: 'Số tiền kế hoạch', icon: Icons.flag_rounded),
+                DropdownButtonFormField<DateTime>(
+                  initialValue: month,
+                  menuMaxHeight: 320,
+                  decoration: const InputDecoration(
+                    labelText: 'Thời gian',
+                    prefixIcon: Icon(Icons.calendar_month_rounded),
+                  ),
+                  items: [
+                    for (final m in months) DropdownMenuItem(value: m, child: Text('Tháng ${m.month}/${m.year}')),
+                  ],
+                  onChanged: (v) => set(() => month = v!),
+                ),
+                TextFormField(
+                  controller: content,
+                  decoration: const InputDecoration(labelText: 'Nội dung', prefixIcon: Icon(Icons.notes_rounded)),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+          FilledButton(
+            onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+            child: const Text('Thêm'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  await runAction(context, () async {
+    final q = {'year': month.year, 'month': month.month};
+    final lines = List.from(await s.api.get(s.api.f('budgets'), query: {...q, 'type': type}));
+    final old = lines.firstWhere((l) => l['category_id'] == catId, orElse: () => null);
+    final text = content.text.trim();
+    final oldNote = (old?['note'] as String?)?.trim() ?? '';
+    final note = [if (oldNote.isNotEmpty) oldNote, if (text.isNotEmpty) text].join('; ');
+    return s.api.put(s.api.f('budgets'), {
+      ...q,
+      'items': [
+        {
+          'category_id': catId,
+          'planned_amount': toNum(old?['extra_planned']) + (parseMoney(amount.text) ?? 0),
+          'note': note.isEmpty ? null : note.substring(0, note.length.clamp(0, 500)),
+        },
+      ],
+    });
+  }, success: 'Đã thêm kế hoạch');
 }
 
 /// Khoản chi có chi tiết của tháng: KH = dự kiến, TT = các chi tiết; tích "Đã thanh toán" như khoản cố định.

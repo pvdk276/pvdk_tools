@@ -52,6 +52,7 @@ class Transaction extends FinanceModel
     public function creditCard(): BelongsTo { return $this->belongsTo(CreditCard::class); }
     public function recurringExpense(): BelongsTo { return $this->belongsTo(RecurringExpense::class); }
     public function group(): BelongsTo { return $this->belongsTo(ExpenseGroup::class, 'expense_group_id'); }
+    public function planItem(): BelongsTo { return $this->belongsTo(PlanItem::class); }
     public function performer(): BelongsTo { return $this->belongsTo(User::class, 'performed_by'); }
     public function accountEntries(): MorphMany { return $this->morphMany(AccountEntry::class, 'source'); }
     public function cardEntries(): HasMany { return $this->hasMany(CreditCardEntry::class); }

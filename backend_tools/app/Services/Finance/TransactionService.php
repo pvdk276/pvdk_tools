@@ -130,7 +130,7 @@ class TransactionService
 
         if ($tx->status === 'confirmed' && ! $unpaidExpense) {
             // Giao dịch đã thực chi/thu chỉ cho sửa thông tin mô tả; thay đổi tiền/tài khoản phải hủy và tạo lại.
-            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'reference_no', 'expense_group_id', 'performed_by']));
+            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'reference_no', 'expense_group_id', 'performed_by', 'plan_item_id']));
             if (isset($allowed['category_id'])) {
                 $this->assertCategory($tx->family, $tx->kind, $allowed['category_id']);
             }
@@ -139,6 +139,9 @@ class TransactionService
             }
             if (array_key_exists('expense_group_id', $allowed)) {
                 $allowed['expense_group_id'] = $tx->kind === 'expense' ? $this->assertGroup($tx->family, $allowed['expense_group_id']) : null;
+            }
+            if (array_key_exists('plan_item_id', $allowed)) {
+                $allowed['plan_item_id'] = $this->assertPlanItem($tx->family, $tx->kind, $allowed['plan_item_id']);
             }
             if (array_key_exists('recurring_expense_id', $data)) {
                 [$allowed['recurring_expense_id'], $allowed['recurring_period']] = $this->recurringLink($tx->family, $tx->kind, [
@@ -157,7 +160,7 @@ class TransactionService
         $merged = array_merge($tx->only([
             'kind', 'expense_nature', 'category_id', 'transaction_date', 'description', 'amount', 'currency',
             'payment_method', 'financial_account_id', 'to_account_id', 'credit_card_id', 'reference_no', 'note',
-            'expense_group_id', 'recurring_expense_id',
+            'expense_group_id', 'recurring_expense_id', 'plan_item_id',
         ]), ['recurring_period' => $tx->recurring_period?->toDateString()], $data, ['status' => $tx->status]);
         if ((array_key_exists('transaction_date', $data) || $tx->next_period) && ! array_key_exists('recurring_period', $data)) {
             // Đổi ngày, hoặc trước đây tính vào tháng sau (thẻ) → tháng của khoản cha tính lại theo ngày/kỳ sao kê mới.
@@ -358,6 +361,8 @@ class TransactionService
         if ($kind !== 'expense') {
             $data['expense_group_id'] = null;
         }
+        // Khoản kế hoạch chi/thu phát sinh thêm (cùng loại thu/chi).
+        $data['plan_item_id'] = $this->assertPlanItem($family, $kind, $data['plan_item_id'] ?? null);
         // Thu/chi có thể gắn với khoản cố định (khoản cha) của một tháng; chuyển khoản thì không.
         [$data['recurring_expense_id'], $data['recurring_period']] = $this->recurringLink($family, $kind, $data);
 
@@ -449,6 +454,19 @@ class TransactionService
         }
         if (! $family->memberships()->where('member_id', $id)->exists()) {
             throw ValidationException::withMessages(['performed_by' => 'Thành viên không thuộc gia đình.']);
+        }
+
+        return (int) $id;
+    }
+
+    /** Khoản kế hoạch thu/chi phải thuộc cùng gia đình và cùng loại giao dịch. */
+    private function assertPlanItem(Family $family, string $kind, $id): ?int
+    {
+        if (empty($id) || ! in_array($kind, ['expense', 'income'], true)) {
+            return null;
+        }
+        if (! \App\Models\Finance\PlanItem::where('family_id', $family->id)->where('kind', $kind)->whereKey($id)->exists()) {
+            throw ValidationException::withMessages(['plan_item_id' => 'Khoản kế hoạch không hợp lệ.']);
         }
 
         return (int) $id;
