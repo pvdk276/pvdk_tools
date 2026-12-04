@@ -112,18 +112,20 @@ class DashboardScreen extends StatelessWidget {
                   ],
                 ),
               ),
-              SectionCard(
-                padding: EdgeInsets.zero,
-                child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                  leading: const IconBubble(Icons.insights_rounded, color: Color(0xFF0EA5E9), size: 40),
-                  title: Text('Báo cáo năm ${s.year}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: const Text('Kế hoạch · Thực tế · Chênh lệch theo tháng, danh mục, thành viên'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () =>
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => YearReportScreen(year: s.year))),
+              // Thành viên: báo cáo năm mở từ tab Kế hoạch (nút góc phải).
+              if (!member)
+                SectionCard(
+                  padding: EdgeInsets.zero,
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    leading: const IconBubble(Icons.insights_rounded, color: Color(0xFF0EA5E9), size: 40),
+                    title: Text('Báo cáo năm ${s.year}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: const Text('Kế hoạch · Thực tế · Chênh lệch theo tháng, danh mục, thành viên'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () =>
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => YearReportScreen(year: s.year))),
+                  ),
                 ),
-              ),
               _Unpaid(List.from(d['unpaid_expenses'] ?? [])),
               _Recent(List.from(d['recent_transactions'] ?? [])),
               if (!member && d['by_member'] != null) _ByMember(d['by_member']),

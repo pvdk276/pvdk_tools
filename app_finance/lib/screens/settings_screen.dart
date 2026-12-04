@@ -125,6 +125,20 @@ class SettingsScreen extends StatelessWidget {
   );
 }
 
+/// Xem trước khi đổi ngày bắt đầu: tháng hiện tại giữ nguyên, tháng sau nối sang ngày mới.
+String _startDayChangeNote(AppState s, int day) {
+  String d(DateTime v) => '${v.day.toString().padLeft(2, '0')}/${v.month.toString().padLeft(2, '0')}';
+  final cur = s.currentPeriod;
+  final next = DateTime(cur.year, cur.month + 1);
+  final after = DateTime(cur.year, cur.month + 2);
+  final nextStart = s.periodStart(next.year, next.month);
+  final days = DateTime(after.year, after.month + 1, 0).day;
+  final afterStart = DateTime(after.year, after.month, day.clamp(1, days));
+  return 'Tháng cũ và tháng ${cur.month} giữ nguyên. '
+      'Tháng ${next.month}: ${d(nextStart)} – ${d(afterStart.subtract(const Duration(days: 1)))}, '
+      'từ tháng ${after.month} bắt đầu ngày $day.';
+}
+
 Future<void> _editStartDay(BuildContext context, AppState s) async {
   if (!['owner', 'admin'].contains(s.family?['role'])) {
     showError(context, 'Chỉ chủ hộ/quản trị được thay đổi thiết lập này.');
@@ -155,11 +169,7 @@ Future<void> _editStartDay(BuildContext context, AppState s) async {
                   ? 'Tháng tài chính 1 = $day/01 – ${day - 1}/02. Tháng được đặt tên theo tháng bắt đầu.'
                   : 'Tháng tài chính 1 bắt đầu $day/01, kết thúc trước ngày bắt đầu tháng 2. Tháng được đặt tên theo tháng bắt đầu.',
             ),
-            const InfoNote(
-              'Áp dụng cho thu chi, kế hoạch, còn lại, dòng tiền và báo cáo của cả gia đình, kể cả dữ liệu cũ. '
-              'Ngày chốt sao kê thẻ và lịch trả nợ vay không bị ảnh hưởng. '
-              'Tháng có ít ngày hơn sẽ bắt đầu từ ngày cuối tháng.',
-            ),
+            if (day != s.monthStartDay) InfoNote(_startDayChangeNote(s, day)),
           ],
         ),
         actions: [
@@ -169,7 +179,7 @@ Future<void> _editStartDay(BuildContext context, AppState s) async {
       ),
     ),
   );
-  if (ok != true || !context.mounted) return;
+  if (ok != true || day == s.monthStartDay || !context.mounted) return;
   try {
     await s.updateFamily({'month_start_day': day});
     if (context.mounted) showOk(context, 'Đã cập nhật ngày bắt đầu tháng tài chính');

@@ -41,10 +41,19 @@ class AppState extends ChangeNotifier {
   /// Ngày bắt đầu tháng tài chính của gia đình (VD 15: tháng 1 = 15/01 → 14/02).
   int get monthStartDay => (family?['month_start_day'] as int?) ?? 1;
 
+  /// Ngày bắt đầu áp dụng cho tháng (năm*12+tháng), theo lịch sử đổi ngày bắt đầu (tháng cũ giữ ngày cũ).
+  int startDayFor(int key) {
+    int? day;
+    for (final r in (family?['period_start_rules'] as List?) ?? const []) {
+      if ((r['from'] as num).toInt() <= key) day = (r['day'] as num).toInt();
+    }
+    return day ?? monthStartDay;
+  }
+
   DateTime periodStart(int y, int m) {
     final first = DateTime(y, m);
     final days = DateTime(first.year, first.month + 1, 0).day;
-    return DateTime(first.year, first.month, monthStartDay.clamp(1, days));
+    return DateTime(first.year, first.month, startDayFor(first.year * 12 + first.month).clamp(1, days));
   }
 
   /// Khoảng ngày của tháng tài chính đang chọn.

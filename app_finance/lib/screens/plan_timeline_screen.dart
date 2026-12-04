@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import 'year_report_screen.dart';
 
 /// Timeline tóm tắt theo năm và tháng tài chính: Thu, Chi (gồm thẻ), Vay, Còn lại, Tích lũy, Tổng tài sản.
 ///
@@ -13,7 +14,10 @@ import '../widgets/common.dart';
 ///  - dữ liệu tải lười theo năm khi năm đó sắp hiện ra, ô chờ giữ đúng chiều cao nên danh sách không bị giật;
 ///  - tiêu đề năm ghim trên cùng, thanh cuộn kéo được, chip chọn năm và nút "Tháng này" để nhảy nhanh.
 class PlanTimelineScreen extends StatefulWidget {
-  const PlanTimelineScreen({super.key});
+  const PlanTimelineScreen({super.key, this.embedded = false});
+
+  /// Thành viên: timeline là nội dung tab Kế hoạch (không mở/đóng như màn con), nút góc phải mở Báo cáo năm.
+  final bool embedded;
 
   @override
   State<PlanTimelineScreen> createState() => _PlanTimelineScreenState();
@@ -161,8 +165,17 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Timeline'),
+        title: Text(widget.embedded ? 'Kế hoạch' : 'Timeline'),
         actions: [
+          if (widget.embedded)
+            IconButton(
+              tooltip: 'Báo cáo năm',
+              icon: const Icon(Icons.insights_rounded),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => YearReportScreen(year: _visibleYear.value)),
+              ),
+            ),
           if (_pending.isNotEmpty)
             const Padding(
               padding: EdgeInsets.all(14),
@@ -286,7 +299,7 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
                         isCurrent: _current == DateTime(y, i + 1),
                         onTap: () {
                           context.read<AppState>().setMonth(DateTime(y, i + 1));
-                          Navigator.pop(context);
+                          if (!widget.embedded) Navigator.pop(context);
                         },
                       );
                     }, childCount: 12),

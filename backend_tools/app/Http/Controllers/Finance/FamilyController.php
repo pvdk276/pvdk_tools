@@ -40,10 +40,17 @@ class FamilyController extends Controller
 
     public function update(Request $request, Family $family)
     {
-        $family->update($request->validate([
+        $data = $request->validate([
             'name' => 'sometimes|string|max:255',
             'month_start_day' => 'sometimes|integer|min:1|max:31',
-        ]));
+        ]);
+        if (isset($data['name'])) {
+            $family->update(['name' => $data['name']]);
+        }
+        // Không đổi khoảng ngày các tháng đã qua: lưu lịch sử, áp dụng từ sau tháng hiện tại.
+        if (isset($data['month_start_day'])) {
+            $family->changeStartDay((int) $data['month_start_day']);
+        }
 
         return $family->fresh()->toArray() + ['role' => $request->attributes->get('family_role'), 'me' => $request->user()->id];
     }

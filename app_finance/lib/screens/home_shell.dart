@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../state/app_state.dart';
 import 'budget_screen.dart';
 import 'dashboard_screen.dart';
+import 'plan_timeline_screen.dart';
 import 'settings_screen.dart';
 import 'transaction_form_screen.dart';
 import 'transactions_screen.dart';
@@ -57,14 +58,16 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    // Thành viên: không có màn Kế hoạch.
+    // Thành viên: tab Kế hoạch chỉ có timeline (xem), nút góc phải mở Báo cáo năm.
     final member = context.select<AppState, bool>((s) => s.isMember);
-    final pages = member
-        ? const [DashboardScreen(), TransactionsScreen(), WalletsScreen(), SettingsScreen()]
-        : const [DashboardScreen(), TransactionsScreen(), BudgetScreen(), WalletsScreen(), SettingsScreen()];
-    final destinations = member
-        ? const [_dashboard, _transactions, _wallets, _more]
-        : const [_dashboard, _transactions, _plan, _wallets, _more];
+    final pages = [
+      const DashboardScreen(),
+      const TransactionsScreen(),
+      member ? const PlanTimelineScreen(embedded: true) : const BudgetScreen(),
+      const WalletsScreen(),
+      const SettingsScreen(),
+    ];
+    const destinations = [_dashboard, _transactions, _plan, _wallets, _more];
     final index = _index.clamp(0, pages.length - 1);
     return Scaffold(
       body: IndexedStack(index: index, children: pages),

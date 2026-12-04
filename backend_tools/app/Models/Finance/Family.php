@@ -13,7 +13,7 @@ class Family extends FinanceModel
 {
     use SoftDeletes;
 
-    protected $casts = ['month_start_day' => 'integer'];
+    protected $casts = ['month_start_day' => 'integer', 'period_start_rules' => 'array'];
 
     protected $appends = ['current_period'];
 
@@ -53,7 +53,40 @@ class Family extends FinanceModel
     {
         $first = CarbonImmutable::create($year, $month, 1);
 
-        return $first->day(min(max(1, (int) ($this->month_start_day ?: 1)), $first->daysInMonth));
+        return $first->day(min(max(1, $this->startDayFor($year * 12 + $month)), $first->daysInMonth));
+    }
+
+    /** Ngày bắt đầu áp dụng cho tháng có khóa năm*12+tháng (theo lịch sử đổi ngày bắt đầu). */
+    public function startDayFor(int $key): int
+    {
+        $day = null;
+        foreach ($this->period_start_rules ?? [] as $rule) {
+            if ((int) $rule['from'] <= $key) {
+                $day = (int) $rule['day'];
+            }
+        }
+
+        return $day ?? (int) ($this->month_start_day ?: 1);
+    }
+
+    /**
+     * Đổi ngày bắt đầu tháng tài chính mà không đổi khoảng ngày các tháng đã qua và tháng hiện tại:
+     * tháng sau bắt đầu ngay sau tháng hiện tại và kéo dài/rút ngắn đến trước ngày bắt đầu mới của tháng kế tiếp.
+     */
+    public function changeStartDay(int $day): void
+    {
+        if ($day === (int) $this->month_start_day) {
+            return;
+        }
+        [$y, $m] = $this->periodOf(now());
+        // Tháng hiện tại + 2: tháng đầu tiên có ngày bắt đầu theo ngày mới.
+        $from = $y * 12 + $m + 2;
+        $rules = $this->period_start_rules ?: [['from' => 0, 'day' => (int) ($this->month_start_day ?: 1)]];
+        $rules = array_values(array_filter($rules, fn ($r) => (int) $r['from'] < $from));
+        if ((int) end($rules)['day'] !== $day) {
+            $rules[] = ['from' => $from, 'day' => $day];
+        }
+        $this->forceFill(['period_start_rules' => $rules, 'month_start_day' => $day])->save();
     }
 
     /**
