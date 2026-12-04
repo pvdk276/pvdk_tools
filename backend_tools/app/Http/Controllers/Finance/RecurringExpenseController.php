@@ -49,6 +49,13 @@ class RecurringExpenseController extends Controller
         return $item->toArray() + ['warnings' => app(DuplicateGuard::class)->recurring($family, $item)];
     }
 
+    public function destroy(Family $family, RecurringExpense $recurringExpense)
+    {
+        $this->service->delete($recurringExpense);
+
+        return response()->noContent();
+    }
+
     public function stop(Request $request, Family $family, RecurringExpense $recurringExpense)
     {
         $data = $this->period($request);

@@ -958,6 +958,25 @@ class _RecurringFormState extends State<_RecurringForm> {
                 if (r != null && context.mounted) Navigator.pop(context);
               },
             ),
+          if (_isEdit)
+            IconButton(
+              tooltip: 'Xóa',
+              icon: const Icon(Icons.delete_outline_rounded),
+              onPressed: () async {
+                final ok = await confirm(
+                  context,
+                  'Xóa ${widget.existing['name'] ?? 'khoản cố định'}?',
+                  'Bỏ khỏi kế hoạch các tháng tới. Khoản đã thực hiện vẫn giữ trong lịch sử.',
+                  ok: 'Xóa',
+                );
+                if (!ok || !context.mounted) return;
+                final r = await runAction(context, () async {
+                  await s.api.delete(s.api.f('recurring-expenses/${widget.existing['id']}'));
+                  return true;
+                }, success: 'Đã xóa');
+                if (r != null && context.mounted) Navigator.pop(context);
+              },
+            ),
         ],
       ),
       bottomNavigationBar: SafeArea(

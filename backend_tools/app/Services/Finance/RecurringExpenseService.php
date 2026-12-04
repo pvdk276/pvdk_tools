@@ -159,6 +159,41 @@ class RecurringExpenseService
         return $item->fresh();
     }
 
+    /**
+     * Xóa khoản cố định.
+     *  - Chưa từng thực hiện (không có giao dịch / thanh toán / gửi tích lũy nào) → xóa hẳn khỏi mọi tháng.
+     *  - Đã có thực hiện → giữ lịch sử các tháng trước (và tháng hiện tại nếu tháng này đã thực hiện),
+     *    bỏ khỏi các tháng còn lại. Giao dịch đã ghi không bị xóa.
+     */
+    public function delete(RecurringExpense $item): void
+    {
+        $family = Family::findOrFail($item->family_id);
+        [$cy, $cm] = $family->periodOf(now());
+        $key = RecurringExpense::periodKey($cy, $cm);
+        $records = fn () => collect([Transaction::class, AssetContribution::class,
+            \App\Models\Finance\CreditCardPayment::class, \App\Models\Finance\LiabilityPayment::class])
+            ->map(fn ($m) => $m::where('recurring_expense_id', $item->id)->where('status', '!=', 'cancelled'));
+
+        DB::transaction(function () use ($item, $records, $key, $cy, $cm) {
+            if (! $records()->contains(fn ($q) => $q->exists())) {
+                RecurringExpenseMonth::where('recurring_expense_id', $item->id)->delete();
+                RecurringExpenseCheck::where('recurring_expense_id', $item->id)->delete();
+                $item->delete();
+
+                return;
+            }
+            $this->freezePast($item);
+            $keepCurrent = $records()->contains(fn ($q) => $q->whereDate('recurring_period', $key)->exists());
+            if ($keepCurrent) {
+                $this->snapshot($item, $key);
+            }
+            RecurringExpenseMonth::where('recurring_expense_id', $item->id)
+                ->whereDate('period', $keepCurrent ? '>' : '>=', $key)->delete();
+            $item->update(['end_period' => CarbonImmutable::create($cy, $cm, 1)->subMonths($keepCurrent ? 0 : 1)->toDateString()]);
+            $item->delete();
+        });
+    }
+
     /** Danh sách khoản cố định của tháng (theo dữ liệu riêng của tháng) kèm trạng thái đã chi. */
     public function forPeriod(Family $family, int $year, int $month, string $kind = 'expense'): array
     {
