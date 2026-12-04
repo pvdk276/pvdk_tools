@@ -182,17 +182,22 @@ class _BudgetTab extends StatelessWidget {
           await s.api.get(s.api.f('recurring-expenses'), query: {...q, 'kind': type}),
           // Khoản chi có chi tiết áp dụng cho tháng này.
           _expense ? await s.api.get(s.api.f('expense-groups'), query: q) : const [],
+          // Kế hoạch phát sinh thêm theo từng khoản.
+          await s.api.get(s.api.f('plan-items'), query: {...q, 'kind': type}),
         ];
       },
       builder: (context, data, reload) {
         final lines = List.from(data[0]);
         final groups = List.from(data[2]);
         final groupPlanned = groups.fold<double>(0, (a, g) => a + toNum(g['planned_amount']));
-        final planned = lines.fold<double>(0, (a, l) => a + toNum(l['planned_amount'])) + groupPlanned;
+        final items = List.from(data[3]['items'] ?? []);
+        final itemsPlanned = items.fold<double>(0, (a, i) => a + toNum(i['amount']));
+        final itemsActual = items.fold<double>(0, (a, i) => a + toNum(i['actual_amount']));
+        final planned = lines.fold<double>(0, (a, l) => a + toNum(l['planned_amount'])) + groupPlanned + itemsPlanned;
         final actual = lines.fold<double>(0, (a, l) => a + toNum(l['actual_amount']));
         final extraPlanned = lines.fold<double>(0, (a, l) => a + toNum(l['extra_planned']));
         final extraActual = lines.fold<double>(0, (a, l) => a + toNum(l['extra_actual']));
-        // Chỉ hiện danh mục có kế hoạch hoặc có phát sinh; còn lại lập ở "Lập kế hoạch".
+        // Theo danh mục: kế hoạch cũ theo danh mục, hoặc phát sinh chưa gắn khoản kế hoạch nào.
         final shown = lines
             .where((l) => toNum(l['extra_planned']) > 0 || toNum(l['extra_actual'] ?? l['actual_amount']) > 0)
             .toList();
@@ -205,8 +210,9 @@ class _BudgetTab extends StatelessWidget {
               color: color,
               mode: _expense ? 'expense' : 'income',
               hint: _expense
-                  ? 'Kế hoạch chi = chi cố định + chi phát sinh thêm theo danh mục. Thực tế gồm cả khoản đã nhập chưa thanh toán.'
-                  : 'Kế hoạch thu = thu cố định + thu phát sinh thêm theo danh mục.',
+                  ? 'Kế hoạch chi = chi cố định + khoản chi có chi tiết + chi phát sinh thêm. '
+                        'Thực tế gồm cả khoản đã nhập chưa thanh toán.'
+                  : 'Kế hoạch thu = thu cố định + thu phát sinh thêm.',
             ),
             // Phía trên: cố định hàng tháng. Phía dưới: phát sinh thêm theo danh mục.
             RecurringChecklist(data[1]),
@@ -215,15 +221,18 @@ class _BudgetTab extends StatelessWidget {
               title: '${_expense ? 'Chi' : 'Thu'} phát sinh thêm',
               icon: Icons.category_rounded,
               color: color,
-              actual: extraActual,
-              planned: extraPlanned,
-              empty: 'Chưa có kế hoạch hay phát sinh theo danh mục.',
+              actual: extraActual + itemsActual,
+              planned: extraPlanned + itemsPlanned,
+              empty: 'Chưa có kế hoạch hay phát sinh thêm.',
               footer: TextButton.icon(
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: Text(_expense ? 'Thêm kế hoạch chi' : 'Thêm kế hoạch thu'),
-                onPressed: () => showAddPlan(context, type),
+                onPressed: () => showPlanItemForm(context, type),
               ),
-              children: [for (final l in shown) _line(context, l)],
+              children: [
+                for (final i in items) planItemRow(context, i, type),
+                for (final l in shown) _line(context, l),
+              ],
             ),
           ],
         );
@@ -384,47 +393,50 @@ class _BudgetTab extends StatelessWidget {
   }
 }
 
-/// Thêm kế hoạch phát sinh thêm: loại (danh mục), số tiền, tháng, nội dung.
-/// Danh mục đã có kế hoạch trong tháng → cộng thêm số tiền, nối nội dung.
-Future<void> showAddPlan(BuildContext context, String type) async {
+/// Thêm / sửa một khoản kế hoạch chi/thu phát sinh thêm (mỗi khoản riêng):
+/// loại (chỉ để thống kê), số tiền kế hoạch, tháng, nội dung (tên khoản).
+Future<void> showPlanItemForm(BuildContext context, String type, {dynamic existing}) async {
   final s = context.read<AppState>();
   final expense = type == 'expense';
   List cats;
   try {
     cats = List.from(await s.api.get(s.api.f('categories')))
-        .where((c) => c['type'] == type && c['is_hidden'] != true)
+        .where((c) => c['type'] == type && (c['is_hidden'] != true || c['id'] == existing?['category_id']))
         .toList();
   } catch (e) {
     if (context.mounted) showError(context, e);
     return;
   }
   if (!context.mounted) return;
-  int? catId;
-  var month = DateTime(s.year, s.monthNo);
+  int? catId = existing?['category_id'];
+  final p = existing?['period'] != null ? DateTime.parse(existing['period']) : null;
+  var month = p != null ? DateTime(p.year, p.month) : DateTime(s.year, s.monthNo);
   final cur = s.currentPeriod;
   final months = {for (var i = -1; i <= 12; i++) DateTime(cur.year, cur.month + i), month}.toList()..sort();
-  final amount = TextEditingController();
-  final content = TextEditingController();
+  final amount = TextEditingController(text: moneyInput(existing?['amount']));
+  final content = TextEditingController(text: existing?['name'] ?? '');
   final key = GlobalKey<FormState>();
-  final ok = await showDialog<bool>(
+  final label = expense ? 'kế hoạch chi' : 'kế hoạch thu';
+  final ok = await showDialog<String>(
     context: context,
     builder: (c) => StatefulBuilder(
       builder: (c, set) => AlertDialog(
-        title: Text(expense ? 'Thêm kế hoạch chi' : 'Thêm kế hoạch thu'),
+        title: Text(existing == null ? 'Thêm $label' : 'Sửa $label'),
         content: Form(
           key: key,
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                DropdownButtonFormField<int>(
+                DropdownButtonFormField<int?>(
                   initialValue: catId,
                   isExpanded: true,
                   menuMaxHeight: 360,
                   decoration: const InputDecoration(labelText: 'Loại', prefixIcon: Icon(Icons.category_rounded)),
                   items: [
+                    const DropdownMenuItem<int?>(value: null, child: Text('— Không chọn —')),
                     for (final cat in cats)
-                      DropdownMenuItem(
+                      DropdownMenuItem<int?>(
                         value: cat['id'] as int,
                         child: Row(
                           children: [
@@ -435,7 +447,6 @@ Future<void> showAddPlan(BuildContext context, String type) async {
                         ),
                       ),
                   ],
-                  validator: (v) => v == null ? 'Chọn loại' : null,
                   onChanged: (v) => set(() => catId = v),
                 ),
                 MoneyField(controller: amount, label: 'Số tiền kế hoạch', icon: Icons.flag_rounded),
@@ -453,41 +464,110 @@ Future<void> showAddPlan(BuildContext context, String type) async {
                 ),
                 TextFormField(
                   controller: content,
-                  decoration: const InputDecoration(labelText: 'Nội dung', prefixIcon: Icon(Icons.notes_rounded)),
+                  decoration: InputDecoration(
+                    labelText: expense ? 'Nội dung chi' : 'Nội dung thu',
+                    prefixIcon: const Icon(Icons.notes_rounded),
+                  ),
+                  validator: (v) => (v ?? '').trim().isEmpty ? 'Nhập nội dung' : null,
                 ),
               ],
             ),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+          if (existing != null)
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+              onPressed: () => Navigator.pop(c, 'delete'),
+              child: const Text('Xóa'),
+            ),
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
           FilledButton(
-            onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
-            child: const Text('Thêm'),
+            onPressed: () => key.currentState!.validate() ? Navigator.pop(c, 'save') : null,
+            child: Text(existing == null ? 'Thêm' : 'Lưu'),
           ),
         ],
       ),
     ),
   );
-  if (ok != true || !context.mounted) return;
-  await runAction(context, () async {
-    final q = {'year': month.year, 'month': month.month};
-    final lines = List.from(await s.api.get(s.api.f('budgets'), query: {...q, 'type': type}));
-    final old = lines.firstWhere((l) => l['category_id'] == catId, orElse: () => null);
-    final text = content.text.trim();
-    final oldNote = (old?['note'] as String?)?.trim() ?? '';
-    final note = [if (oldNote.isNotEmpty) oldNote, if (text.isNotEmpty) text].join('; ');
-    return s.api.put(s.api.f('budgets'), {
-      ...q,
-      'items': [
-        {
-          'category_id': catId,
-          'planned_amount': toNum(old?['extra_planned']) + (parseMoney(amount.text) ?? 0),
-          'note': note.isEmpty ? null : note.substring(0, note.length.clamp(0, 500)),
-        },
-      ],
-    });
-  }, success: 'Đã thêm kế hoạch');
+  if (ok == null || !context.mounted) return;
+  if (ok == 'delete') {
+    await runAction(context, () async {
+      await s.api.delete(s.api.f('plan-items/${existing['id']}'));
+      return true;
+    }, success: 'Đã xóa');
+    return;
+  }
+  final body = {
+    'kind': type,
+    'year': month.year,
+    'month': month.month,
+    'name': content.text.trim(),
+    'amount': parseMoney(amount.text) ?? 0,
+    'category_id': catId,
+  };
+  await runAction(
+    context,
+    () => existing == null
+        ? s.api.post(s.api.f('plan-items'), body)
+        : s.api.put(s.api.f('plan-items/${existing['id']}'), body),
+    success: existing == null ? 'Đã thêm kế hoạch' : null,
+  );
+}
+
+/// Khoản kế hoạch phát sinh thêm: tên = nội dung, loại phụ; TT = giao dịch gắn vào khoản / KH.
+Widget planItemRow(BuildContext context, dynamic i, String type) {
+  final cs = Theme.of(context).colorScheme;
+  final p = toNum(i['amount']);
+  final a = toNum(i['actual_amount']);
+  final over = type == 'expense' && a > p + 0.5;
+  final cat = i['category']?['name'] as String?;
+  return InkWell(
+    onTap: () => showPlanItemForm(context, type, existing: i),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 16, 10),
+      child: Row(
+        children: [
+          IconBubble(categoryIcon(cat ?? i['name'], type: type), color: colorFor(cat ?? i['name']), size: 30),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  i['name'] ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                ),
+                planMeta(context, [
+                  if (cat != null) (cat, null),
+                  if (toNum(i['pending_amount']) > 0)
+                    ('Chưa thanh toán ${moneyShort(i['pending_amount'])}', AppColors.warning),
+                  if (over) ('Vượt ${moneyShort(a - p)}', AppColors.expense),
+                ]),
+              ],
+            ),
+          ),
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: money(a, symbol: false),
+                  style: TextStyle(fontWeight: FontWeight.w800, color: over ? AppColors.expense : null),
+                ),
+                TextSpan(
+                  text: ' / ${money(p, symbol: false)}',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+            style: const TextStyle(fontSize: 13),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// Khoản chi có chi tiết của tháng: KH = dự kiến, TT = các chi tiết; tích "Đã thanh toán" như khoản cố định.

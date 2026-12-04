@@ -63,6 +63,10 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   int? _parentId;
   List _parents = [];
 
+  /// Khoản kế hoạch chi/thu phát sinh thêm của tháng mà giao dịch thuộc về.
+  int? _planItemId;
+  List _planItems = [];
+
   /// Thành viên thực hiện giao dịch.
   int? _performerId;
   List _members = [];
@@ -113,6 +117,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _groupId = e['expense_group_id'];
       _performerId = e['performed_by'];
       _parentId = e['recurring_expense_id'];
+      _planItemId = e['plan_item_id'];
     }
     if (e == null && widget.initialDate != null) _date = widget.initialDate!;
     final p = widget.initialParent;
@@ -205,9 +210,14 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       final r = await Future.wait([
         api.get(api.f('recurring-expenses'), query: {...q, 'kind': 'expense'}),
         api.get(api.f('recurring-expenses'), query: {...q, 'kind': 'income'}),
+        api.get(api.f('plan-items'), query: {...q, 'kind': 'expense'}),
+        api.get(api.f('plan-items'), query: {...q, 'kind': 'income'}),
       ]);
       if (!mounted || period != _parentsPeriod) return;
       setState(() {
+        _planItems = [...List.from((r[2] as Map)['items'] ?? []), ...List.from((r[3] as Map)['items'] ?? [])];
+        // Khoản kế hoạch đã chọn không thuộc tháng tính giao dịch → bỏ chọn.
+        if (_planItemId != null && !_planItems.any((i) => i['id'] == _planItemId)) _planItemId = null;
         _parents = [
           ...List.from((r[0] as Map)['items'] ?? []),
           ...List.from((r[1] as Map)['items'] ?? []),
@@ -263,6 +273,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       if (_performerId != null) 'performed_by': _performerId,
       if (!_isEdit && (_kind == 'expense' || _kind == 'income') && _recurring) 'make_recurring': true,
       if (_kind != 'transfer' && !_recurring) 'recurring_expense_id': _parentId,
+      if (_kind != 'transfer') 'plan_item_id': _recurring ? null : _planItemId,
     };
     setState(() => _busy = true);
     try {
@@ -399,13 +410,12 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   Widget _linkSection() {
     final cs = Theme.of(context).colorScheme;
     final parents = _parents.where((i) => i['kind'] == _kind).toList();
-    final canRecurring = !_isEdit && _parentId == null && _groupId == null;
+    final canRecurring = !_isEdit && _parentId == null && _groupId == null && _planItemId == null;
+    final planItems = _planItems.where((i) => i['kind'] == _kind).toList();
     final rows = <Widget>[
       // Chi: một ô chọn chung cho khoản chi cố định và khoản chi có chi tiết.
-      if (_kind == 'expense' && !_recurring)
-        _expenseParentDropdown(parents)
-      else if (parents.isNotEmpty && !_recurring)
-        _parentDropdown(parents),
+      if (!_recurring && (_kind == 'expense' || parents.isNotEmpty || planItems.isNotEmpty))
+        _linkDropdown(parents, planItems),
       if (canRecurring)
         SwitchListTile(
           dense: true,
@@ -480,56 +490,6 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     );
   }
 
-  /// Chọn khoản cố định làm cha: giao dịch được tính vào thực tế của khoản cố định trong tháng.
-  Widget _parentDropdown(List items) {
-    final cs = Theme.of(context).colorScheme;
-    return DropdownButtonFormField<int>(
-      key: ValueKey('parent-$_kind-$_parentsPeriod'),
-      initialValue: items.any((i) => i['id'] == _parentId) ? _parentId : null,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText:
-            '${_kind == 'income' ? 'Thuộc khoản thu' : 'Thuộc khoản chi'}'
-            ' tháng ${_reportPeriod.month.toString().padLeft(2, '0')}/${_reportPeriod.year}',
-        helperText: _parentId == null
-            ? null
-            : _kind == 'expense' && _method == 'credit_card'
-            ? 'Chi bằng thẻ: tự động đã thanh toán. ${_nextPeriod ? 'Sau ngày chốt sao kê → tính vào' : 'Tính vào'} '
-                  'khoản cha tháng ${_reportPeriod.month.toString().padLeft(2, '0')}/${_reportPeriod.year}'
-            : 'Chỉ ghi nhận số thực tế; tích "${_kind == 'income' ? 'Đã nhận' : 'Đã thanh toán'}" để xác nhận',
-        prefixIcon: Icon(Icons.account_tree_rounded, color: cs.primary),
-      ),
-      items: [
-        const DropdownMenuItem<int>(value: null, child: Text('— Không (phát sinh thêm) —')),
-        for (final i in items)
-          DropdownMenuItem<int>(
-            value: i['id'] as int,
-            child: Row(
-              children: [
-                if (i['payment_method'] == 'credit_card')
-                  const Padding(
-                    padding: EdgeInsets.only(right: 6),
-                    child: Icon(Icons.credit_card_rounded, size: 16, color: Color(0xFFF59E0B)),
-                  ),
-                Expanded(
-                  child: Text(
-                    [
-                      i['name'],
-                      if (i['amount'] != null) money(i['amount']),
-                      if (i['payment_method'] == 'credit_card' && i['credit_card'] != null)
-                        i['credit_card']['card_name'],
-                    ].join(' · '),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
-      onChanged: (v) => setState(() => _pickParent(items, v)),
-    );
-  }
-
   /// Chọn khoản cố định làm cha: theo danh mục / cách trả của khoản cố định.
   void _pickParent(List items, int? v) {
     _parentId = v;
@@ -548,31 +508,39 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   }
 
   /// "Thuộc khoản chi": khoản chi cố định (r:id) hoặc khoản chi có chi tiết (g:id) của tháng — chọn một.
-  Widget _expenseParentDropdown(List parents) {
+  Widget _linkDropdown(List parents, List planItems) {
     final cs = Theme.of(context).colorScheme;
     final period = _reportPeriod;
+    final expense = _kind == 'expense';
     // Khoản chi có chi tiết: của tháng tính giao dịch hoặc không gắn tháng (và khoản đang chọn).
-    final groups = _groups
-        .where(
-          (g) => g['id'] == _groupId || g['year'] == null || (g['year'] == period.year && g['month'] == period.month),
-        )
-        .toList();
+    final groups = !expense
+        ? const []
+        : _groups
+              .where(
+                (g) =>
+                    g['id'] == _groupId ||
+                    g['year'] == null ||
+                    (g['year'] == period.year && g['month'] == period.month),
+              )
+              .toList();
     final value = _parentId != null && parents.any((i) => i['id'] == _parentId)
         ? 'r:$_parentId'
-        : (_groupId != null ? 'g:$_groupId' : null);
+        : _planItemId != null && planItems.any((i) => i['id'] == _planItemId)
+        ? 'p:$_planItemId'
+        : (expense && _groupId != null ? 'g:$_groupId' : null);
     String mm(DateTime d) => '${d.month.toString().padLeft(2, '0')}/${d.year}';
     return DropdownButtonFormField<String>(
-      key: ValueKey('expense-parent-$_parentsPeriod-${groups.length}'),
+      key: ValueKey('link-$_kind-$_parentsPeriod-${groups.length}-${planItems.length}'),
       initialValue: value,
       isExpanded: true,
       decoration: InputDecoration(
-        labelText: 'Thuộc khoản chi tháng ${mm(period)}',
+        labelText: 'Thuộc khoản ${expense ? 'chi' : 'thu'} tháng ${mm(period)}',
         helperText: _parentId == null
             ? null
-            : _method == 'credit_card'
+            : expense && _method == 'credit_card'
             ? 'Chi bằng thẻ: tự động đã thanh toán. ${_nextPeriod ? 'Sau ngày chốt sao kê → tính vào' : 'Tính vào'} '
                   'khoản cha tháng ${mm(period)}'
-            : 'Chỉ ghi nhận số thực tế; tích "Đã thanh toán" để xác nhận',
+            : 'Chỉ ghi nhận số thực tế; tích "${expense ? 'Đã thanh toán' : 'Đã nhận'}" để xác nhận',
         prefixIcon: Icon(Icons.account_tree_rounded, color: cs.primary),
       ),
       items: [
@@ -602,6 +570,20 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               ],
             ),
           ),
+        // Kế hoạch phát sinh thêm của tháng (theo từng khoản).
+        for (final i in planItems)
+          DropdownMenuItem<String>(
+            value: 'p:${i['id']}',
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Icon(Icons.flag_rounded, size: 16, color: cs.tertiary),
+                ),
+                Expanded(child: Text([i['name'], money(i['amount'])].join(' · '), overflow: TextOverflow.ellipsis)),
+              ],
+            ),
+          ),
         for (final g in groups)
           DropdownMenuItem<String>(
             value: 'g:${g['id']}',
@@ -620,16 +602,17 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               ],
             ),
           ),
-        const DropdownMenuItem<String>(
-          value: 'new',
-          child: Row(
-            children: [
-              Icon(Icons.create_new_folder_rounded, size: 18, color: groupColor),
-              SizedBox(width: 8),
-              Text('Tạo khoản chi có chi tiết…'),
-            ],
+        if (expense)
+          const DropdownMenuItem<String>(
+            value: 'new',
+            child: Row(
+              children: [
+                Icon(Icons.create_new_folder_rounded, size: 18, color: groupColor),
+                SizedBox(width: 8),
+                Text('Tạo khoản chi có chi tiết…'),
+              ],
+            ),
           ),
-        ),
       ],
       onChanged: (v) async {
         if (v == 'new') {
@@ -640,6 +623,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               _groups = [..._groups, g];
               _groupId = g['id'];
               _parentId = null;
+              _planItemId = null;
               _recurring = false;
             }
           });
@@ -650,9 +634,20 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           if (v != null && v.startsWith('g:')) {
             _groupId = id;
             _parentId = null;
+            _planItemId = null;
             _recurring = false;
+          } else if (v != null && v.startsWith('p:')) {
+            // Khoản kế hoạch: lấy loại của khoản (nếu có) và nội dung làm mô tả.
+            _planItemId = id;
+            _parentId = null;
+            _groupId = null;
+            _recurring = false;
+            final i = planItems.firstWhere((x) => x['id'] == id, orElse: () => null);
+            if (i != null && i['category_id'] != null && !_locked) _categoryId = i['category_id'];
+            if (i != null && _desc.text.trim().isEmpty) _desc.text = i['name'] ?? '';
           } else {
             _groupId = null;
+            _planItemId = null;
             _pickParent(parents, id);
           }
         });
