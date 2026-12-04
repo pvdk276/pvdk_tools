@@ -44,7 +44,8 @@ class ExpenseGroupController extends Controller
 
     public function update(Request $request, Family $family, ExpenseGroup $expenseGroup)
     {
-        $rules = collect($this->rules())->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
+        // Chỉ đổi "required" đứng đầu (giữ nguyên required_with của tháng áp dụng).
+        $rules = collect($this->rules())->map(fn ($r) => preg_replace('/^required\|/', 'sometimes|', $r))->all();
         $rules['status'] = 'sometimes|in:open,closed';
         $rules['paid'] = 'sometimes|boolean';
         $expenseGroup->update($this->values($request->validate($rules), $expenseGroup));
