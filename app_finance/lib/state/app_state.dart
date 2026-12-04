@@ -26,6 +26,15 @@ class AppState extends ChangeNotifier {
 
   bool get loggedIn => api.token != null;
   bool get hasFamily => api.familyId != null;
+
+  /// Thành viên (không phải chủ hộ/quản trị): không có màn Kế hoạch; ngoài Giao dịch và ví/thẻ của mình thì chỉ xem.
+  bool get isMember => family?['role'] == 'member';
+
+  /// Id người dùng hiện tại (server trả kèm thông tin gia đình).
+  int? get myId => family?['me'] as int?;
+
+  /// Thành viên chỉ sửa được giao dịch do mình tạo; chủ hộ/quản trị sửa mọi giao dịch.
+  bool canEditTx(dynamic tx) => !isMember || (tx?['user_id'] != null && tx['user_id'] == myId);
   int get year => month.year;
   int get monthNo => month.month;
 

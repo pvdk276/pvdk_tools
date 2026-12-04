@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Finance;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\MemberWriteGuard;
 use App\Models\Finance\CreditCard;
 use App\Models\Finance\CreditCardPayment;
 use App\Models\Finance\Family;
@@ -110,6 +111,8 @@ class CreditCardController extends Controller
             'next_payment_date' => $card->dueDateFor($nextClose)->toDateString(),
             'unbilled_amount' => round((float) $card->entries()->whereNull('voided_at')
                 ->whereNull('credit_card_statement_id')->where('entry_type', '!=', 'payment')->sum('amount'), 2),
+            // Thành viên chỉ sửa thẻ do mình tạo.
+            'can_edit' => MemberWriteGuard::canEdit(request(), $card),
         ];
     }
 

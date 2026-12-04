@@ -24,11 +24,13 @@ class StockPortfolioView extends StatelessWidget {
     final profit = toNum(a['profit']);
     final realized = toNum(a['realized_profit']);
     final closed = holdings.where((h) => toNum(h['quantity']) <= 0).toList();
+    // Thành viên: chỉ xem tài khoản chứng khoán.
+    final ro = context.read<AppState>().isMember;
     return Column(
       children: [
         SectionCard(
           title: a['name'],
-          trailing: IconButton(icon: const Icon(Icons.edit), onPressed: onEdit),
+          trailing: ro ? null : IconButton(icon: const Icon(Icons.edit), onPressed: onEdit),
           child: Column(
             children: [
               KV('Tổng giá trị', money(a['current_value']), bold: true),
@@ -48,32 +50,34 @@ class StockPortfolioView extends StatelessWidget {
           title: 'Tiền mặt',
           icon: Icons.payments_rounded,
           trailing: Text(money(a['cash_balance']), style: const TextStyle(fontWeight: FontWeight.w800)),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              ActionChip(
-                avatar: const Icon(Icons.add_card_rounded, size: 18),
-                label: const Text('Nạp tiền'),
-                onPressed: () => _cashMove(context, deposit: true),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.output_rounded, size: 18),
-                label: const Text('Rút tiền'),
-                onPressed: () => _cashMove(context, deposit: false),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.redeem_rounded, size: 18),
-                label: const Text('Cổ tức'),
-                onPressed: () => _dividend(context),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.tune_rounded, size: 18),
-                label: const Text('Điều chỉnh số dư'),
-                onPressed: () => _setCash(context),
-              ),
-            ],
-          ),
+          child: ro
+              ? const SizedBox.shrink()
+              : Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.add_card_rounded, size: 18),
+                      label: const Text('Nạp tiền'),
+                      onPressed: () => _cashMove(context, deposit: true),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.output_rounded, size: 18),
+                      label: const Text('Rút tiền'),
+                      onPressed: () => _cashMove(context, deposit: false),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.redeem_rounded, size: 18),
+                      label: const Text('Cổ tức'),
+                      onPressed: () => _dividend(context),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.tune_rounded, size: 18),
+                      label: const Text('Điều chỉnh số dư'),
+                      onPressed: () => _setCash(context),
+                    ),
+                  ],
+                ),
         ),
         SectionCard(
           title: 'Cổ phiếu',
@@ -90,27 +94,28 @@ class StockPortfolioView extends StatelessWidget {
               for (final h in active) _holdingTile(context, h),
               for (final h in closed) _holdingTile(context, h, closed: true),
               const SizedBox(height: 4),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      icon: const Icon(Icons.add_rounded),
-                      label: const Text('Mua / thêm mã'),
-                      onPressed: () => _buy(context),
-                    ),
-                  ),
-                  if (active.isNotEmpty) ...[
-                    const SizedBox(width: 8),
+              if (!ro)
+                Row(
+                  children: [
                     Expanded(
-                      child: FilledButton.tonalIcon(
-                        icon: const Icon(Icons.trending_up),
-                        label: const Text('Cập nhật giá'),
-                        onPressed: () => _prices(context),
+                      child: FilledButton.icon(
+                        icon: const Icon(Icons.add_rounded),
+                        label: const Text('Mua / thêm mã'),
+                        onPressed: () => _buy(context),
                       ),
                     ),
+                    if (active.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          icon: const Icon(Icons.trending_up),
+                          label: const Text('Cập nhật giá'),
+                          onPressed: () => _prices(context),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
+                ),
             ],
           ),
         ),
@@ -149,7 +154,7 @@ class StockPortfolioView extends StatelessWidget {
                 ),
               ],
             ),
-      onTap: () => _holdingActions(context, h),
+      onTap: context.read<AppState>().isMember ? null : () => _holdingActions(context, h),
     );
   }
 
@@ -689,7 +694,7 @@ class StockPortfolioView extends StatelessWidget {
                   if (it['note'] != null) it['note'],
                 ].join(' · '),
               ),
-              trailing: it['cancelled'] || it['recurring'] == true
+              trailing: it['cancelled'] || it['recurring'] == true || context.read<AppState>().isMember
                   ? null
                   : IconButton(
                       tooltip: 'Hoàn tác',

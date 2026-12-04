@@ -29,14 +29,47 @@ class _HomeShellState extends State<HomeShell> {
     });
   }
 
-  static const _pages = [DashboardScreen(), TransactionsScreen(), BudgetScreen(), WalletsScreen(), SettingsScreen()];
+  static const _dashboard = NavigationDestination(
+    icon: Icon(Icons.space_dashboard_outlined),
+    selectedIcon: Icon(Icons.space_dashboard_rounded),
+    label: 'Tổng quan',
+  );
+  static const _transactions = NavigationDestination(
+    icon: Icon(Icons.receipt_long_outlined),
+    selectedIcon: Icon(Icons.receipt_long_rounded),
+    label: 'Giao dịch',
+  );
+  static const _plan = NavigationDestination(
+    icon: Icon(Icons.donut_large_outlined),
+    selectedIcon: Icon(Icons.donut_large_rounded),
+    label: 'Kế hoạch',
+  );
+  static const _wallets = NavigationDestination(
+    icon: Icon(Icons.account_balance_wallet_outlined),
+    selectedIcon: Icon(Icons.account_balance_wallet_rounded),
+    label: 'Ví & Nợ',
+  );
+  static const _more = NavigationDestination(
+    icon: Icon(Icons.grid_view_outlined),
+    selectedIcon: Icon(Icons.grid_view_rounded),
+    label: 'Khác',
+  );
 
   @override
   Widget build(BuildContext context) {
+    // Thành viên: không có màn Kế hoạch.
+    final member = context.select<AppState, bool>((s) => s.isMember);
+    final pages = member
+        ? const [DashboardScreen(), TransactionsScreen(), WalletsScreen(), SettingsScreen()]
+        : const [DashboardScreen(), TransactionsScreen(), BudgetScreen(), WalletsScreen(), SettingsScreen()];
+    final destinations = member
+        ? const [_dashboard, _transactions, _wallets, _more]
+        : const [_dashboard, _transactions, _plan, _wallets, _more];
+    final index = _index.clamp(0, pages.length - 1);
     return Scaffold(
-      body: IndexedStack(index: _index, children: _pages),
+      body: IndexedStack(index: index, children: pages),
       // Tab Kế hoạch không có nút nổi: thêm từng mục bằng nút + trong từng phần.
-      floatingActionButton: _index <= 1
+      floatingActionButton: index <= 1
           ? FloatingActionButton(
               tooltip: 'Thêm giao dịch',
               onPressed: () =>
@@ -45,35 +78,9 @@ class _HomeShellState extends State<HomeShell> {
             )
           : null,
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
+        selectedIndex: index,
         onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.space_dashboard_outlined),
-            selectedIcon: Icon(Icons.space_dashboard_rounded),
-            label: 'Tổng quan',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long_rounded),
-            label: 'Giao dịch',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.donut_large_outlined),
-            selectedIcon: Icon(Icons.donut_large_rounded),
-            label: 'Kế hoạch',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet_rounded),
-            label: 'Ví & Nợ',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.grid_view_outlined),
-            selectedIcon: Icon(Icons.grid_view_rounded),
-            label: 'Khác',
-          ),
-        ],
+        destinations: destinations,
       ),
     );
   }

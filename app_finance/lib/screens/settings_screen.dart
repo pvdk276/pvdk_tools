@@ -58,21 +58,30 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           _group(context, [
-            _tile(Icons.bar_chart_rounded, const Color(0xFF3B82F6), 'Báo cáo', null, () => open(const ReportScreen())),
-            _tile(
-              Icons.category_rounded,
-              const Color(0xFFF59E0B),
-              'Danh mục',
-              null,
-              () => open(const CategoriesScreen()),
-            ),
+            // Thành viên: chỉ xem thành viên và ngày bắt đầu tháng.
+            if (!s.isMember) ...[
+              _tile(
+                Icons.bar_chart_rounded,
+                const Color(0xFF3B82F6),
+                'Báo cáo',
+                null,
+                () => open(const ReportScreen()),
+              ),
+              _tile(
+                Icons.category_rounded,
+                const Color(0xFFF59E0B),
+                'Danh mục',
+                null,
+                () => open(const CategoriesScreen()),
+              ),
+            ],
             _tile(Icons.group_rounded, const Color(0xFF10B981), 'Thành viên', null, () => open(const MembersScreen())),
             _tile(
               Icons.event_repeat_rounded,
               const Color(0xFF8B5CF6),
               'Ngày bắt đầu tháng tài chính',
               'Ngày ${s.monthStartDay}',
-              () => _editStartDay(context, s),
+              s.isMember ? null : () => _editStartDay(context, s),
             ),
           ]),
           _group(context, [

@@ -34,100 +34,105 @@ class DashboardScreen extends StatelessWidget {
       ),
       body: AsyncView(
         load: () => s.api.get(s.api.f('dashboard'), query: {'year': s.year, 'month': s.monthNo}),
-        builder: (context, d, reload) => ListView(
-          padding: const EdgeInsets.only(top: 4, bottom: 96),
-          children: [
-            _RemainingHero(d['remaining']),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-              child: Column(
-                children: [
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: _PlanActualTile(
-                            icon: Icons.south_west_rounded,
-                            label: 'Thu',
-                            color: AppColors.income,
-                            data: d['income'],
-                            hint: d['income']['scope'],
+        builder: (context, d, reload) {
+          // Thành viên: xem được kế hoạch/thực tế nhưng không sửa; ẩn các phần phụ cho gọn.
+          final member = context.read<AppState>().isMember;
+          return ListView(
+            padding: const EdgeInsets.only(top: 4, bottom: 96),
+            children: [
+              _RemainingHero(d['remaining'], readOnly: member),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                child: Column(
+                  children: [
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: _PlanActualTile(
+                              icon: Icons.south_west_rounded,
+                              label: 'Thu',
+                              color: AppColors.income,
+                              data: d['income'],
+                              hint: d['income']['scope'],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _PlanActualTile(
-                            icon: Icons.north_east_rounded,
-                            label: 'Chi',
-                            color: AppColors.expense,
-                            data: d['expense'],
-                            overIsBad: true,
-                            hint:
-                                '${d['expense']['scope']}\n\nĐã nhập, chưa thanh toán: ${money(d['expense']['pending'])}'
-                                '\nTiêu dùng: ${money(d['expense']['consumption'])}'
-                                '\nChi phí tài chính (lãi, phí): ${money(d['expense']['financial'])}',
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _PlanActualTile(
+                              icon: Icons.north_east_rounded,
+                              label: 'Chi',
+                              color: AppColors.expense,
+                              data: d['expense'],
+                              overIsBad: true,
+                              hint:
+                                  '${d['expense']['scope']}\n\nĐã nhập, chưa thanh toán: ${money(d['expense']['pending'])}'
+                                  '\nTiêu dùng: ${money(d['expense']['consumption'])}'
+                                  '\nChi phí tài chính (lãi, phí): ${money(d['expense']['financial'])}',
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: _PlanActualTile(
-                            icon: Icons.account_balance_rounded,
-                            label: 'Tài sản tổng',
-                            color: const Color(0xFF6366F1),
-                            data: d['total_assets'],
-                            hint:
-                                '${d['total_assets']['scope']}\n\n'
-                                'Hiện tại: tiền trong tài khoản ${money(d['net_worth']['cash_accounts'])}, '
-                                'tài sản ${money(d['net_worth']['assets'])}, nợ ${money(d['net_worth']['total_debt'])}, '
-                                'tài sản ròng ${money(d['net_worth']['net_worth'])}.',
+                    const SizedBox(height: 12),
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: _PlanActualTile(
+                              icon: Icons.account_balance_rounded,
+                              label: 'Tài sản tổng',
+                              color: const Color(0xFF6366F1),
+                              data: d['total_assets'],
+                              hint:
+                                  '${d['total_assets']['scope']}\n\n'
+                                  'Hiện tại: tiền trong tài khoản ${money(d['net_worth']['cash_accounts'])}, '
+                                  'tài sản ${money(d['net_worth']['assets'])}, nợ ${money(d['net_worth']['total_debt'])}, '
+                                  'tài sản ròng ${money(d['net_worth']['net_worth'])}.',
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _PlanActualTile(
-                            icon: Icons.diamond_rounded,
-                            label: 'Tích lũy',
-                            color: const Color(0xFFF59E0B),
-                            data: d['accumulation'],
-                            hint:
-                                '${d['accumulation']['scope']}\n\nTổng tài sản tích lũy hiện có: '
-                                '${money(d['accumulation']['assets_total'])}',
-                            onTap: () => editAccumulation(context, d['accumulation']),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _PlanActualTile(
+                              icon: Icons.diamond_rounded,
+                              label: 'Tích lũy',
+                              color: const Color(0xFFF59E0B),
+                              data: d['accumulation'],
+                              hint:
+                                  '${d['accumulation']['scope']}\n\nTổng tài sản tích lũy hiện có: '
+                                  '${money(d['accumulation']['assets_total'])}',
+                              onTap: member ? null : () => editAccumulation(context, d['accumulation']),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            SectionCard(
-              padding: EdgeInsets.zero,
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                leading: const IconBubble(Icons.insights_rounded, color: Color(0xFF0EA5E9), size: 40),
-                title: Text('Báo cáo năm ${s.year}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: const Text('Kế hoạch · Thực tế · Chênh lệch theo tháng, danh mục, thành viên'),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => YearReportScreen(year: s.year))),
+              SectionCard(
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  leading: const IconBubble(Icons.insights_rounded, color: Color(0xFF0EA5E9), size: 40),
+                  title: Text('Báo cáo năm ${s.year}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Kế hoạch · Thực tế · Chênh lệch theo tháng, danh mục, thành viên'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () =>
+                      Navigator.push(context, MaterialPageRoute(builder: (_) => YearReportScreen(year: s.year))),
+                ),
               ),
-            ),
-            _Unpaid(List.from(d['unpaid_expenses'] ?? [])),
-            _Recent(List.from(d['recent_transactions'] ?? [])),
-            if (d['by_member'] != null) _ByMember(d['by_member']),
-            _DueSoon(d['due_soon']),
-            _OverBudget(List.from(d['over_budget'])),
-            _TrendCard(List.from(d['trend'])),
-          ],
-        ),
+              _Unpaid(List.from(d['unpaid_expenses'] ?? [])),
+              _Recent(List.from(d['recent_transactions'] ?? [])),
+              if (!member && d['by_member'] != null) _ByMember(d['by_member']),
+              if (!member) _DueSoon(d['due_soon']),
+              if (!member) _OverBudget(List.from(d['over_budget'])),
+              if (!member) _TrendCard(List.from(d['trend'])),
+            ],
+          );
+        },
       ),
     );
   }
@@ -135,9 +140,10 @@ class DashboardScreen extends StatelessWidget {
 
 /// Thẻ chính: Còn lại (thực tế), kế hoạch và chênh lệch; chạm để nhập trực tiếp.
 class _RemainingHero extends StatelessWidget {
-  const _RemainingHero(this.r);
+  const _RemainingHero(this.r, {this.readOnly = false});
 
   final dynamic r;
+  final bool readOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -158,13 +164,13 @@ class _RemainingHero extends StatelessWidget {
             ),
           ),
           child: InkWell(
-            onTap: () => editRemainingActual(context, r['actual_detail']),
+            onTap: readOnly ? null : () => editRemainingActual(context, r['actual_detail']),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
                       Icon(Icons.savings_rounded, color: white70, size: 18),
                       SizedBox(width: 8),
@@ -172,8 +178,7 @@ class _RemainingHero extends StatelessWidget {
                         'Còn lại · thực tế',
                         style: TextStyle(color: white70, fontWeight: FontWeight.w600),
                       ),
-                      Spacer(),
-                      Icon(Icons.edit_rounded, color: white70, size: 18),
+                      if (!readOnly) ...[const Spacer(), const Icon(Icons.edit_rounded, color: white70, size: 18)],
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -196,19 +201,25 @@ class _RemainingHero extends StatelessWidget {
                       Expanded(
                         // Bấm để sửa kế hoạch Còn lại cuối tháng (phản ánh vào kế hoạch các tháng sau).
                         child: GestureDetector(
-                          onTap: () async {
-                            final s = context.read<AppState>();
-                            try {
-                              final plan = await s.api.get(
-                                s.api.f('remaining/plan'),
-                                query: {'year': s.year, 'month': s.monthNo},
-                              );
-                              if (context.mounted) await editRemainingPlan(context, plan);
-                            } catch (e) {
-                              if (context.mounted) showError(context, e);
-                            }
-                          },
-                          child: _pill(Icons.flag_rounded, 'Kế hoạch ✎', money(r['planned'], symbol: false)),
+                          onTap: readOnly
+                              ? null
+                              : () async {
+                                  final s = context.read<AppState>();
+                                  try {
+                                    final plan = await s.api.get(
+                                      s.api.f('remaining/plan'),
+                                      query: {'year': s.year, 'month': s.monthNo},
+                                    );
+                                    if (context.mounted) await editRemainingPlan(context, plan);
+                                  } catch (e) {
+                                    if (context.mounted) showError(context, e);
+                                  }
+                                },
+                          child: _pill(
+                            Icons.flag_rounded,
+                            readOnly ? 'Kế hoạch' : 'Kế hoạch ✎',
+                            money(r['planned'], symbol: false),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),

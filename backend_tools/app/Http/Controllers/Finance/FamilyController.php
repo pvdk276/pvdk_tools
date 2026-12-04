@@ -16,7 +16,7 @@ class FamilyController extends Controller
         return Family::whereHas('memberships', fn ($q) => $q->where('member_id', $request->user()->id))
             ->withCount('memberships')
             ->get()
-            ->map(fn ($f) => $f->toArray() + ['role' => $f->roleOf($request->user())]);
+            ->map(fn ($f) => $f->toArray() + ['role' => $f->roleOf($request->user()), 'me' => $request->user()->id]);
     }
 
     public function store(Request $request, FamilyService $service)
@@ -45,7 +45,7 @@ class FamilyController extends Controller
             'month_start_day' => 'sometimes|integer|min:1|max:31',
         ]));
 
-        return $family->fresh()->toArray() + ['role' => $request->attributes->get('family_role')];
+        return $family->fresh()->toArray() + ['role' => $request->attributes->get('family_role'), 'me' => $request->user()->id];
     }
 
     public function addMember(Request $request, Family $family)

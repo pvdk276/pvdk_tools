@@ -872,7 +872,9 @@ class TransactionDetailScreen extends StatelessWidget {
                   child: Card(
                     child: CheckboxListTile(
                       value: isPaid(tx),
-                      onChanged: isCardExpense(tx) ? null : (_) => togglePaid(context, tx, done: reload),
+                      onChanged: isCardExpense(tx) || !s.canEditTx(tx)
+                          ? null
+                          : (_) => togglePaid(context, tx, done: reload),
                       title: Text(
                         kind == 'income' ? 'Đã nhận' : 'Đã thanh toán',
                         style: const TextStyle(fontWeight: FontWeight.w700),
@@ -908,7 +910,8 @@ class TransactionDetailScreen extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                 child: Row(
                   children: [
-                    if (status == 'draft') ...[
+                    // Thành viên chỉ sửa/hủy giao dịch do mình tạo.
+                    if (status == 'draft' && s.canEditTx(tx)) ...[
                       Expanded(
                         child: FilledButton.icon(
                           icon: const Icon(Icons.check_rounded),
@@ -925,7 +928,7 @@ class TransactionDetailScreen extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                     ],
-                    if (status != 'cancelled') ...[
+                    if (status != 'cancelled' && s.canEditTx(tx)) ...[
                       IconButton.filledTonal(
                         tooltip: 'Sửa',
                         icon: const Icon(Icons.edit_rounded),

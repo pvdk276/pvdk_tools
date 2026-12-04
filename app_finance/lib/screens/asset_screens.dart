@@ -91,10 +91,11 @@ class AssetsTab extends StatelessWidget {
                   ),
                 ),
               ),
-            AddButton(
-              'Tài sản',
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AssetFormScreen())),
-            ),
+            if (!context.read<AppState>().isMember)
+              AddButton(
+                'Tài sản',
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AssetFormScreen())),
+              ),
           ],
         );
       },
@@ -309,11 +310,13 @@ class AssetDetailScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('Tài sản'),
         actions: [
-          IconButton(
-            tooltip: 'Xoá tài sản',
-            icon: const Icon(Icons.delete_outline_rounded),
-            onPressed: () => _delete(context),
-          ),
+          // Thành viên: chỉ xem tài sản.
+          if (!s.isMember)
+            IconButton(
+              tooltip: 'Xoá tài sản',
+              icon: const Icon(Icons.delete_outline_rounded),
+              onPressed: () => _delete(context),
+            ),
         ],
       ),
       body: AsyncView(
@@ -329,11 +332,13 @@ class AssetDetailScreen extends StatelessWidget {
             else
               SectionCard(
                 title: a['name'],
-                trailing: IconButton(
-                  icon: const Icon(Icons.edit),
-                  onPressed: () =>
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => AssetFormScreen(existing: a))),
-                ),
+                trailing: s.isMember
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.edit),
+                        onPressed: () =>
+                            Navigator.push(context, MaterialPageRoute(builder: (_) => AssetFormScreen(existing: a))),
+                      ),
                 child: Column(
                   children: [
                     KV('Loại', assetTypeLabels[a['asset_type']] ?? ''),
@@ -356,27 +361,28 @@ class AssetDetailScreen extends StatelessWidget {
                     ],
                     if (a['sold_at'] != null) KV('Ngày bán hết', dateVn(a['sold_at']), icon: Icons.event_busy_rounded),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.tonalIcon(
-                            icon: const Icon(Icons.trending_up),
-                            label: const Text('Cập nhật giá'),
-                            onPressed: () => _revalue(context, a),
-                          ),
-                        ),
-                        if (toNum(a['quantity']) > 0) ...[
-                          const SizedBox(width: 8),
+                    if (!s.isMember)
+                      Row(
+                        children: [
                           Expanded(
-                            child: FilledButton.icon(
-                              icon: const Icon(Icons.sell_rounded),
-                              label: const Text('Bán'),
-                              onPressed: () => _sell(context, a),
+                            child: FilledButton.tonalIcon(
+                              icon: const Icon(Icons.trending_up),
+                              label: const Text('Cập nhật giá'),
+                              onPressed: () => _revalue(context, a),
                             ),
                           ),
+                          if (toNum(a['quantity']) > 0) ...[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: FilledButton.icon(
+                                icon: const Icon(Icons.sell_rounded),
+                                label: const Text('Bán'),
+                                onPressed: () => _sell(context, a),
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
-                    ),
+                      ),
                   ],
                 ),
               ),
@@ -413,9 +419,11 @@ class AssetDetailScreen extends StatelessWidget {
                           ),
                         ],
                       ),
-                      onTap: () => a['asset_type'] == 'stock'
-                          ? _deleteValuation(context, v, List.from(a['valuations']).length)
-                          : _revalue(context, a, existing: v),
+                      onTap: s.isMember
+                          ? null
+                          : () => a['asset_type'] == 'stock'
+                                ? _deleteValuation(context, v, List.from(a['valuations']).length)
+                                : _revalue(context, a, existing: v),
                     ),
                 ],
               ),
@@ -511,7 +519,7 @@ class AssetDetailScreen extends StatelessWidget {
           if (sale['note'] != null) sale['note'],
         ].join(' · '),
       ),
-      trailing: cancelled
+      trailing: cancelled || context.read<AppState>().isMember
           ? null
           : IconButton(
               tooltip: 'Hoàn tác lần bán',

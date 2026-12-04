@@ -53,25 +53,32 @@ class CardDetailScreen extends StatelessWidget {
             );
           },
         ),
-        floatingActionButton: Builder(
-          builder: (context) => FloatingActionButton.extended(
-            icon: const Icon(Icons.payments),
-            label: const Text('Thanh toán thẻ'),
-            onPressed: () => _pay(context, null),
-          ),
-        ),
+        // Thành viên: nút thanh toán nằm trong thẻ tóm tắt (chỉ với thẻ do mình tạo).
+        floatingActionButton: context.read<AppState>().isMember
+            ? null
+            : Builder(
+                builder: (context) => FloatingActionButton.extended(
+                  icon: const Icon(Icons.payments),
+                  label: const Text('Thanh toán thẻ'),
+                  onPressed: () => _pay(context, null),
+                ),
+              ),
       ),
     );
   }
 
   Widget _summary(BuildContext context, dynamic c) {
     final latest = c['latest_statement'];
+    final canEdit = c['can_edit'] != false;
+    final member = context.read<AppState>().isMember;
     return SectionCard(
       title: '${c['card_name']} · ${c['bank_name']}',
-      trailing: IconButton(
-        icon: const Icon(Icons.edit),
-        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CardFormScreen(existing: c))),
-      ),
+      trailing: canEdit
+          ? IconButton(
+              icon: const Icon(Icons.edit),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CardFormScreen(existing: c))),
+            )
+          : null,
       child: Column(
         children: [
           KV('Hạn mức', money(c['credit_limit'])),
@@ -108,16 +115,29 @@ class CardDetailScreen extends StatelessWidget {
                       Navigator.push(context, MaterialPageRoute(builder: (_) => const TransactionFormScreen())),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.receipt, size: 18),
-                  label: const Text('Chốt sao kê'),
-                  onPressed: () => _statementDialog(context, c),
+              if (canEdit) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.receipt, size: 18),
+                    label: const Text('Chốt sao kê'),
+                    onPressed: () => _statementDialog(context, c),
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
+          if (member && canEdit) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                icon: const Icon(Icons.payments, size: 18),
+                label: const Text('Thanh toán thẻ'),
+                onPressed: () => _pay(context, null),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -148,7 +168,7 @@ class CardDetailScreen extends StatelessWidget {
                   Text('Còn ${money(st['remaining_amount'])}', style: TextStyle(color: cs.error, fontSize: 12)),
               ],
             ),
-            onTap: toNum(st['remaining_amount']) > 0 ? () => _pay(context, st) : null,
+            onTap: toNum(st['remaining_amount']) > 0 && c['can_edit'] != false ? () => _pay(context, st) : null,
           ),
       ],
     );
@@ -196,7 +216,7 @@ class CardDetailScreen extends StatelessWidget {
               '${dateVn(p['payment_date'])} · từ ${p['account']?['name'] ?? ''}'
               '${p['status'] == 'cancelled' ? ' · Đã hủy' : ''}',
             ),
-            trailing: p['status'] == 'cancelled'
+            trailing: p['status'] == 'cancelled' || c['can_edit'] == false
                 ? null
                 : IconButton(
                     icon: const Icon(Icons.undo),

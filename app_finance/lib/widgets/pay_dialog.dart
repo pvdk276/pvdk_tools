@@ -176,7 +176,10 @@ class PaidCheckbox extends StatelessWidget {
     // Cùng kiểu ô tích tròn với màn Kế hoạch. Chi bằng thẻ: luôn đã thanh toán, không tích tay.
     child: PlanCheck(
       done: isPaid(tx),
-      onTap: isCardExpense(tx) ? null : () => togglePaid(context, tx, done: done),
+      // Thành viên chỉ tích được giao dịch do mình tạo.
+      onTap: isCardExpense(tx) || !context.read<AppState>().canEditTx(tx)
+          ? null
+          : () => togglePaid(context, tx, done: done),
     ),
   );
 }

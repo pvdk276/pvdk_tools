@@ -110,10 +110,13 @@ class AccountDetailScreen extends StatelessWidget {
             children: [
               SectionCard(
                 title: a['name'],
-                trailing: IconButton(
-                  icon: const Icon(Icons.edit),
-                  onPressed: () => showAccountForm(context, existing: a),
-                ),
+                // Thành viên chỉ sửa ví do mình tạo.
+                trailing: a['can_edit'] == false
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.edit),
+                        onPressed: () => showAccountForm(context, existing: a),
+                      ),
                 child: Column(
                   children: [
                     KV('Loại', accountTypeLabels[a['type']] ?? ''),

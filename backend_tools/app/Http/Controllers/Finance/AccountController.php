@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Finance;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\MemberWriteGuard;
 use App\Models\Finance\Family;
 use App\Models\Finance\FinancialAccount;
 use Illuminate\Http\Request;
@@ -14,7 +15,7 @@ class AccountController extends Controller
         return $family->accounts()
             ->when(! $request->boolean('include_inactive'), fn ($q) => $q->where('status', 'active'))
             ->orderBy('type')->orderBy('name')->get()
-            ->map(fn ($a) => $a->toArray() + ['current_balance' => $a->currentBalance()]);
+            ->map(fn ($a) => $this->present($request, $a));
     }
 
     public function store(Request $request, Family $family)
@@ -28,12 +29,12 @@ class AccountController extends Controller
         ]);
         $account = $family->accounts()->create($data);
 
-        return response()->json($account->toArray() + ['current_balance' => $account->currentBalance()], 201);
+        return response()->json($this->present($request, $account), 201);
     }
 
-    public function show(Family $family, FinancialAccount $account)
+    public function show(Request $request, Family $family, FinancialAccount $account)
     {
-        return $account->toArray() + ['current_balance' => $account->currentBalance()];
+        return $this->present($request, $account);
     }
 
     public function update(Request $request, Family $family, FinancialAccount $account)
@@ -50,7 +51,16 @@ class AccountController extends Controller
         }
         $account->update($request->validate($rules));
 
-        return $account->toArray() + ['current_balance' => $account->currentBalance()];
+        return $this->present($request, $account);
+    }
+
+    /** Số dư hiện tại + quyền sửa của người dùng (thành viên chỉ sửa ví do mình tạo). */
+    private function present(Request $request, FinancialAccount $account): array
+    {
+        return $account->toArray() + [
+            'current_balance' => $account->currentBalance(),
+            'can_edit' => MemberWriteGuard::canEdit($request, $account),
+        ];
     }
 
     /** Lịch sử dòng tiền của tài khoản. */

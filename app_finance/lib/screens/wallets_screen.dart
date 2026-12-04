@@ -19,6 +19,7 @@ class WalletsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
+    // Thành viên: sửa được ví/thẻ do mình tạo; Vay, Tài sản chỉ xem.
     return DefaultTabController(
       length: 4,
       child: Scaffold(
@@ -35,12 +36,12 @@ class WalletsScreen extends StatelessWidget {
                   borderRadius: BorderRadius.circular(30),
                 ),
                 padding: const EdgeInsets.all(4),
-                child: const TabBar(
+                child: TabBar(
                   tabs: [
-                    Tab(icon: Icon(Icons.account_balance_wallet_rounded, size: 20), height: 36),
-                    Tab(icon: Icon(Icons.credit_card_rounded, size: 20), height: 36),
-                    Tab(icon: Icon(Icons.house_rounded, size: 20), height: 36),
-                    Tab(icon: Icon(Icons.diamond_rounded, size: 20), height: 36),
+                    const Tab(icon: Icon(Icons.account_balance_wallet_rounded, size: 20), height: 36),
+                    const Tab(icon: Icon(Icons.credit_card_rounded, size: 20), height: 36),
+                    const Tab(icon: Icon(Icons.house_rounded, size: 20), height: 36),
+                    const Tab(icon: Icon(Icons.diamond_rounded, size: 20), height: 36),
                   ],
                 ),
               ),
@@ -120,9 +121,9 @@ class _AccountsTab extends StatelessWidget {
         final p = s.currentPeriod;
         final r = await Future.wait([
           s.api.get(s.api.f('accounts'), query: {'include_inactive': 1}),
-          s.api.get(s.api.f('remaining/plan'), query: {'year': p.year, 'month': p.month}),
+          if (!s.isMember) s.api.get(s.api.f('remaining/plan'), query: {'year': p.year, 'month': p.month}),
         ]);
-        return {'accounts': r[0], 'remaining': r[1], 'period': p};
+        return {'accounts': r[0], 'remaining': r.length > 1 ? r[1] : null, 'period': p};
       },
       builder: (context, data, reload) {
         final list = List.from(data['accounts']);
@@ -134,13 +135,14 @@ class _AccountsTab extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            _TotalHeader(
-              icon: Icons.account_balance_wallet_rounded,
-              label: 'Tổng số dư · Còn lại tháng ${p.month}/${p.year}',
-              value: money(remaining),
-              color: Theme.of(context).colorScheme.primary,
-              note: (ledger - remaining).abs() >= 1 ? 'Tổng số dư các tài khoản: ${money(ledger)}' : null,
-            ),
+            if (!s.isMember)
+              _TotalHeader(
+                icon: Icons.account_balance_wallet_rounded,
+                label: 'Tổng số dư · Còn lại tháng ${p.month}/${p.year}',
+                value: money(remaining),
+                color: Theme.of(context).colorScheme.primary,
+                note: (ledger - remaining).abs() >= 1 ? 'Tổng số dư các tài khoản: ${money(ledger)}' : null,
+              ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Card(
@@ -168,7 +170,9 @@ class _AccountsTab extends StatelessWidget {
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       leading: IconBubble(accountTypeIcons[a['type']] ?? Icons.wallet, color: color, size: 42),
       title: Text(a['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: inactive ? const IconText(Icons.pause_circle_rounded, 'Ngừng dùng') : null,
+      subtitle: inactive
+          ? const IconText(Icons.pause_circle_rounded, 'Ngừng dùng')
+          : (a['can_edit'] == false ? const IconText(Icons.lock_outline_rounded, 'Chỉ xem') : null),
       trailing: Text(
         money(a['current_balance']),
         style: TextStyle(
@@ -197,7 +201,7 @@ class _CardsTab extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            if (list.isNotEmpty)
+            if (list.isNotEmpty && !s.isMember)
               _TotalHeader(
                 icon: Icons.credit_score_rounded,
                 label: 'Tổng dư nợ thẻ',
@@ -379,10 +383,11 @@ class _LoansTab extends StatelessWidget {
               ),
             for (final l in list) _loanCard(context, l),
             if (list.isEmpty) const EmptyState('Chưa có khoản vay', icon: Icons.house_outlined),
-            AddButton(
-              'Khoản vay',
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoanFormScreen())),
-            ),
+            if (!s.isMember)
+              AddButton(
+                'Khoản vay',
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoanFormScreen())),
+              ),
           ],
         );
       },

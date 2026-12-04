@@ -37,7 +37,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
     Route::get('families', [FamilyController::class, 'index']);
     Route::post('families', [FamilyController::class, 'store']);
 
-    Route::prefix('families/{family}')->middleware('family.member')->scopeBindings()->group(function () {
+    Route::prefix('families/{family}')->middleware(['family.member', 'member.guard'])->scopeBindings()->group(function () {
         Route::get('/', [FamilyController::class, 'show']);
         Route::put('/', [FamilyController::class, 'update'])->middleware('family.member:admin');
         Route::post('members', [FamilyController::class, 'addMember'])->middleware('family.member:admin');

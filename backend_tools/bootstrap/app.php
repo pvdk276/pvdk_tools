@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureFamilyMember;
+use App\Http\Middleware\MemberWriteGuard;
 use App\Http\Middleware\SetCurrentApp;
 use App\Support\CurrentApp;
 use Illuminate\Foundation\Application;
@@ -18,6 +19,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'app' => SetCurrentApp::class,
             'family.member' => EnsureFamilyMember::class,
+            'member.guard' => MemberWriteGuard::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

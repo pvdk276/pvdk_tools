@@ -48,6 +48,7 @@ class LoanDetailScreen extends StatelessWidget {
   }
 
   Widget _header(BuildContext context, dynamic l) {
+    final member = context.read<AppState>().isMember;
     final preview = l['pending_preview'];
     final active = l['status'] == 'active';
     return Column(
@@ -73,7 +74,8 @@ class LoanDetailScreen extends StatelessWidget {
           ),
         SectionCard(
           title: l['name'],
-          trailing: IconButton(icon: const Icon(Icons.edit), onPressed: () => _editLoan(context, l)),
+          // Thành viên: chỉ xem khoản vay.
+          trailing: member ? null : IconButton(icon: const Icon(Icons.edit), onPressed: () => _editLoan(context, l)),
           child: Column(
             children: [
               KV('Ngân hàng', l['lender']),
@@ -96,7 +98,7 @@ class LoanDetailScreen extends StatelessWidget {
                   color: Theme.of(context).colorScheme.error,
                 ),
               const SizedBox(height: 8),
-              if (active)
+              if (active && !member)
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -135,11 +137,13 @@ class LoanDetailScreen extends StatelessWidget {
     final periods = List.from(l['rate_periods'] ?? []);
     return SectionCard(
       title: 'Lãi suất theo tháng',
-      trailing: TextButton.icon(
-        icon: const Icon(Icons.tune, size: 18),
-        label: const Text('Thiết lập'),
-        onPressed: () => _editRates(context, l),
-      ),
+      trailing: context.read<AppState>().isMember
+          ? null
+          : TextButton.icon(
+              icon: const Icon(Icons.tune, size: 18),
+              label: const Text('Thiết lập'),
+              onPressed: () => _editRates(context, l),
+            ),
       child: Column(
         children: [
           if (periods.isEmpty)
@@ -249,7 +253,7 @@ class LoanDetailScreen extends StatelessWidget {
   // ---------------------------------------------------------------- actions
 
   Future<void> _rowDetail(BuildContext context, dynamic r) async {
-    final editable = r['status'] == 'unpaid';
+    final editable = r['status'] == 'unpaid' && !context.read<AppState>().isMember;
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -1026,7 +1030,7 @@ class LoanPreviewScreen extends StatelessWidget {
                   ],
                 ),
               ),
-              if (isPreview)
+              if (isPreview && !context.read<AppState>().isMember)
                 Padding(
                   padding: const EdgeInsets.all(12),
                   child: Row(
