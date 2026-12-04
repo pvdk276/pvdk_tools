@@ -605,7 +605,12 @@ Future<void> _editMonth(BuildContext context, dynamic r, bool isPast) async {
                   decoration: const InputDecoration(labelText: 'Tên', prefixIcon: Icon(Icons.label_rounded)),
                 ),
                 const SizedBox(height: 12),
-                MoneyField(controller: amount, label: 'Số tiền kế hoạch', icon: Icons.payments_rounded),
+                MoneyField(
+                  controller: amount,
+                  label: 'Số tiền kế hoạch',
+                  allowZero: true,
+                  icon: Icons.payments_rounded,
+                ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
                   initialValue: day,
@@ -1010,7 +1015,12 @@ class _RecurringFormState extends State<_RecurringForm> {
                     ),
                     validator: (v) => (v ?? '').trim().isEmpty ? 'Bắt buộc' : null,
                   ),
-                  MoneyField(controller: _amount, label: 'Số tiền mỗi tháng', icon: Icons.repeat_rounded),
+                  MoneyField(
+                    controller: _amount,
+                    label: 'Số tiền mỗi tháng',
+                    allowZero: true,
+                    icon: Icons.repeat_rounded,
+                  ),
                   if (_target) _targetField(),
                   if (!_target)
                     DropdownButtonFormField<int>(

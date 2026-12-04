@@ -450,7 +450,7 @@ Future<void> showPlanItemForm(BuildContext context, String type, {dynamic existi
                   ],
                   onChanged: (v) => set(() => catId = v),
                 ),
-                MoneyField(controller: amount, label: 'Số tiền kế hoạch', icon: Icons.flag_rounded),
+                MoneyField(controller: amount, label: 'Số tiền kế hoạch', allowZero: true, icon: Icons.flag_rounded),
                 DropdownButtonFormField<DateTime>(
                   initialValue: month,
                   menuMaxHeight: 320,
@@ -1462,7 +1462,11 @@ class _SavingPlanItems extends StatelessWidget {
                     decoration: const InputDecoration(labelText: 'Tên khoản', prefixIcon: Icon(Icons.label_rounded)),
                     validator: (v) => (v ?? '').trim().isEmpty ? 'Nhập tên' : null,
                   ),
-                  MoneyField(controller: amount, label: up ? 'Số tiền gửi thêm' : 'Số tiền rút / giảm'),
+                  MoneyField(
+                    controller: amount,
+                    label: up ? 'Số tiền gửi thêm' : 'Số tiền rút / giảm',
+                    allowZero: true,
+                  ),
                   DropdownButtonFormField<int?>(
                     initialValue: assetId,
                     isExpanded: true,

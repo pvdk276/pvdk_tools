@@ -151,7 +151,7 @@ class RecurringExpenseController extends Controller
             'name' => 'required|string|max:150',
             'category_id' => 'nullable|integer', // bắt buộc với thu/chi (kiểm tra trong service)
             'asset_id' => 'nullable|integer',
-            'amount' => 'required|numeric|gt:0',
+            'amount' => 'required|numeric|min:0',
             'payment_method' => 'nullable|in:cash,bank,ewallet,credit_card,other',
             'financial_account_id' => 'nullable|integer',
             'credit_card_id' => 'nullable|integer',

@@ -117,7 +117,7 @@ class PlanItemController extends Controller
     {
         return [
             'name' => 'required|string|max:150',
-            'amount' => 'required|numeric|not_in:0|min:-9999999999999999|max:9999999999999999',
+            'amount' => 'required|numeric|min:-9999999999999999|max:9999999999999999',
             'asset_id' => 'nullable|integer',
             'category_id' => 'nullable|integer',
             'note' => 'nullable|string|max:500',
