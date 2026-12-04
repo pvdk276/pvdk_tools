@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Finance;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\ExpenseGroup;
 use App\Models\Finance\Family;
+use App\Models\Finance\RecurringExpense;
 use Illuminate\Http\Request;
 
 /** Khoản chi có chi tiết (vd: "Đi về Tết" gồm vé xe, quà, ăn uống...). */
@@ -14,13 +15,16 @@ class ExpenseGroupController extends Controller
     {
         return $family->expenseGroups()
             ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))
+            // Theo tháng tài chính áp dụng (tab Kế hoạch → Chi).
+            ->when($request->query('year') && $request->query('month'),
+                fn ($q) => $q->inPeriod((int) $request->query('year'), (int) $request->query('month')))
             ->orderBy('status')->orderByDesc('id')->get()
             ->map(fn (ExpenseGroup $g) => $g->summary());
     }
 
     public function store(Request $request, Family $family)
     {
-        $group = $family->expenseGroups()->create($request->validate($this->rules()));
+        $group = $family->expenseGroups()->create($this->values($request->validate($this->rules())));
 
         return response()->json($group->summary(), 201);
     }
@@ -42,7 +46,8 @@ class ExpenseGroupController extends Controller
     {
         $rules = collect($this->rules())->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
         $rules['status'] = 'sometimes|in:open,closed';
-        $expenseGroup->update($request->validate($rules));
+        $rules['paid'] = 'sometimes|boolean';
+        $expenseGroup->update($this->values($request->validate($rules), $expenseGroup));
 
         return $expenseGroup->summary();
     }
@@ -63,6 +68,23 @@ class ExpenseGroupController extends Controller
             'planned_amount' => 'nullable|numeric|min:0',
             'start_date' => 'nullable|date',
             'note' => 'nullable|string|max:1000',
+            // Tháng tài chính áp dụng; gửi year = null để bỏ gắn tháng.
+            'year' => 'nullable|integer|min:2000|max:2100',
+            'month' => 'nullable|required_with:year|integer|min:1|max:12',
         ];
+    }
+
+    /** year/month → period; paid → paid_at. */
+    private function values(array $data, ?ExpenseGroup $group = null): array
+    {
+        if (array_key_exists('year', $data)) {
+            $data['period'] = $data['year'] ? RecurringExpense::periodKey((int) $data['year'], (int) $data['month']) : null;
+        }
+        if (array_key_exists('paid', $data)) {
+            $data['paid_at'] = $data['paid'] ? ($group?->paid_at ?? now()) : null;
+        }
+        unset($data['year'], $data['month'], $data['paid']);
+
+        return $data;
     }
 }

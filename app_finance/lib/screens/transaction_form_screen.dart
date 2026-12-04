@@ -399,9 +399,13 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   Widget _linkSection() {
     final cs = Theme.of(context).colorScheme;
     final parents = _parents.where((i) => i['kind'] == _kind).toList();
-    final canRecurring = !_isEdit && _parentId == null;
+    final canRecurring = !_isEdit && _parentId == null && _groupId == null;
     final rows = <Widget>[
-      if (parents.isNotEmpty && !_recurring) _parentDropdown(parents),
+      // Chi: một ô chọn chung cho khoản chi cố định và khoản chi có chi tiết.
+      if (_kind == 'expense' && !_recurring)
+        _expenseParentDropdown(parents)
+      else if (parents.isNotEmpty && !_recurring)
+        _parentDropdown(parents),
       if (canRecurring)
         SwitchListTile(
           dense: true,
@@ -459,9 +463,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           dense: true,
           shape: const Border(),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          initiallyExpanded: _ref.text.isNotEmpty || _note.text.isNotEmpty || _groupId != null,
+          initiallyExpanded: _ref.text.isNotEmpty || _note.text.isNotEmpty,
           children: [
-            if (_kind == 'expense') _groupDropdown(),
             TextFormField(
               controller: _ref,
               decoration: const InputDecoration(labelText: 'Mã GD / số hóa đơn', prefixIcon: Icon(Icons.tag_rounded)),
@@ -486,7 +489,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       isExpanded: true,
       decoration: InputDecoration(
         labelText:
-            '${_kind == 'income' ? 'Thuộc khoản thu cố định' : 'Thuộc khoản chi cố định'}'
+            '${_kind == 'income' ? 'Thuộc khoản thu' : 'Thuộc khoản chi'}'
             ' tháng ${_reportPeriod.month.toString().padLeft(2, '0')}/${_reportPeriod.year}',
         helperText: _parentId == null
             ? null
@@ -523,57 +526,134 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
             ),
           ),
       ],
-      onChanged: (v) => setState(() {
-        _parentId = v;
-        if (v != null) _recurring = false;
-        final p = items.firstWhere((i) => i['id'] == v, orElse: () => null);
-        if (p == null) return;
-        if (p['category_id'] != null && !_locked) _categoryId = p['category_id'];
-        if (_desc.text.trim().isEmpty) _desc.text = p['name'] ?? '';
-        // Theo cách trả của khoản cố định: thẻ tín dụng → ghi nợ vào đúng thẻ đó.
-        if (!_locked && _kind == 'expense' && p['payment_method'] != null) {
-          _method = p['payment_method'];
-          if (p['credit_card_id'] != null) _cardId = p['credit_card_id'];
-          if (p['financial_account_id'] != null) _accountId = p['financial_account_id'];
-        }
-        _periodChanged();
-      }),
+      onChanged: (v) => setState(() => _pickParent(items, v)),
     );
   }
 
-  Widget _groupDropdown() {
-    return DropdownButtonFormField<int>(
-      initialValue: _groupId,
+  /// Chọn khoản cố định làm cha: theo danh mục / cách trả của khoản cố định.
+  void _pickParent(List items, int? v) {
+    _parentId = v;
+    if (v != null) _recurring = false;
+    final p = items.firstWhere((i) => i['id'] == v, orElse: () => null);
+    if (p == null) return;
+    if (p['category_id'] != null && !_locked) _categoryId = p['category_id'];
+    if (_desc.text.trim().isEmpty) _desc.text = p['name'] ?? '';
+    // Theo cách trả của khoản cố định: thẻ tín dụng → ghi nợ vào đúng thẻ đó.
+    if (!_locked && _kind == 'expense' && p['payment_method'] != null) {
+      _method = p['payment_method'];
+      if (p['credit_card_id'] != null) _cardId = p['credit_card_id'];
+      if (p['financial_account_id'] != null) _accountId = p['financial_account_id'];
+    }
+    _periodChanged();
+  }
+
+  /// "Thuộc khoản chi": khoản chi cố định (r:id) hoặc khoản chi có chi tiết (g:id) của tháng — chọn một.
+  Widget _expenseParentDropdown(List parents) {
+    final cs = Theme.of(context).colorScheme;
+    final period = _reportPeriod;
+    // Khoản chi có chi tiết: của tháng tính giao dịch hoặc không gắn tháng (và khoản đang chọn).
+    final groups = _groups
+        .where(
+          (g) => g['id'] == _groupId || g['year'] == null || (g['year'] == period.year && g['month'] == period.month),
+        )
+        .toList();
+    final value = _parentId != null && parents.any((i) => i['id'] == _parentId)
+        ? 'r:$_parentId'
+        : (_groupId != null ? 'g:$_groupId' : null);
+    String mm(DateTime d) => '${d.month.toString().padLeft(2, '0')}/${d.year}';
+    return DropdownButtonFormField<String>(
+      key: ValueKey('expense-parent-$_parentsPeriod-${groups.length}'),
+      initialValue: value,
       isExpanded: true,
-      decoration: const InputDecoration(
-        labelText: 'Thuộc khoản chi (có chi tiết)',
-        prefixIcon: Icon(Icons.folder_open_rounded, color: groupColor),
+      decoration: InputDecoration(
+        labelText: 'Thuộc khoản chi tháng ${mm(period)}',
+        helperText: _parentId == null
+            ? null
+            : _method == 'credit_card'
+            ? 'Chi bằng thẻ: tự động đã thanh toán. ${_nextPeriod ? 'Sau ngày chốt sao kê → tính vào' : 'Tính vào'} '
+                  'khoản cha tháng ${mm(period)}'
+            : 'Chỉ ghi nhận số thực tế; tích "Đã thanh toán" để xác nhận',
+        prefixIcon: Icon(Icons.account_tree_rounded, color: cs.primary),
       ),
       items: [
-        const DropdownMenuItem<int>(value: null, child: Text('— Không —')),
-        for (final g in _groups) DropdownMenuItem<int>(value: g['id'] as int, child: Text(g['name'])),
-        const DropdownMenuItem<int>(
-          value: -1,
+        const DropdownMenuItem<String>(value: null, child: Text('— Không (phát sinh thêm) —')),
+        for (final i in parents)
+          DropdownMenuItem<String>(
+            value: 'r:${i['id']}',
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: i['payment_method'] == 'credit_card'
+                      ? const Icon(Icons.credit_card_rounded, size: 16, color: Color(0xFFF59E0B))
+                      : Icon(Icons.repeat_rounded, size: 16, color: cs.primary),
+                ),
+                Expanded(
+                  child: Text(
+                    [
+                      i['name'],
+                      if (i['amount'] != null) money(i['amount']),
+                      if (i['payment_method'] == 'credit_card' && i['credit_card'] != null)
+                        i['credit_card']['card_name'],
+                    ].join(' · '),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        for (final g in groups)
+          DropdownMenuItem<String>(
+            value: 'g:${g['id']}',
+            child: Row(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(right: 6),
+                  child: Icon(Icons.folder_open_rounded, size: 16, color: groupColor),
+                ),
+                Expanded(
+                  child: Text(
+                    [g['name'], if (toNum(g['planned_amount']) > 0) money(g['planned_amount'])].join(' · '),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const DropdownMenuItem<String>(
+          value: 'new',
           child: Row(
             children: [
               Icon(Icons.create_new_folder_rounded, size: 18, color: groupColor),
               SizedBox(width: 8),
-              Text('Tạo khoản chi mới…'),
+              Text('Tạo khoản chi có chi tiết…'),
             ],
           ),
         ),
       ],
       onChanged: (v) async {
-        if (v != -1) {
-          setState(() => _groupId = v);
+        if (v == 'new') {
+          final g = await showGroupForm(context);
+          if (!mounted) return;
+          setState(() {
+            if (g != null) {
+              _groups = [..._groups, g];
+              _groupId = g['id'];
+              _parentId = null;
+              _recurring = false;
+            }
+          });
           return;
         }
-        final g = await showGroupForm(context);
-        if (!mounted) return;
         setState(() {
-          if (g != null) {
-            _groups = [..._groups, g];
-            _groupId = g['id'];
+          final id = v == null ? null : int.parse(v.substring(2));
+          if (v != null && v.startsWith('g:')) {
+            _groupId = id;
+            _parentId = null;
+            _recurring = false;
+          } else {
+            _groupId = null;
+            _pickParent(parents, id);
           }
         });
       },

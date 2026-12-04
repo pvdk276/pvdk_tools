@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import 'planning_screens.dart';
 import 'transaction_form_screen.dart';
 import 'transactions_screen.dart';
 
@@ -95,6 +96,9 @@ class GroupCard extends StatelessWidget {
                             spacing: 10,
                             children: [
                               IconText(Icons.list_alt_rounded, '${g['items_count']} chi tiết'),
+                              if (g['year'] != null)
+                                IconText(Icons.calendar_month_rounded, 'Tháng ${g['month']}/${g['year']}'),
+                              if (g['paid'] == true) const IconText(Icons.check_circle_rounded, 'Đã thanh toán'),
                               if (g['first_date'] != null)
                                 IconText(Icons.event_rounded, dateVn(g['first_date']).substring(0, 5)),
                               if (closed) const IconText(Icons.lock_rounded, 'Đã đóng'),
@@ -216,6 +220,16 @@ class ExpenseGroupDetailScreen extends StatelessWidget {
                           ),
                         ],
                         if (g['note'] != null) ...[const SizedBox(height: 8), IconText(Icons.notes_rounded, g['note'])],
+                        if (g['year'] != null) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              IconText(Icons.calendar_month_rounded, 'Kế hoạch tháng ${g['month']}/${g['year']}'),
+                              const Spacer(),
+                              GroupPaidCheck(g),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -289,8 +303,15 @@ class ExpenseGroupDetailScreen extends StatelessWidget {
 }
 
 /// Tạo/sửa khoản chi có chi tiết. Trả về khoản chi đã lưu.
+/// Tháng áp dụng: khoản chi là kế hoạch chi của tháng tài chính đó (như khoản cố định, chỉ trong tháng này).
 Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
   final s = context.read<AppState>();
+  // Mặc định: tháng đang chọn. null = không gắn tháng.
+  DateTime? period = existing == null
+      ? DateTime(s.year, s.monthNo)
+      : (existing['year'] != null ? DateTime(existing['year'], existing['month']) : null);
+  final cur = s.currentPeriod;
+  final months = {for (var i = -3; i <= 12; i++) DateTime(cur.year, cur.month + i), ?period}.toList()..sort();
   final name = TextEditingController(text: existing?['name'] ?? '');
   final planned = TextEditingController(text: moneyInput(existing?['planned_amount']));
   final note = TextEditingController(text: existing?['note'] ?? '');
@@ -317,9 +338,22 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
                   ),
                   validator: (v) => (v ?? '').trim().isEmpty ? 'Bắt buộc' : null,
                 ),
+                DropdownButtonFormField<DateTime?>(
+                  initialValue: period,
+                  decoration: const InputDecoration(
+                    labelText: 'Tháng áp dụng',
+                    prefixIcon: Icon(Icons.calendar_month_rounded),
+                  ),
+                  menuMaxHeight: 320,
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('Không gắn tháng')),
+                    for (final m in months) DropdownMenuItem(value: m, child: Text('Tháng ${m.month}/${m.year}')),
+                  ],
+                  onChanged: (v) => set(() => period = v),
+                ),
                 MoneyField(
                   controller: planned,
-                  label: 'Dự kiến (không bắt buộc)',
+                  label: period != null ? 'Kế hoạch' : 'Dự kiến (không bắt buộc)',
                   required: false,
                   icon: Icons.flag_rounded,
                 ),
@@ -369,6 +403,8 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
     'name': name.text.trim(),
     'planned_amount': parseMoney(planned.text),
     'note': note.text.trim().isEmpty ? null : note.text.trim(),
+    'year': period?.year,
+    'month': period?.month,
     if (existing != null) 'status': closed ? 'closed' : 'open',
   };
   return runAction(
@@ -377,4 +413,29 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
         ? s.api.post(s.api.f('expense-groups'), body)
         : s.api.put(s.api.f('expense-groups/${existing['id']}'), body),
   );
+}
+
+/// Tích "Đã thanh toán" cho cả khoản chi có chi tiết (như khoản cố định): đã tích → Còn lại kế hoạch không trừ thêm.
+class GroupPaidCheck extends StatelessWidget {
+  const GroupPaidCheck(this.g, {super.key, this.compact = false});
+
+  final dynamic g;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final paid = g['paid'] == true;
+    final check = PlanCheck(
+      done: paid,
+      onTap: () => runAction(
+        context,
+        () => context.read<AppState>().api.put(context.read<AppState>().api.f('expense-groups/${g['id']}'), {
+          'paid': !paid,
+        }),
+        success: paid ? null : 'Đã thanh toán',
+      ),
+    );
+    if (compact) return check;
+    return Row(mainAxisSize: MainAxisSize.min, children: [Text(paid ? 'Đã thanh toán' : 'Chưa thanh toán'), check]);
+  }
 }

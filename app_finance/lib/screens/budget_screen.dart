@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import 'expense_group_screens.dart';
 import 'loan_detail_screen.dart';
 import 'plan_timeline_screen.dart';
 import 'planning_screens.dart';
@@ -179,11 +180,15 @@ class _BudgetTab extends StatelessWidget {
         return [
           await s.api.get(s.api.f('budgets'), query: {...q, 'type': type}),
           await s.api.get(s.api.f('recurring-expenses'), query: {...q, 'kind': type}),
+          // Khoản chi có chi tiết áp dụng cho tháng này.
+          _expense ? await s.api.get(s.api.f('expense-groups'), query: q) : const [],
         ];
       },
       builder: (context, data, reload) {
         final lines = List.from(data[0]);
-        final planned = lines.fold<double>(0, (a, l) => a + toNum(l['planned_amount']));
+        final groups = List.from(data[2]);
+        final groupPlanned = groups.fold<double>(0, (a, g) => a + toNum(g['planned_amount']));
+        final planned = lines.fold<double>(0, (a, l) => a + toNum(l['planned_amount'])) + groupPlanned;
         final actual = lines.fold<double>(0, (a, l) => a + toNum(l['actual_amount']));
         final extraPlanned = lines.fold<double>(0, (a, l) => a + toNum(l['extra_planned']));
         final extraActual = lines.fold<double>(0, (a, l) => a + toNum(l['extra_actual']));
@@ -207,6 +212,7 @@ class _BudgetTab extends StatelessWidget {
             ),
             // Phía trên: cố định hàng tháng. Phía dưới: phát sinh thêm theo danh mục.
             RecurringChecklist(data[1]),
+            if (_expense) _GroupSection(groups, planned: groupPlanned),
             PlanSection(
               title: '${_expense ? 'Chi' : 'Thu'} phát sinh thêm',
               icon: Icons.category_rounded,
@@ -376,6 +382,76 @@ class _BudgetTab extends StatelessWidget {
           },
         ],
       }),
+    );
+  }
+}
+
+/// Khoản chi có chi tiết của tháng: KH = dự kiến, TT = các chi tiết; tích "Đã thanh toán" như khoản cố định.
+class _GroupSection extends StatelessWidget {
+  const _GroupSection(this.groups, {required this.planned});
+
+  final List groups;
+  final double planned;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return PlanSection(
+      title: 'Khoản chi có chi tiết',
+      icon: Icons.folder_open_rounded,
+      color: groupColor,
+      planned: planned,
+      actual: groups.fold<double>(0, (a, g) => a + toNum(g['actual_amount'])),
+      empty: 'Chưa có khoản chi có chi tiết trong tháng.',
+      footer: TextButton.icon(
+        icon: const Icon(Icons.add_rounded, size: 18),
+        label: const Text('Thêm khoản chi có chi tiết'),
+        onPressed: () => showGroupForm(context),
+      ),
+      children: [
+        for (final g in groups)
+          InkWell(
+            onTap: () =>
+                Navigator.push(context, MaterialPageRoute(builder: (_) => ExpenseGroupDetailScreen(id: g['id']))),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(6, 6, 16, 6),
+              child: Row(
+                children: [
+                  GroupPaidCheck(g, compact: true),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(g['name'], style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                        planMeta(context, [
+                          ('${g['items_count']} chi tiết', null),
+                          if (toNum(g['pending_amount']) > 0)
+                            ('Chưa thanh toán ${moneyShort(g['pending_amount'])}', AppColors.warning),
+                        ]),
+                      ],
+                    ),
+                  ),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: money(g['actual_amount'], symbol: false),
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        TextSpan(
+                          text: ' / ${money(g['planned_amount'] ?? 0, symbol: false)}',
+                          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
