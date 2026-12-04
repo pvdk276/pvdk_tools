@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\Finance\Family;
 use Closure;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\Request;
 
 /**
@@ -26,6 +27,19 @@ class EnsureFamilyMember
 
         $request->attributes->set('family_role', $role);
 
-        return $next($request);
+        $response = $next($request);
+
+        // Có thao tác ghi thành công → đổi phiên bản dữ liệu, các báo cáo cache (timeline) tự hết hiệu lực.
+        if (! $request->isMethodSafe() && $response->isSuccessful()) {
+            Cache::forever(self::versionKey($family->id), (string) microtime(true));
+        }
+
+        return $response;
+    }
+
+    /** Khóa phiên bản dữ liệu tài chính của gia đình (dùng làm một phần khóa cache báo cáo). */
+    public static function versionKey(int $familyId): string
+    {
+        return "finance:family:{$familyId}:version";
     }
 }

@@ -132,6 +132,7 @@ class ReportService
             'income' => round((float) $base()->where('kind', 'income')->sum('amount'), 2),
             'consumption' => round((float) $base()->where('kind', 'expense')->where('expense_nature', 'consumption')->sum('amount'), 2),
             'financial' => round((float) $base()->where('kind', 'expense')->where('expense_nature', 'financial')->sum('amount') + $loanCosts, 2),
+            'loan_costs' => round($loanCosts, 2), // lãi + phí vay (đã nằm trong financial)
             'loan_principal_paid' => round($loanPrincipal, 2),
             'card_payments' => round($cardPayments, 2),
         ];
@@ -512,6 +513,14 @@ class ReportService
     /** Tổng dự kiến: nhập tay theo danh mục + khoản chi cố định hàng tháng. */
     private function budgetSummary(Family $family, int $periodId, int $year, int $month): array
     {
+        return $this->budgetSummaryCache["{$family->id}:{$periodId}"] ??= $this->computeBudgetSummary($family, $periodId, $year, $month);
+    }
+
+    /** @var array<string, array> */
+    private array $budgetSummaryCache = [];
+
+    private function computeBudgetSummary(Family $family, int $periodId, int $year, int $month): array
+    {
         $rows = $family->budgets()->where('finance_period_id', $periodId)
             ->join('categories', 'categories.id', '=', 'budgets.category_id')
             ->selectRaw('categories.type as type, SUM(budgets.planned_amount) as total')
@@ -531,9 +540,7 @@ class ReportService
             'expense_by_card' => round($expenseByCard, 2),
             // Kế hoạch loại "Thẻ" (chi tiêu dự kiến trên thẻ, ngoài các khoản chi cố định).
             'card_fixed' => round($recurring['card'] ?? 0, 2),
-            // Tiền ra khỏi tài khoản: thẻ = chi tiêu thực tế của kỳ sao kê đến hạn trong tháng;
-            // vay = gốc + lãi các kỳ đến hạn; tích lũy = gửi tích lũy cố định.
-            'card' => $obligations->cards($family, $year, $month)['planned_total'],
+            // Tiền ra khỏi tài khoản: vay = gốc + lãi các kỳ đến hạn; tích lũy = gửi tích lũy cố định.
             'loan' => $obligations->loans($family, $year, $month)['planned_total'],
             // Tích lũy = gửi cố định + kế hoạch lẻ của tháng (số âm = rút về, làm tăng Còn lại).
             'saving' => round(($recurring['saving'] ?? 0) + PlanItem::totalFor($family->id, 'saving', $year, $month), 2),
@@ -717,6 +724,71 @@ class ReportService
         }
 
         return $out;
+    }
+
+    /**
+     * Timeline tóm tắt 12 tháng tài chính của một năm (màn Kế hoạch → Timeline), cùng cấu trúc với Còn lại:
+     *   Còn lại = Còn lại đầu tháng + Thu − Chi − Vay − Gửi tích lũy (lũy kế).
+     *  - Kế hoạch: Chi = chi KH + kế hoạch loại Thẻ; Vay = gốc + lãi các kỳ đến hạn.
+     *  - Thực tế:  Chi = khoản chi đã thanh toán (gồm chi bằng thẻ), không gồm lãi/phí vay; Vay = gốc + lãi + phí đã trả.
+     * Tháng tương lai: thực tế = null.
+     */
+    public function timeline(Family $family, int $year): array
+    {
+        [$cy, $cm] = $family->periodOf(now());
+        $current = $cy * 12 + $cm;
+        $months = [];
+        for ($m = 1; $m <= 12; $m++) {
+            $key = $year * 12 + $m;
+            $status = $key < $current ? 'past' : ($key === $current ? 'current' : 'future');
+            [$start, $end] = $family->periodRange($year, $m);
+            $plan = $this->budgetSummary($family, $family->period($year, $m)->id, $year, $m);
+            $remainingPlanned = $this->remainingPlanned($family, $year, $m)['planned'];
+            $accPlanned = $this->accumulationPlanned($family, $year, $m)['planned'];
+
+            $actual = null;
+            if ($status !== 'future') {
+                $ie = $this->incomeExpense($family, $start, $end);
+                $remaining = $this->remainingActual($family, $year, $m)['actual'];
+                $accInput = $family->period($year, $m)->accumulation_actual;
+                $acc = $accInput !== null ? round((float) $accInput, 2) : $this->assetsValueAt($family, $end);
+                $actual = [
+                    'income' => $ie['income'],
+                    'expense' => round($ie['consumption'] + $ie['financial'] - $ie['loan_costs'], 2),
+                    'loan' => round($ie['loan_principal_paid'] + $ie['loan_costs'], 2),
+                    'remaining' => $remaining,
+                    'accumulation' => $acc,
+                    'total_assets' => round($remaining + $acc, 2),
+                ];
+            }
+
+            $months[] = [
+                'year' => $year,
+                'month' => $m,
+                'start' => $start->toDateString(),
+                'end' => $end->toDateString(),
+                'status' => $status,
+                'planned' => [
+                    'income' => $plan['income'],
+                    'expense' => round($plan['expense'] + $plan['card_fixed'], 2),
+                    'loan' => $plan['loan'],
+                    'remaining' => $remainingPlanned,
+                    'accumulation' => $accPlanned,
+                    'total_assets' => round($remainingPlanned + $accPlanned, 2),
+                ],
+                'actual' => $actual,
+            ];
+        }
+
+        // Năm có dữ liệu sớm nhất (để app biết cuộn ngược tới đâu).
+        $first = $family->transactions()->min('report_date');
+
+        return [
+            'year' => $year,
+            'current' => ['year' => $cy, 'month' => $cm],
+            'first_year' => $first ? $family->periodOf(CarbonImmutable::parse($first))[0] : $cy,
+            'months' => $months,
+        ];
     }
 
     /** Báo cáo tháng/năm: tách chi phí tiêu dùng, chi phí tài chính, trả gốc, thanh toán thẻ, dòng tiền. */

@@ -55,12 +55,13 @@ class WalletsScreen extends StatelessWidget {
 
 /// Thẻ tổng màu nhấn ở đầu mỗi tab.
 class _TotalHeader extends StatelessWidget {
-  const _TotalHeader({required this.icon, required this.label, required this.value, required this.color});
+  const _TotalHeader({required this.icon, required this.label, required this.value, required this.color, this.note});
 
   final IconData icon;
   final String label;
   final String value;
   final Color color;
+  final String? note;
 
   @override
   Widget build(BuildContext context) {
@@ -89,6 +90,11 @@ class _TotalHeader extends StatelessWidget {
                         style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -.5),
                       ),
                     ),
+                    if (note != null)
+                      Text(
+                        note!,
+                        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                      ),
                   ],
                 ),
               ),
@@ -109,10 +115,20 @@ class _AccountsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return AsyncView(
       watchMonth: false,
-      load: () => s.api.get(s.api.f('accounts'), query: {'include_inactive': 1}),
+      load: () async {
+        // Tổng số dư = Còn lại thực tế (lũy kế) của tháng tài chính hiện tại, khớp với màn Kế hoạch → Còn lại.
+        final p = s.currentPeriod;
+        final r = await Future.wait([
+          s.api.get(s.api.f('accounts'), query: {'include_inactive': 1}),
+          s.api.get(s.api.f('remaining/plan'), query: {'year': p.year, 'month': p.month}),
+        ]);
+        return {'accounts': r[0], 'remaining': r[1], 'period': p};
+      },
       builder: (context, data, reload) {
-        final list = List.from(data);
-        final total = list
+        final list = List.from(data['accounts']);
+        final DateTime p = data['period'];
+        final remaining = toNum(data['remaining']?['actual']?['actual']);
+        final ledger = list
             .where((a) => a['status'] == 'active')
             .fold<double>(0, (t, a) => t + toNum(a['current_balance']));
         return ListView(
@@ -120,9 +136,10 @@ class _AccountsTab extends StatelessWidget {
           children: [
             _TotalHeader(
               icon: Icons.account_balance_wallet_rounded,
-              label: 'Tổng số dư',
-              value: money(total),
+              label: 'Tổng số dư · Còn lại tháng ${p.month}/${p.year}',
+              value: money(remaining),
               color: Theme.of(context).colorScheme.primary,
+              note: (ledger - remaining).abs() >= 1 ? 'Tổng số dư các tài khoản: ${money(ledger)}' : null,
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),

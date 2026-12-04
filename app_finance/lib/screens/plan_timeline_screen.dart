@@ -1,0 +1,509 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/format.dart';
+import '../core/theme.dart';
+import '../state/app_state.dart';
+import '../widgets/common.dart';
+
+/// Timeline tóm tắt theo năm và tháng tài chính: Thu, Chi (gồm thẻ), Vay, Còn lại, Tích lũy, Tổng tài sản.
+///
+/// Cuộn mượt cho danh sách dài:
+///  - mỗi tháng có chiều cao cố định (SliverFixedExtentList) → không phải đo từng ô, nhảy tới năm/tháng tức thì;
+///  - dữ liệu tải lười theo năm khi năm đó sắp hiện ra, ô chờ giữ đúng chiều cao nên danh sách không bị giật;
+///  - tiêu đề năm ghim trên cùng, thanh cuộn kéo được, chip chọn năm và nút "Tháng này" để nhảy nhanh.
+class PlanTimelineScreen extends StatefulWidget {
+  const PlanTimelineScreen({super.key});
+
+  @override
+  State<PlanTimelineScreen> createState() => _PlanTimelineScreenState();
+}
+
+class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTickerProviderStateMixin {
+  static const _headerH = 52.0;
+  static const _itemH = 212.0;
+  static const _yearH = _headerH + 12 * _itemH;
+  static const _futureYears = 3;
+
+  late final TabController _tab = TabController(length: 2, vsync: this)..addListener(_onTab);
+  final Map<int, Map> _data = {};
+  final Set<int> _pending = {};
+
+  /// Năm cần tính lại (bỏ qua cache 24h của server) ở lần tải kế tiếp — sau khi bấm nút tải lại.
+  final Set<int> _forceRefresh = {};
+  final ValueNotifier<int> _visibleYear = ValueNotifier(DateTime.now().year);
+  ScrollController? _scroll;
+  List<int> _years = [];
+  DateTime? _current;
+  Object? _error;
+  int? _revision;
+
+  bool get _actual => _tab.index == 1;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final s = context.watch<AppState>();
+    if (_revision != s.revision) {
+      final first = _revision == null;
+      _revision = s.revision;
+      if (first) {
+        _init(s);
+      } else {
+        // Dữ liệu thay đổi: tải lại các năm đã xem, giữ vị trí cuộn.
+        final loaded = _data.keys.toList();
+        _data.clear();
+        loaded.forEach(_ensure);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _tab.dispose();
+    _scroll?.dispose();
+    _visibleYear.dispose();
+    super.dispose();
+  }
+
+  void _onTab() {
+    if (!_tab.indexIsChanging) setState(() {});
+  }
+
+  /// Tải năm hiện tại để biết tháng hiện tại và năm có dữ liệu sớm nhất, rồi dựng danh sách tại tháng hiện tại.
+  Future<void> _init(AppState s) async {
+    _error = null;
+    final p = s.currentPeriod;
+    try {
+      final d = await _fetch(s, p.year);
+      if (!mounted) return;
+      final cur = d['current'];
+      final cy = cur['year'] as int;
+      final cm = cur['month'] as int;
+      final firstYear = (d['first_year'] as int?) ?? cy;
+      final years = [for (var y = firstYear < cy ? firstYear : cy; y <= cy + _futureYears; y++) y];
+      _data[p.year] = d;
+      _visibleYear.value = cy;
+      _scroll = ScrollController(initialScrollOffset: _offsetOf(years, cy, cm))..addListener(_onScroll);
+      setState(() {
+        _current = DateTime(cy, cm);
+        _years = years;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  Future<Map> _fetch(AppState s, int year, {bool refresh = false}) async =>
+      Map.from(await s.api.get(s.api.f('reports/timeline'), query: {'year': year, if (refresh) 'refresh': 1}) as Map);
+
+  /// Nút tải lại: tính lại mọi năm (năm đang hiện tải ngay, năm khác khi cuộn tới).
+  void _reload() {
+    if (_years.isEmpty) return;
+    _forceRefresh.addAll(_years);
+    final shown = _data.keys.toList();
+    setState(_data.clear);
+    shown.forEach(_ensure);
+  }
+
+  /// Tải dữ liệu một năm nếu chưa có (gọi khi ô của năm đó được dựng).
+  void _ensure(int year) {
+    if (_data.containsKey(year) || _pending.contains(year)) return;
+    _pending.add(year);
+    final s = context.read<AppState>();
+    final refresh = _forceRefresh.remove(year);
+    // Có thể đang trong build (didChangeDependencies) → cập nhật nút tải lại sau frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+    _fetch(s, year, refresh: refresh)
+        .then((d) {
+          if (mounted) setState(() => _data[year] = d);
+        })
+        .catchError((Object e) {
+          if (mounted) showError(context, e);
+        })
+        .whenComplete(() {
+          _pending.remove(year);
+          if (mounted) setState(() {});
+        });
+  }
+
+  /// Vị trí cuộn để tháng [month] của năm [year] nằm ngay dưới tiêu đề năm (đang ghim).
+  double _offsetOf(List<int> years, int year, [int month = 1]) {
+    final i = years.indexOf(year);
+    if (i < 0) return 0;
+    return i * _yearH + (month - 1) * _itemH;
+  }
+
+  void _onScroll() {
+    final c = _scroll!;
+    final i = (c.offset / _yearH).floor().clamp(0, _years.length - 1);
+    _visibleYear.value = _years[i];
+  }
+
+  void _jump(int year, [int month = 1]) {
+    final c = _scroll;
+    if (c == null || !c.hasClients) return;
+    final target = _offsetOf(_years, year, month).clamp(0.0, c.position.maxScrollExtent);
+    // Xa thì nhảy thẳng (không cuộn qua hàng nghìn px), gần thì cuộn mượt.
+    if ((target - c.offset).abs() > _yearH * 1.5) {
+      c.jumpTo(target);
+    } else {
+      c.animateTo(target, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+    }
+  }
+
+  void _addYear() => setState(() => _years = [..._years, _years.last + 1]);
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Timeline'),
+        actions: [
+          if (_pending.isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+            )
+          else
+            IconButton(
+              tooltip: 'Tải lại (số liệu được lưu tạm 24 giờ)',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: _scroll == null ? null : _reload,
+            ),
+        ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(100),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                child: Container(
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).cardTheme.color,
+                    borderRadius: BorderRadius.circular(30),
+                  ),
+                  padding: const EdgeInsets.all(4),
+                  child: TabBar(
+                    controller: _tab,
+                    tabs: const [
+                      Tab(height: 34, text: 'Kế hoạch'),
+                      Tab(height: 34, text: 'Thực tế'),
+                    ],
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: 46,
+                child: ValueListenableBuilder<int>(
+                  valueListenable: _visibleYear,
+                  builder: (context, visible, _) => ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    children: [
+                      for (final y in _years)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text('$y'),
+                            selected: y == visible,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) => _jump(y),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      floatingActionButton: _current == null
+          ? null
+          : FloatingActionButton.extended(
+              heroTag: 'timeline-now',
+              onPressed: () => _jump(_current!.year, _current!.month),
+              icon: const Icon(Icons.today_rounded),
+              label: const Text('Tháng này'),
+            ),
+      body: _body(cs),
+    );
+  }
+
+  Widget _body(ColorScheme cs) {
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_error.toString(), textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            FilledButton.tonalIcon(
+              onPressed: () {
+                setState(() => _error = null);
+                _init(context.read<AppState>());
+              },
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Thử lại'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_scroll == null) return const Center(child: CircularProgressIndicator());
+
+    // Chiều cao ô cố định: giới hạn cỡ chữ hệ thống để nội dung không tràn.
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.1,
+      child: Scrollbar(
+        controller: _scroll,
+        interactive: true,
+        thickness: 8,
+        radius: const Radius.circular(8),
+        child: CustomScrollView(
+          controller: _scroll,
+          slivers: [
+            for (final y in _years)
+              SliverMainAxisGroup(
+                slivers: [
+                  SliverPersistentHeader(pinned: true, delegate: _YearHeader(y, _data[y], _actual, cs)),
+                  SliverFixedExtentList(
+                    itemExtent: _itemH,
+                    delegate: SliverChildBuilderDelegate((context, i) {
+                      final d = _data[y];
+                      if (d == null) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) => _ensure(y));
+                        return const _MonthPlaceholder();
+                      }
+                      return _MonthCard(
+                        m: d['months'][i],
+                        actual: _actual,
+                        isCurrent: _current == DateTime(y, i + 1),
+                        onTap: () {
+                          context.read<AppState>().setMonth(DateTime(y, i + 1));
+                          Navigator.pop(context);
+                        },
+                      );
+                    }, childCount: 12),
+                  ),
+                ],
+              ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                child: OutlinedButton.icon(
+                  onPressed: _addYear,
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text('Thêm năm ${_years.last + 1}'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tiêu đề năm (ghim khi cuộn): năm + Tổng tài sản cuối năm theo chế độ đang xem.
+class _YearHeader extends SliverPersistentHeaderDelegate {
+  _YearHeader(this.year, this.data, this.actual, this.cs);
+
+  final int year;
+  final Map? data;
+  final bool actual;
+  final ColorScheme cs;
+
+  @override
+  double get minExtent => _PlanTimelineScreenState._headerH;
+  @override
+  double get maxExtent => _PlanTimelineScreenState._headerH;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    String? total;
+    if (data != null) {
+      final months = List.from(data!['months']);
+      // Thực tế: tháng gần nhất đã có số; kế hoạch: tháng 12.
+      final last = actual ? months.lastWhere((m) => m['actual'] != null, orElse: () => null) : months.last;
+      if (last != null) total = money(last[actual ? 'actual' : 'planned']['total_assets']);
+    }
+    return Container(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+      alignment: Alignment.centerLeft,
+      child: Row(
+        children: [
+          Text('Năm $year', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          const Spacer(),
+          if (total != null)
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  'Tổng TS ${actual ? 'hiện có' : 'cuối năm'}: $total',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: cs.primary),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(_YearHeader old) => old.data != data || old.actual != actual || old.cs != cs;
+}
+
+class _MonthPlaceholder extends StatelessWidget {
+  const _MonthPlaceholder();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+    child: Card(
+      child: Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2, color: Theme.of(context).colorScheme.outline),
+        ),
+      ),
+    ),
+  );
+}
+
+class _MonthCard extends StatelessWidget {
+  const _MonthCard({required this.m, required this.actual, required this.isCurrent, required this.onTap});
+
+  final dynamic m;
+  final bool actual;
+  final bool isCurrent;
+  final VoidCallback onTap;
+
+  static const _loanColor = Color(0xFF7C3AED);
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final planned = m['planned'];
+    final act = m['actual'];
+    final noActual = actual && act == null;
+    final src = actual ? act : planned;
+    final start = dateVn(m['start']).substring(0, 5);
+    final end = dateVn(m['end']).substring(0, 5);
+
+    Widget row(String label, String key, Color? color, {bool bold = false, bool lowerIsBetter = false}) {
+      final v = src?[key];
+      double? diff;
+      if (actual && act != null) diff = toNum(act[key]) - toNum(planned[key]);
+      final good = diff == null || diff == 0 ? null : (diff > 0) != lowerIsBetter;
+      return SizedBox(
+        height: 22,
+        child: Row(
+          children: [
+            Container(
+              width: 4,
+              height: 14,
+              decoration: BoxDecoration(color: color ?? cs.outline, borderRadius: BorderRadius.circular(2)),
+            ),
+            const SizedBox(width: 8),
+            Text(label, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+            const Spacer(),
+            if (good != null && diff!.abs() >= 1)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Text(
+                  '${diff > 0 ? '+' : '−'}${moneyShort(diff.abs())}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: good ? AppColors.income : AppColors.expense,
+                  ),
+                ),
+              ),
+            Text(
+              v == null ? '—' : money(v),
+              style: TextStyle(
+                fontSize: bold ? 14 : 13,
+                fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+                color: v != null && toNum(v) < 0 ? AppColors.expense : null,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Card(
+        shape: isCurrent
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: BorderSide(color: cs.primary, width: 1.5),
+              )
+            : null,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            child: Column(
+              children: [
+                SizedBox(
+                  height: 26,
+                  child: Row(
+                    children: [
+                      Text(
+                        'Tháng ${m['month']}/${m['year']}',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                      const SizedBox(width: 8),
+                      Text('$start – $end', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                      const Spacer(),
+                      if (isCurrent)
+                        _Badge('Hiện tại', cs.primary)
+                      else if (noActual)
+                        _Badge('Chưa diễn ra', cs.outline),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                row('Thu', 'income', AppColors.income),
+                row('Chi (gồm thẻ)', 'expense', AppColors.expense, lowerIsBetter: true),
+                row('Vay', 'loan', _loanColor, lowerIsBetter: true),
+                const Padding(padding: EdgeInsets.symmetric(vertical: 4), child: Divider()),
+                row('Còn lại', 'remaining', cs.primary),
+                row('Tích lũy', 'accumulation', AppColors.warning),
+                row('Tổng tài sản', 'total_assets', cs.onSurface, bold: true),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge(this.text, this.color);
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color),
+    ),
+  );
+}

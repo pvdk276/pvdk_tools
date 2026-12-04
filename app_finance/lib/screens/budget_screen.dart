@@ -7,6 +7,7 @@ import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
 import 'loan_detail_screen.dart';
+import 'plan_timeline_screen.dart';
 import 'planning_screens.dart';
 
 class BudgetScreen extends StatelessWidget {
@@ -19,6 +20,13 @@ class BudgetScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Kế hoạch'),
+          actions: [
+            IconButton(
+              tooltip: 'Timeline theo năm',
+              icon: const Icon(Icons.view_timeline_rounded),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PlanTimelineScreen())),
+            ),
+          ],
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(126),
             child: Column(

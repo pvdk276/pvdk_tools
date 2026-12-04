@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Finance;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Services\Finance\ReportService;
+use App\Http\Middleware\EnsureFamilyMember;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class ReportController extends Controller
 {
@@ -43,6 +45,23 @@ class ReportController extends Controller
         $data = $request->validate(['year' => 'required|integer|min:2000|max:2100']);
 
         return $this->reports->yearReport($family, $data['year']);
+    }
+
+    /**
+     * Timeline tóm tắt kế hoạch / thực tế 12 tháng tài chính của một năm.
+     * Cache 24h theo năm; tự hết hiệu lực khi dữ liệu gia đình thay đổi; refresh=1 → tính lại ngay.
+     */
+    public function timeline(Request $request, Family $family)
+    {
+        $data = $request->validate(['year' => 'required|integer|min:2000|max:2100', 'refresh' => 'nullable|boolean']);
+        $version = Cache::get(EnsureFamilyMember::versionKey($family->id), '0');
+        $key = "finance:timeline:{$family->id}:{$data['year']}:{$version}";
+        if ($request->boolean('refresh')) {
+            Cache::forget($key);
+        }
+
+        return Cache::remember($key, now()->addDay(), fn () => $this->reports->timeline($family, $data['year'])
+            + ['cached_at' => now()->toIso8601String()]);
     }
 
     public function netWorth(Family $family)
