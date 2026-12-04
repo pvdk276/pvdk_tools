@@ -455,9 +455,8 @@ class ReportService
      * Còn lại kế hoạch (tự tính, không nhập tay):
      *   = Còn lại đầu tháng + Thu KH − Chi KH (không gồm chi bằng thẻ) − Thẻ (KH thanh toán thẻ trong tháng)
      *     − Vay (gốc + lãi) − Tích lũy.
-     * Riêng tháng hiện tại: = Còn lại thực tế (ví) + (Thu KH − TT) − (Chi KH − TT) − (Vay KH − TT) − (Tích lũy KH − TT)
-     *     − (Thẻ KH − TT). Các phần KH − TT có thể âm → kế hoạch không đổi theo thực tế
-     *     thu/chi/vay/tích lũy.
+     * Riêng tháng hiện tại: = Còn lại thực tế (ví, đã gồm thu đã nhận) − phần chưa thanh toán của chi, thẻ, vay, tích lũy
+     *     (khoản đã thanh toán = 0, chưa thanh toán = KH − TT).
      * Còn lại đầu tháng = Còn lại thực tế cuối tháng trước (tháng trước đã qua/đang diễn ra);
      * tháng trước còn ở tương lai thì lấy Còn lại kế hoạch của tháng trước (lũy kế kế hoạch).
      *
@@ -500,25 +499,22 @@ class ReportService
                     - $plan['card'] - $plan['loan'] - $plan['saving'], 2);
                 $forecast = [];
                 if ($k === $current) {
-                    // Tháng hiện tại: từ Còn lại thực tế (= ví), cộng/trừ phần chênh KH − TT của thu, chi, vay, tích lũy
-                    // (có thể âm: chi vượt KH không làm đổi kế hoạch), trừ thẻ chưa thanh toán (theo chi tiêu thực tế trên thẻ).
+                    // Tháng hiện tại: Còn lại thực tế (= ví, đã gồm thu đã nhận) − phần chưa thanh toán của
+                    // chi, thẻ, vay, tích lũy. Khoản đã thanh toán → còn lại = 0; chưa thanh toán → KH − TT.
                     $ra = $this->remainingActual($family, $y, $m);
-                    $left = fn (float $planned, float $done) => round($planned - $done, 2);
-                    // Thẻ: KH thanh toán thẻ của tháng − số đã thanh toán sao kê.
-                    $cardLeft = $left($plan['card'], $ra['card']);
+                    $obligations = app(PlanObligationService::class);
+                    $unpaid = fn (array $items) => round((float) collect($items)->where('paid', false)
+                        ->sum(fn ($i) => (float) ($i['planned'] ?? $i['amount'])), 2);
                     $forecast = [
                         'mode' => 'forecast',
                         'actual_now' => $ra['actual'],
-                        'income_left' => $left($plan['income'], $ra['income']),
-                        // Chi vượt KH (KH − TT < 0) → trừ phần vượt: Còn lại KH = thực tế + (KH − TT), có thể âm.
-                        'expense_left' => abs($left($expenseNonCard, $ra['expense'])),
-                        'expense_over' => $ra['expense'] > $expenseNonCard,
-                        'loan_left' => $left($plan['loan'], $ra['loan']),
-                        'saving_left' => $left($plan['saving'], $ra['saving']),
-                        'card_left' => $cardLeft, // KH − TT thanh toán thẻ
+                        'expense_left' => $this->remainingDetail($family, $y, $m, 'expense')['left'],
+                        'card_left' => $unpaid($obligations->cards($family, $y, $m)['items']),
+                        'loan_left' => $unpaid($obligations->loans($family, $y, $m)['items']),
+                        'saving_left' => $this->remainingDetail($family, $y, $m, 'saving')['left'],
                     ];
-                    $computed = round($ra['actual'] + $forecast['income_left'] - $forecast['expense_left'] - $forecast['loan_left']
-                        - $forecast['saving_left'] - $cardLeft, 2);
+                    $computed = round($ra['actual'] - $forecast['expense_left'] - $forecast['card_left']
+                        - $forecast['loan_left'] - $forecast['saving_left'], 2);
                 }
                 $input = $period->remaining_planned !== null ? round((float) $period->remaining_planned, 2) : null;
                 $this->remainingPlanCache[$cacheKey] = $forecast + [
@@ -556,15 +552,25 @@ class ReportService
         [$start, $end] = $family->periodRange($year, $month);
         $range = [$start->toDateString(), $end->toDateString()];
         $rows = [];
-        $row = fn (string $name, ?string $category, float $planned, float $actual, string $type, ?string $note = null) => [
+        // Đã thanh toán / đã nhận / đã gửi → còn lại = 0. Chưa: KH − TT; TT vượt KH → còn lại = TT (số thực tế phải trả).
+        // Khoản ngoài kế hoạch luôn đã thực hiện.
+        $row = fn (string $name, ?string $category, float $planned, float $actual, string $type, ?string $note = null,
+            ?bool $paid = null) => [
             'name' => $name,
             'category' => $category,
             'planned' => round($planned, 2),
             'actual' => round($actual, 2),
-            'left' => round($planned - $actual, 2),
+            'paid' => $paid ??= $type === 'unplanned',
+            'left' => $paid ? 0.0 : round($planned >= $actual ? $planned - $actual : $actual, 2),
             'type' => $type, // fixed | extra | unplanned
             'note' => $note,
         ];
+        $periodItems = collect(app(RecurringExpenseService::class)->forPeriod($family, $year, $month, $kind)['items'])
+            ->keyBy('id');
+        $paidIds = $periodItems->where('paid', true)->keys()->all();
+        // TT khoản cố định chưa tích: gồm cả số thực tế đã ghi nhận nhưng chưa thanh toán.
+        $fixedActual = fn (array $i, float $done) => in_array($i['id'], $paidIds) ? $done
+            : max($done, (float) ($periodItems[$i['id']]['actual'] ?? 0));
 
         if ($kind === 'saving') {
             $fixed = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: 'saving');
@@ -573,7 +579,8 @@ class ReportService
             $fixedIds = $fixed->pluck('id')->all();
             foreach ($fixed as $i) {
                 $rows[] = $row($i['name'] ?: ($i['asset']?->name ?? 'Tích lũy'), null, (float) $i['amount'],
-                    (float) $done->where('recurring_expense_id', $i['id'])->sum('amount'), 'fixed', 'Ngày '.$i['day_of_month']);
+                    $fixedActual($i, (float) $done->where('recurring_expense_id', $i['id'])->sum('amount')), 'fixed',
+                    'Ngày '.$i['day_of_month'], in_array($i['id'], $paidIds));
             }
             // Số gửi lẻ (không theo khoản cố định), theo tài sản; trừ dần vào kế hoạch lẻ cùng tài sản.
             $loose = $done->reject(fn ($c) => in_array($c->recurring_expense_id, $fixedIds))
@@ -600,7 +607,8 @@ class ReportService
             $fixedIds = $fixed->pluck('id')->all();
             foreach ($fixed as $i) {
                 $rows[] = $row($i['name'] ?: ($i['category']?->name ?? ''), $i['category']?->name, (float) $i['amount'],
-                    (float) $done->where('recurring_expense_id', $i['id'])->sum('amount'), 'fixed', 'Ngày '.$i['day_of_month']);
+                    $fixedActual($i, (float) $done->where('recurring_expense_id', $i['id'])->sum('amount')), 'fixed',
+                    'Ngày '.$i['day_of_month'], in_array($i['id'], $paidIds));
             }
             $loose = $done->reject(fn ($t) => $t->recurring_expense_id && in_array($t->recurring_expense_id, $fixedIds));
             $budgets = $family->budgets()->where('finance_period_id', $family->period($year, $month)->id)
@@ -620,14 +628,11 @@ class ReportService
             }
         }
 
-        $planned = round(array_sum(array_column($rows, 'planned')), 2);
-        $actual = round(array_sum(array_column($rows, 'actual')), 2);
-
         return [
             'kind' => $kind,
-            'planned' => $planned,
-            'actual' => $actual,
-            'left' => round($planned - $actual, 2),
+            'planned' => round(array_sum(array_column($rows, 'planned')), 2),
+            'actual' => round(array_sum(array_column($rows, 'actual')), 2),
+            'left' => round(array_sum(array_column($rows, 'left')), 2),
             'items' => $rows,
         ];
     }

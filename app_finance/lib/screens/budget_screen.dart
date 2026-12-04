@@ -1196,7 +1196,7 @@ class _RemainingTab extends StatelessWidget {
               mode: 'income',
               hint:
                   'Đầu tháng + thu − chi − thẻ − trả vay − gửi tích lũy. '
-                  'Tháng hiện tại: KH = ví ± (KH − TT) thu, chi, thẻ, vay, tích lũy. '
+                  'Tháng hiện tại: KH = ví − phần chưa thanh toán của chi, thẻ, vay, tích lũy. '
                   'Chi bằng thẻ chỉ trừ khi trả sao kê.',
             ),
             PlanSection(
@@ -1213,30 +1213,23 @@ class _RemainingTab extends StatelessWidget {
               children: plan['mode'] == 'forecast'
                   ? [
                       // Tháng hiện tại: dự báo từ thực tế.
-                      PlanLine('Còn lại thực tế', m(plan['actual_now']), hint: 'Số dư ví'),
-                      PlanLine(
-                        '+ Thu',
-                        m(plan['income_left']),
-                        color: AppColors.income,
-                        hint: 'KH − TT',
-                        onTap: () => showRemainingDetail(context, 'income'),
-                      ),
+                      PlanLine('Còn lại thực tế', m(plan['actual_now']), hint: 'Số dư ví, đã gồm thu'),
                       PlanLine(
                         '− Chi',
                         m(plan['expense_left']),
                         color: AppColors.expense,
-                        hint: plan['expense_over'] == true ? 'Vượt kế hoạch (TT − KH)' : 'KH − TT, không gồm thẻ',
+                        hint: 'Chưa thanh toán, không gồm thẻ',
                         onTap: () => showRemainingDetail(context, 'expense'),
                       ),
                       if (toNum(plan['card_left']) != 0)
-                        PlanLine('− Thẻ', m(plan['card_left']), color: AppColors.expense, hint: 'KH − TT'),
+                        PlanLine('− Thẻ', m(plan['card_left']), color: AppColors.expense, hint: 'Chưa thanh toán'),
                       if (toNum(plan['loan_left']) != 0)
-                        PlanLine('− Trả vay', m(plan['loan_left']), color: AppColors.expense, hint: 'KH − TT'),
+                        PlanLine('− Trả vay', m(plan['loan_left']), color: AppColors.expense, hint: 'Chưa thanh toán'),
                       PlanLine(
                         '− Tích lũy',
                         m(plan['saving_left']),
                         color: AppColors.expense,
-                        hint: 'KH − TT',
+                        hint: 'Chưa gửi',
                         onTap: () => showRemainingDetail(context, 'saving'),
                       ),
                       PlanLine(
@@ -1367,6 +1360,8 @@ Future<void> showRemainingDetail(BuildContext context, String kind) {
     'saving' => ('Tích lũy', 'đã gửi', 'Còn phải gửi'),
     _ => ('Chi (không gồm thẻ)', 'đã trả', 'Còn phải chi'),
   };
+  // Khoản đã thanh toán / đã nhận / đã gửi: còn lại = 0.
+  final doneTitle = '${doneLabel[0].toUpperCase()}${doneLabel.substring(1)}';
   return showModalBottomSheet(
     context: context,
     isScrollControlled: true,
@@ -1423,7 +1418,12 @@ Future<void> showRemainingDetail(BuildContext context, String kind) {
                   subtitle: Text(
                     [
                       'KH ${money(i['planned'], symbol: false)} − TT ${money(i['actual'], symbol: false)}',
-                      if (i['type'] == 'unplanned') 'Ngoài KH' else if (i['type'] == 'extra') 'Dự kiến thêm',
+                      if (i['type'] == 'unplanned')
+                        'Ngoài KH'
+                      else if (i['paid'] == true)
+                        doneTitle
+                      else if (i['type'] == 'extra')
+                        'Dự kiến thêm',
                       if (i['note'] != null) i['note'],
                     ].join(' · '),
                   ),
