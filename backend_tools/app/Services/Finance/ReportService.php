@@ -454,6 +454,9 @@ class ReportService
      * Còn lại kế hoạch (tự tính, không nhập tay):
      *   = Còn lại đầu tháng + Thu KH − Chi KH (không gồm chi bằng thẻ) − Thẻ (KH thanh toán thẻ trong tháng)
      *     − Vay (gốc + lãi) − Tích lũy.
+     * Riêng tháng hiện tại: = Còn lại thực tế (ví) + (Thu KH − TT) − (Chi KH − TT) − (Vay KH − TT) − (Tích lũy KH − TT)
+     *     − (Thẻ KH − TT). Các phần KH − TT có thể âm → kế hoạch không đổi theo thực tế
+     *     thu/chi/vay/tích lũy.
      * Còn lại đầu tháng = Còn lại thực tế cuối tháng trước (tháng trước đã qua/đang diễn ra);
      * tháng trước còn ở tương lai thì lấy Còn lại kế hoạch của tháng trước (lũy kế kế hoạch).
      *
@@ -464,9 +467,9 @@ class ReportService
         $target = $year * 12 + $month;
         [$cy, $cm] = $family->periodOf(now());
         $current = $cy * 12 + $cm;
-        // Tháng trước đã kết thúc → đầu kỳ = thực tế tháng trước; tháng ở xa trong tương lai → lũy kế kế hoạch từ tháng hiện tại.
-        // Kế hoạch cuối tháng sửa tay của tháng chưa kết thúc → làm đầu kỳ cho tháng sau.
-        $from = min($target, $current + 1);
+        // Tháng trước đã kết thúc → đầu kỳ = thực tế tháng trước; tháng ở xa trong tương lai → lũy kế kế hoạch từ tháng hiện tại
+        // (đầu kỳ tháng sau = dự báo cuối tháng hiện tại). Kế hoạch sửa tay của tháng chưa kết thúc → làm đầu kỳ cho tháng sau.
+        $from = min($target, $current);
         $opening = null;
         $openingSource = null;
         $result = null;
@@ -494,8 +497,28 @@ class ReportService
                 $expenseNonCard = round($plan['expense'] - $plan['expense_by_card'], 2);
                 $computed = round($opening + $plan['income'] - $expenseNonCard
                     - $plan['card'] - $plan['loan'] - $plan['saving'], 2);
+                $forecast = [];
+                if ($k === $current) {
+                    // Tháng hiện tại: từ Còn lại thực tế (= ví), cộng/trừ phần chênh KH − TT của thu, chi, vay, tích lũy
+                    // (có thể âm: chi vượt KH không làm đổi kế hoạch), trừ thẻ chưa thanh toán (theo chi tiêu thực tế trên thẻ).
+                    $ra = $this->remainingActual($family, $y, $m);
+                    $left = fn (float $planned, float $done) => round($planned - $done, 2);
+                    // Thẻ: KH thanh toán thẻ của tháng − số đã thanh toán sao kê.
+                    $cardLeft = $left($plan['card'], $ra['card']);
+                    $forecast = [
+                        'mode' => 'forecast',
+                        'actual_now' => $ra['actual'],
+                        'income_left' => $left($plan['income'], $ra['income']),
+                        'expense_left' => $left($expenseNonCard, $ra['expense']),
+                        'loan_left' => $left($plan['loan'], $ra['loan']),
+                        'saving_left' => $left($plan['saving'], $ra['saving']),
+                        'card_left' => $cardLeft, // KH − TT thanh toán thẻ
+                    ];
+                    $computed = round($ra['actual'] + $forecast['income_left'] - $forecast['expense_left'] - $forecast['loan_left']
+                        - $forecast['saving_left'] - $cardLeft, 2);
+                }
                 $input = $period->remaining_planned !== null ? round((float) $period->remaining_planned, 2) : null;
-                $this->remainingPlanCache[$cacheKey] = [
+                $this->remainingPlanCache[$cacheKey] = $forecast + [
                     'planned' => $input ?? $computed,
                     'computed' => $computed,
                     'planned_input' => $input,

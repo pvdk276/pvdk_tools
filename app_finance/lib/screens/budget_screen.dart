@@ -1195,9 +1195,9 @@ class _RemainingTab extends StatelessWidget {
               color: cs.primary,
               mode: 'income',
               hint:
-                  'Cùng một công thức cho kế hoạch và thực tế: đầu tháng + thu − chi − thẻ − trả vay − gửi tích lũy. '
-                  'Chi bằng thẻ không trừ lúc chi, chỉ trừ khi thanh toán sao kê thẻ. '
-                  'Thực tế chỉ tính khoản đã nhận / đã thanh toán.',
+                  'Đầu tháng + thu − chi − thẻ − trả vay − gửi tích lũy. '
+                  'Tháng hiện tại: KH = ví ± (KH − TT) thu, chi, thẻ, vay, tích lũy. '
+                  'Chi bằng thẻ chỉ trừ khi trả sao kê.',
             ),
             PlanSection(
               title: plan['planned_input'] != null ? 'Kế hoạch (sửa tay)' : 'Kế hoạch (tự tính)',
@@ -1210,39 +1210,74 @@ class _RemainingTab extends StatelessWidget {
                   onPressed: () => editRemainingPlan(context, plan),
                 ),
               ],
-              children: [
-                PlanLine(
-                  'Đầu tháng',
-                  m(plan['opening']),
-                  hint: switch (plan['opening_source']) {
-                    'actual' => 'Theo thực tế tháng trước',
-                    'planned_input' => 'Theo KH tháng trước đã sửa',
-                    _ => 'Theo KH tháng trước',
-                  },
-                ),
-                PlanLine('+ Thu', m(plan['income_planned']), color: AppColors.income),
-                PlanLine(
-                  '− Chi',
-                  m(plan['expense_planned']),
-                  color: AppColors.expense,
-                  hint: toNum(plan['expense_by_card']) > 0
-                      ? 'Không gồm ${moneyShort(plan['expense_by_card'])} chi bằng thẻ'
-                      : null,
-                ),
-                if (toNum(plan['card_planned']) > 0)
-                  PlanLine('− Thẻ', m(plan['card_planned']), color: AppColors.expense, hint: 'Kế hoạch thanh toán thẻ'),
-                if (toNum(plan['loan_planned']) > 0)
-                  PlanLine('− Trả vay', m(plan['loan_planned']), color: AppColors.expense, hint: 'Gốc + lãi'),
-                if (toNum(plan['saving_planned']) != 0)
-                  PlanLine('− Gửi tích lũy', m(plan['saving_planned']), color: AppColors.expense),
-                PlanLine(
-                  '= Còn lại kế hoạch',
-                  m(plan['planned']),
-                  bold: true,
-                  color: cs.primary,
-                  hint: plan['planned_input'] != null ? 'Sửa tay (tự tính ${moneyShort(plan['computed'])})' : null,
-                ),
-              ],
+              children: plan['mode'] == 'forecast'
+                  ? [
+                      // Tháng hiện tại: dự báo từ thực tế.
+                      PlanLine('Còn lại thực tế', m(plan['actual_now']), hint: 'Số dư ví'),
+                      if (toNum(plan['income_left']) != 0)
+                        PlanLine('+ Thu', m(plan['income_left']), color: AppColors.income, hint: 'KH − TT'),
+                      PlanLine(
+                        '− Chi',
+                        m(plan['expense_left']),
+                        color: AppColors.expense,
+                        hint: toNum(plan['expense_left']) < 0 ? 'KH − TT, vượt kế hoạch' : 'KH − TT, không gồm thẻ',
+                      ),
+                      if (toNum(plan['card_left']) != 0)
+                        PlanLine('− Thẻ', m(plan['card_left']), color: AppColors.expense, hint: 'KH − TT'),
+                      if (toNum(plan['loan_left']) != 0)
+                        PlanLine('− Trả vay', m(plan['loan_left']), color: AppColors.expense, hint: 'KH − TT'),
+                      if (toNum(plan['saving_left']) != 0)
+                        PlanLine('− Tích lũy', m(plan['saving_left']), color: AppColors.expense, hint: 'KH − TT'),
+                      PlanLine(
+                        '= Còn lại kế hoạch',
+                        m(plan['planned']),
+                        bold: true,
+                        color: cs.primary,
+                        hint: plan['planned_input'] != null
+                            ? 'Sửa tay (tự tính ${moneyShort(plan['computed'])})'
+                            : null,
+                      ),
+                    ]
+                  : [
+                      PlanLine(
+                        'Đầu tháng',
+                        m(plan['opening']),
+                        hint: switch (plan['opening_source']) {
+                          'actual' => 'Theo thực tế tháng trước',
+                          'planned_input' => 'Theo KH tháng trước đã sửa',
+                          _ => 'Theo KH tháng trước',
+                        },
+                      ),
+                      PlanLine('+ Thu', m(plan['income_planned']), color: AppColors.income),
+                      PlanLine(
+                        '− Chi',
+                        m(plan['expense_planned']),
+                        color: AppColors.expense,
+                        hint: toNum(plan['expense_by_card']) > 0
+                            ? 'Không gồm ${moneyShort(plan['expense_by_card'])} chi bằng thẻ'
+                            : null,
+                      ),
+                      if (toNum(plan['card_planned']) > 0)
+                        PlanLine(
+                          '− Thẻ',
+                          m(plan['card_planned']),
+                          color: AppColors.expense,
+                          hint: 'Kế hoạch thanh toán thẻ',
+                        ),
+                      if (toNum(plan['loan_planned']) > 0)
+                        PlanLine('− Trả vay', m(plan['loan_planned']), color: AppColors.expense, hint: 'Gốc + lãi'),
+                      if (toNum(plan['saving_planned']) != 0)
+                        PlanLine('− Gửi tích lũy', m(plan['saving_planned']), color: AppColors.expense),
+                      PlanLine(
+                        '= Còn lại kế hoạch',
+                        m(plan['planned']),
+                        bold: true,
+                        color: cs.primary,
+                        hint: plan['planned_input'] != null
+                            ? 'Sửa tay (tự tính ${moneyShort(plan['computed'])})'
+                            : null,
+                      ),
+                    ],
             ),
             PlanSection(
               title: act['actual_input'] != null ? 'Thực tế (nhập tay)' : 'Thực tế (tự tính)',
