@@ -509,7 +509,9 @@ class ReportService
                         'mode' => 'forecast',
                         'actual_now' => $ra['actual'],
                         'income_left' => $left($plan['income'], $ra['income']),
-                        'expense_left' => $left($expenseNonCard, $ra['expense']),
+                        // Chi vượt KH (KH − TT < 0) → trừ phần vượt: Còn lại KH = thực tế + (KH − TT), có thể âm.
+                        'expense_left' => abs($left($expenseNonCard, $ra['expense'])),
+                        'expense_over' => $ra['expense'] > $expenseNonCard,
                         'loan_left' => $left($plan['loan'], $ra['loan']),
                         'saving_left' => $left($plan['saving'], $ra['saving']),
                         'card_left' => $cardLeft, // KH − TT thanh toán thẻ

@@ -46,12 +46,12 @@ class BudgetScreen extends StatelessWidget {
                       isScrollable: true,
                       tabAlignment: TabAlignment.start,
                       tabs: [
+                        _IconTab(Icons.savings_rounded, 'Còn lại'),
                         _IconTab(Icons.north_east_rounded, 'Chi'),
                         _IconTab(Icons.south_west_rounded, 'Thu'),
                         _IconTab(Icons.credit_card_rounded, 'Thẻ'),
                         _IconTab(Icons.account_balance_rounded, 'Vay'),
                         _IconTab(Icons.diamond_rounded, 'Tích lũy'),
-                        _IconTab(Icons.savings_rounded, 'Còn lại'),
                       ],
                     ),
                   ),
@@ -62,12 +62,12 @@ class BudgetScreen extends StatelessWidget {
         ),
         body: const TabBarView(
           children: [
+            _RemainingTab(),
             _BudgetTab('expense'),
             _BudgetTab('income'),
             _ObligationTab('card'),
             _ObligationTab('loan'),
             _SavingTab(),
-            _RemainingTab(),
           ],
         ),
       ),
@@ -1220,7 +1220,7 @@ class _RemainingTab extends StatelessWidget {
                         '− Chi',
                         m(plan['expense_left']),
                         color: AppColors.expense,
-                        hint: toNum(plan['expense_left']) < 0 ? 'KH − TT, vượt kế hoạch' : 'KH − TT, không gồm thẻ',
+                        hint: plan['expense_over'] == true ? 'Vượt kế hoạch (TT − KH)' : 'KH − TT, không gồm thẻ',
                       ),
                       if (toNum(plan['card_left']) != 0)
                         PlanLine('− Thẻ', m(plan['card_left']), color: AppColors.expense, hint: 'KH − TT'),
