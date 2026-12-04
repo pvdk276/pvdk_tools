@@ -172,8 +172,8 @@ class ReportService
             'value_change_actual' => round($actual - $openingActual - $contributed, 2),
             'actual_input' => $actualInput,
             'assets_total' => $assetsTotal,
-            'scope' => 'Lũy kế đến cuối tháng. Kế hoạch = đầu tháng + gửi tích lũy cố định (hoặc số bạn sửa tay; '
-                .'số sửa tay làm đầu tháng cho tháng sau). Thực tế = tổng giá trị tài sản tích lũy (mục Tài sản), '
+            'scope' => 'Lũy kế đến cuối tháng. Kế hoạch = đầu tháng + gửi tích lũy cố định (hoặc số bạn sửa tay). '
+                .'Đầu tháng = thực tế tháng trước. Thực tế = tổng giá trị tài sản tích lũy (mục Tài sản), '
                 .'trừ khi bạn nhập tay số thực tế',
         ];
     }
@@ -183,7 +183,7 @@ class ReportService
 
     /**
      * Kế hoạch tích lũy cuối tháng = đầu tháng + gửi tích lũy cố định của tháng; tháng có số sửa tay thì dùng số đó.
-     * Đầu tháng: tháng trước có số sửa tay → số đó; tháng trước đã qua/đang diễn ra → thực tế tháng trước;
+     * Đầu tháng: tháng trước đã qua/đang diễn ra → thực tế tháng trước;
      * tháng ở xa trong tương lai → kế hoạch tháng trước (lũy kế).
      */
     public function accumulationPlanned(Family $family, int $year, int $month): array
@@ -201,14 +201,11 @@ class ReportService
             if (! isset($this->accumulationPlanCache[$cacheKey])) {
                 if ($opening === null) {
                     $p = CarbonImmutable::create($y, $m, 1)->subMonth();
+                    // Tháng trước đã qua / đang diễn ra → đầu tháng luôn là thực tế của tháng trước.
                     $pp = $family->period($p->year, $p->month);
-                    if ($pp->accumulation_planned !== null) {
-                        [$opening, $source] = [(float) $pp->accumulation_planned, 'planned_input'];
-                    } else {
-                        $opening = $pp->accumulation_actual !== null ? (float) $pp->accumulation_actual
-                            : $this->assetsValueAt($family, $family->periodRange($p->year, $p->month)[1]);
-                        $source = 'actual';
-                    }
+                    $opening = $pp->accumulation_actual !== null ? (float) $pp->accumulation_actual
+                        : $this->assetsValueAt($family, $family->periodRange($p->year, $p->month)[1]);
+                    $source = 'actual';
                 }
                 $input = $family->period($y, $m)->accumulation_planned;
                 $input = $input !== null ? round((float) $input, 2) : null;

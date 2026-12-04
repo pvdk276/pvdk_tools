@@ -1258,7 +1258,7 @@ class _SavingTab extends StatelessWidget {
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
             _AccumulationCard(all[1], color: _color),
-            _SavingPlanItems(all[2], color: _color),
+            _SavingPlanItems(all[2], acc: all[1], color: _color),
             RecurringChecklist(data),
             if (items.isNotEmpty)
               PlanSection(
@@ -1278,9 +1278,10 @@ class _SavingTab extends StatelessWidget {
 
 /// Kế hoạch tích lũy lẻ của tháng: + gửi thêm / − rút, giảm. Cộng vào kế hoạch Tích lũy và trừ vào Còn lại kế hoạch.
 class _SavingPlanItems extends StatelessWidget {
-  const _SavingPlanItems(this.data, {required this.color});
+  const _SavingPlanItems(this.data, {required this.acc, required this.color});
 
   final dynamic data;
+  final dynamic acc;
   final Color color;
 
   @override
@@ -1300,12 +1301,24 @@ class _SavingPlanItems extends StatelessWidget {
         ),
       ],
       empty: 'Chưa có. Bấm + để thêm kế hoạch gửi thêm hoặc giảm (rút) tích lũy trong tháng.',
-      footer: items.isEmpty
-          ? null
-          : Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-              child: PlanLine('Tổng kế hoạch thêm', _signed(data['total']), bold: true),
+      // Lũy kế = tích lũy đầu tháng (thực tế) + gửi cố định ± kế hoạch thêm của tháng.
+      footer: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+        child: Column(
+          children: [
+            PlanLine(
+              acc['opening_source'] == 'actual' ? 'Thực tế tháng trước' : 'Kế hoạch tháng trước',
+              money(acc['opening_planned'], symbol: false),
             ),
+            PlanLine('+ Gửi tích lũy cố định', money(acc['saving_fixed_planned'] ?? 0, symbol: false)),
+            PlanLine('± Kế hoạch thêm tháng này', _signed(data['total'])),
+            const Divider(height: 12),
+            PlanLine('Tổng lũy kế', money(acc['computed'] ?? acc['planned'], symbol: false), bold: true),
+            if (acc['planned_input'] != null)
+              PlanLine('Kế hoạch đã sửa tay', money(acc['planned_input'], symbol: false)),
+          ],
+        ),
+      ),
       children: [for (final i in items) _row(context, i)],
     );
   }
