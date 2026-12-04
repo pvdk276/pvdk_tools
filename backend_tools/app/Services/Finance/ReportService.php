@@ -172,11 +172,8 @@ class ReportService
             'value_change_actual' => round($actual - $openingActual - $contributed, 2),
             'actual_input' => $actualInput,
             'assets_total' => $assetsTotal,
-            // Đầu tháng (= thực tế tháng trước) tách theo từng tài sản; tháng trước nhập tay thực tế thì không tách.
-            'opening_items' => ($plan['opening_source'] ?? null) === 'actual' && $prevActual === null
-                ? $this->assetValuesAt($family, $family->periodRange($prev->year, $prev->month)[1])->all() : [],
             'scope' => 'Lũy kế đến cuối tháng. Kế hoạch = đầu tháng + gửi tích lũy cố định (hoặc số bạn sửa tay). '
-                .'Đầu tháng = thực tế tháng trước. Thực tế = tổng giá trị tài sản tích lũy (mục Tài sản), '
+                .'Tháng hiện tại = thực tế hiện tại + kế hoạch chưa gửi; tháng sau = kế hoạch tháng trước + kế hoạch. Thực tế = tổng giá trị tài sản tích lũy (mục Tài sản), '
                 .'trừ khi bạn nhập tay số thực tế',
         ];
     }
@@ -185,37 +182,88 @@ class ReportService
     private array $accumulationPlanCache = [];
 
     /**
-     * Kế hoạch tích lũy cuối tháng = đầu tháng + gửi tích lũy cố định của tháng; tháng có số sửa tay thì dùng số đó.
-     * Đầu tháng: tháng trước đã qua/đang diễn ra → thực tế tháng trước;
-     * tháng ở xa trong tương lai → kế hoạch tháng trước (lũy kế).
+     * Kế hoạch tích lũy cuối tháng = đầu tháng + gửi tích lũy cố định ± kế hoạch thêm; tháng có số sửa tay thì dùng số đó.
+     * Tháng hiện tại: thực tế hiện tại + phần kế hoạch chưa gửi (đã gửi = 0).
+     * Tháng đã qua: thực tế tháng trước + kế hoạch; tháng tương lai: kế hoạch tháng trước (lũy kế) + kế hoạch.
+     * Tách theo từng khoản (tài sản): items = [{key, name, opening, add, value}].
      */
     public function accumulationPlanned(Family $family, int $year, int $month): array
     {
         $target = $year * 12 + $month;
         [$cy, $cm] = $family->periodOf(now());
-        $from = min($target, $cy * 12 + $cm + 1);
+        $from = min($target, $cy * 12 + $cm);
         $opening = null;
+        $openItems = [];
         $source = null;
         $result = null;
+        $assetNames = null;
         for ($k = $from; $k <= $target; $k++) {
             $y = intdiv($k - 1, 12);
             $m = $k - $y * 12;
             $cacheKey = $family->id.':'.$k;
             if (! isset($this->accumulationPlanCache[$cacheKey])) {
-                if ($opening === null) {
+                $current = $k === $cy * 12 + $cm;
+                if ($current) {
+                    // Tháng hiện tại: thực tế hiện tại (đã gồm các khoản đã gửi) + phần kế hoạch chưa gửi.
+                    $manual = $family->period($y, $m)->accumulation_actual;
+                    if ($manual !== null) {
+                        $opening = (float) $manual;
+                        $openItems = ['opening' => ['name' => 'Thực tế hiện tại', 'value' => $opening]];
+                    } else {
+                        $values = $this->assetValuesAt($family, $family->periodRange($y, $m)[1]);
+                        $opening = (float) $values->sum('value');
+                        $openItems = $values->mapWithKeys(fn ($a) => ['a'.$a['id'] => ['name' => $a['name'], 'value' => $a['value']]])->all();
+                    }
+                    $source = 'actual_now';
+                } elseif ($opening === null) {
+                    // Đầu tháng = thực tế của tháng trước (tách theo tài sản; nhập tay thì một dòng).
                     $p = CarbonImmutable::create($y, $m, 1)->subMonth();
-                    // Tháng trước đã qua / đang diễn ra → đầu tháng luôn là thực tế của tháng trước.
                     $pp = $family->period($p->year, $p->month);
-                    $opening = $pp->accumulation_actual !== null ? (float) $pp->accumulation_actual
-                        : $this->assetsValueAt($family, $family->periodRange($p->year, $p->month)[1]);
+                    if ($pp->accumulation_actual !== null) {
+                        $opening = (float) $pp->accumulation_actual;
+                        $openItems = ['opening' => ['name' => 'Thực tế tháng trước', 'value' => $opening]];
+                    } else {
+                        $values = $this->assetValuesAt($family, $family->periodRange($p->year, $p->month)[1]);
+                        $opening = (float) $values->sum('value');
+                        $openItems = $values->mapWithKeys(fn ($a) => ['a'.$a['id'] => ['name' => $a['name'], 'value' => $a['value']]])->all();
+                    }
                     $source = 'actual';
                 }
+                $assetNames ??= $family->assets()->pluck('name', 'id');
                 $input = $family->period($y, $m)->accumulation_planned;
                 $input = $input !== null ? round((float) $input, 2) : null;
-                $savingFixed = round((float) app(RecurringExpenseService::class)->itemsFor($family, $y, $m, kind: 'saving')->sum('amount'), 2);
-                $savingItems = PlanItem::totalFor($family->id, 'saving', $y, $m);
+                $fixed = app(RecurringExpenseService::class)->itemsFor($family, $y, $m, kind: 'saving');
+                $extra = PlanItem::where('family_id', $family->id)->where('kind', 'saving')
+                    ->whereDate('period', RecurringExpense::periodKey($y, $m))->orderBy('id')->get(['id', 'name', 'amount', 'asset_id']);
+                if ($current) {
+                    [$fixed, $extra] = $this->savingLeft($family, $y, $m, $fixed, $extra);
+                }
+                $savingFixed = round((float) $fixed->sum('amount'), 2);
+                $savingItems = round((float) $extra->sum('amount'), 2);
                 $saving = round($savingFixed + $savingItems, 2);
                 $computed = round($opening + $saving, 2);
+
+                $rows = collect($openItems)->map(fn ($r) => ['name' => $r['name'], 'opening' => $r['value'], 'add' => 0.0])->all();
+                $add = function (string $key, string $name, float $amount) use (&$rows) {
+                    $rows[$key] ??= ['name' => $name, 'opening' => 0.0, 'add' => 0.0];
+                    $rows[$key]['add'] += $amount;
+                };
+                foreach ($fixed as $f) {
+                    $f['asset_id'] ? $add('a'.$f['asset_id'], $assetNames[$f['asset_id']] ?? $f['name'], (float) $f['amount'])
+                        : $add('f'.$f['id'], $f['name'], (float) $f['amount']);
+                }
+                foreach ($extra as $e) {
+                    $e->asset_id ? $add('a'.$e->asset_id, $assetNames[$e->asset_id] ?? $e->name, (float) $e->amount)
+                        : $add('p'.$e->id, $e->name, (float) $e->amount);
+                }
+                if ($input !== null && abs($input - $computed) >= 0.01) {
+                    $add('manual', 'Điều chỉnh (sửa tay)', $input - $computed);
+                }
+                $items = collect($rows)->map(fn ($r, $key) => [
+                    'key' => $key, 'name' => $r['name'], 'opening' => round($r['opening'], 2),
+                    'add' => round($r['add'], 2), 'value' => round($r['opening'] + $r['add'], 2),
+                ])->filter(fn ($r) => $r['value'] != 0 || $r['opening'] != 0 || $r['add'] != 0)->values()->all();
+
                 $this->accumulationPlanCache[$cacheKey] = [
                     'planned' => $input ?? $computed,
                     'computed' => $computed,
@@ -225,14 +273,50 @@ class ReportService
                     'saving_planned' => $saving,
                     'saving_fixed_planned' => $savingFixed,
                     'saving_items_planned' => $savingItems,
+                    'items' => $items,
                 ];
             }
             $result = $this->accumulationPlanCache[$cacheKey];
             $opening = $result['planned'];
+            $openItems = collect($result['items'])->mapWithKeys(fn ($r) => [$r['key'] => ['name' => $r['name'], 'value' => $r['value']]])->all();
             $source = $result['planned_input'] !== null ? 'planned_input' : 'planned';
         }
 
         return $result;
+    }
+
+    /**
+     * Phần kế hoạch tích lũy chưa gửi của tháng hiện tại (đã gửi thì đã nằm trong thực tế):
+     *  - khoản cố định: đã tích → 0; chưa: KH − TT (TT vượt KH → TT);
+     *  - kế hoạch thêm: gửi thêm trừ dần số đã gửi lẻ cùng tài sản; rút/giảm giữ nguyên.
+     */
+    private function savingLeft(Family $family, int $y, int $m, $fixed, $extra): array
+    {
+        $status = collect(app(RecurringExpenseService::class)->forPeriod($family, $y, $m, 'saving')['items'])->keyBy('id');
+        $fixed = $fixed->map(function ($i) use ($status) {
+            $st = $status[$i['id']] ?? null;
+            $planned = (float) $i['amount'];
+            $actual = (float) ($st['actual'] ?? 0);
+            $i['amount'] = ($st['paid'] ?? false) ? 0.0 : round($planned >= $actual ? $planned - $actual : $actual, 2);
+
+            return $i;
+        });
+        [$start, $end] = $family->periodRange($y, $m);
+        $loose = AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
+            ->whereNull('recurring_expense_id')->whereBetween('contribution_date', [$start->toDateString(), $end->toDateString()])
+            ->get()->groupBy('asset_id')->map(fn ($g) => (float) $g->sum('amount'))->all();
+        $extra = $extra->map(function ($p) use (&$loose) {
+            $p = clone $p;
+            if ($p->amount > 0 && $p->asset_id) {
+                $used = min((float) $p->amount, $loose[$p->asset_id] ?? 0);
+                $loose[$p->asset_id] = ($loose[$p->asset_id] ?? 0) - $used;
+                $p->amount = round((float) $p->amount - $used, 2);
+            }
+
+            return $p;
+        });
+
+        return [$fixed, $extra];
     }
 
     /**

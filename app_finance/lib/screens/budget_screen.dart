@@ -1258,7 +1258,7 @@ class _SavingTab extends StatelessWidget {
           padding: const EdgeInsets.only(top: 8, bottom: 96),
           children: [
             _AccumulationCard(all[1], color: _color),
-            _AccumulationBreakdown(acc: all[1], fixed: data, items: all[2], color: _color),
+            _AccumulationBreakdown(acc: all[1], color: _color),
             _SavingPlanItems(all[2], acc: all[1], color: _color),
             RecurringChecklist(data),
             if (items.isNotEmpty)
@@ -1277,44 +1277,26 @@ class _SavingTab extends StatelessWidget {
   }
 }
 
-/// Tổng kế hoạch lũy kế tách từng khoản: thực tế tháng trước theo tài sản + từng khoản gửi cố định ± từng kế hoạch thêm.
+/// Nhãn số đầu kỳ của kế hoạch tích lũy: tháng hiện tại = thực tế hiện tại (kế hoạch chỉ còn phần chưa gửi).
+String openingLabel(dynamic acc) => switch (acc['opening_source']) {
+  'actual_now' => 'Thực tế hiện tại',
+  'actual' => 'Thực tế tháng trước',
+  _ => 'Kế hoạch tháng trước',
+};
+
+/// Tổng kế hoạch tích lũy tách theo từng khoản (tài sản), số liệu tính sẵn ở server (accumulation.items).
 class _AccumulationBreakdown extends StatelessWidget {
-  const _AccumulationBreakdown({required this.acc, required this.fixed, required this.items, required this.color});
+  const _AccumulationBreakdown({required this.acc, required this.color});
 
   final dynamic acc;
-  final dynamic fixed;
-  final dynamic items;
   final Color color;
 
   @override
   Widget build(BuildContext context) {
-    // Mỗi khoản (theo tài sản) = đầu tháng (thực tế tháng trước) + gửi cố định ± kế hoạch thêm của tháng.
-    final rows = <String, ({String name, double opening, double add})>{};
-    void put(String key, String name, {double opening = 0, double add = 0}) {
-      final r = rows[key];
-      rows[key] = (name: r?.name ?? name, opening: (r?.opening ?? 0) + opening, add: (r?.add ?? 0) + add);
-    }
-
-    var split = 0.0;
-    for (final a in List.from(acc['opening_items'] ?? [])) {
-      put('a${a['id']}', a['name'], opening: toNum(a['value']));
-      split += toNum(a['value']);
-    }
-    // Đầu tháng không tách được theo tài sản (vd nhập tay thực tế) → một dòng riêng.
-    final rest = toNum(acc['opening_planned']) - split;
-    if (rest.abs() >= 1) {
-      put('opening', acc['opening_source'] == 'actual' ? 'Thực tế tháng trước' : 'Kế hoạch tháng trước', opening: rest);
-    }
-    for (final r in List.from(fixed['items'] ?? []).where((r) => r['is_skipped'] != true)) {
-      r['asset_id'] != null
-          ? put('a${r['asset_id']}', r['asset']?['name'] ?? r['name'], add: toNum(r['amount']))
-          : put('f${r['id']}', r['name'], add: toNum(r['amount']));
-    }
-    for (final i in List.from(items['items'] ?? [])) {
-      i['asset_id'] != null
-          ? put('a${i['asset_id']}', i['asset']?['name'] ?? i['name'], add: toNum(i['amount']))
-          : put('p${i['id']}', i['name'], add: toNum(i['amount']));
-    }
+    // Mỗi khoản (theo tài sản): tháng hiện tại = thực tế tháng trước + kế hoạch tháng này;
+    // tháng sau = kế hoạch lũy kế tháng trước + kế hoạch tháng này.
+    final rows = List.from(acc['items'] ?? []);
+    final from = openingLabel(acc);
     String m(dynamic v) => money(v, symbol: false);
     return PlanSection(
       title: 'Tổng kế hoạch tích lũy',
@@ -1322,19 +1304,17 @@ class _AccumulationBreakdown extends StatelessWidget {
       color: color,
       empty: 'Chưa có khoản tích lũy.',
       children: [
-        for (final r in rows.values)
+        for (final r in rows)
           PlanLine(
-            r.name,
-            m(r.opening + r.add),
-            hint: r.add == 0 ? null : 'Đầu tháng ${m(r.opening)} ${_SavingPlanItems._signed(r.add)}',
+            r['name'],
+            m(r['value']),
+            hint: toNum(r['add']) == 0
+                ? null
+                : '$from ${m(r['opening'])} '
+                      '${_SavingPlanItems._signed(r['add'])}',
           ),
         if (rows.isNotEmpty)
-          PlanLine(
-            'Tổng kế hoạch tích lũy đến hiện tại',
-            m(acc['computed'] ?? acc['planned']),
-            bold: true,
-            color: color,
-          ),
+          PlanLine('Tổng kế hoạch tích lũy đến hiện tại', m(acc['planned']), bold: true, color: color),
       ],
     );
   }
@@ -1370,12 +1350,16 @@ class _SavingPlanItems extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
         child: Column(
           children: [
+            PlanLine(openingLabel(acc), money(acc['opening_planned'], symbol: false)),
+            // Tháng hiện tại: chỉ phần chưa gửi (đã gửi nằm trong thực tế hiện tại).
             PlanLine(
-              acc['opening_source'] == 'actual' ? 'Thực tế tháng trước' : 'Kế hoạch tháng trước',
-              money(acc['opening_planned'], symbol: false),
+              acc['opening_source'] == 'actual_now' ? '+ Gửi cố định chưa gửi' : '+ Gửi tích lũy cố định',
+              money(acc['saving_fixed_planned'] ?? 0, symbol: false),
             ),
-            PlanLine('+ Gửi tích lũy cố định', money(acc['saving_fixed_planned'] ?? 0, symbol: false)),
-            PlanLine('± Kế hoạch thêm tháng này', _signed(data['total'])),
+            PlanLine(
+              acc['opening_source'] == 'actual_now' ? '± Kế hoạch thêm chưa gửi' : '± Kế hoạch thêm tháng này',
+              _signed(acc['saving_items_planned'] ?? data['total']),
+            ),
             const Divider(height: 12),
             PlanLine('Tổng lũy kế', money(acc['computed'] ?? acc['planned'], symbol: false), bold: true),
             if (acc['planned_input'] != null)
@@ -1581,7 +1565,7 @@ class _AccumulationCard extends StatelessWidget {
     color: color,
     mode: 'income',
     hint:
-        'Tích lũy cuối tháng (lũy kế). Kế hoạch = đầu tháng ${moneyShort(a['opening_planned'])} '
+        'Tích lũy cuối tháng (lũy kế). Kế hoạch = ${openingLabel(a).toLowerCase()} ${moneyShort(a['opening_planned'])} '
         '+ gửi tích lũy cố định ${moneyShort(a['saving_fixed_planned'] ?? a['saving_planned'])} '
         '± kế hoạch tích lũy thêm ${moneyShort(a['saving_items_planned'] ?? 0)}. '
         'Thực tế = tổng giá trị tài sản tích lũy (đầu tháng ${moneyShort(a['opening_actual'])}, '
