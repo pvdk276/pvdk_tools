@@ -415,7 +415,7 @@ class _ObligationTab extends StatelessWidget {
               hint: _card
                   ? 'Kế hoạch = kế hoạch thẻ cố định (nút +); thẻ chưa có kế hoạch thì tự tính = chi tiêu của kỳ sao kê '
                         'đến hạn trong tháng + khoản chi cố định trả bằng thẻ chưa chi. Thực tế = số sao kê (chi tiêu đã quẹt). '
-                        'Chi bằng thẻ đã tính vào Chi (Còn lại thực tế) theo tháng tài chính của khoản chi; trả thẻ không trừ thêm.'
+                        'Chi bằng thẻ không trừ Còn lại lúc chi; tích "Đã thanh toán" thẻ mới trừ Còn lại và tài khoản.'
                   : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ. Tích "Đã thanh toán" ghi trả kỳ vay (lãi, phí tính vào Chi). '
                         'Menu ⋮ của từng kỳ: lập kế hoạch trả trước thêm (xem lịch dự kiến trước khi áp dụng) hoặc xem lịch trả.',
             ),
@@ -1195,8 +1195,9 @@ class _RemainingTab extends StatelessWidget {
               color: cs.primary,
               mode: 'income',
               hint:
-                  'Cùng một công thức cho kế hoạch và thực tế: đầu tháng + thu − chi − trả vay − gửi tích lũy. '
-                  'Chi bằng thẻ tính vào chi theo tháng tài chính của khoản chi, nên thanh toán thẻ không trừ thêm.',
+                  'Cùng một công thức cho kế hoạch và thực tế: đầu tháng + thu − chi − thẻ − trả vay − gửi tích lũy. '
+                  'Chi bằng thẻ không trừ lúc chi, chỉ trừ khi thanh toán sao kê thẻ. '
+                  'Thực tế chỉ tính khoản đã nhận / đã thanh toán.',
             ),
             PlanSection(
               title: plan['planned_input'] != null ? 'Kế hoạch (sửa tay)' : 'Kế hoạch (tự tính)',
@@ -1225,16 +1226,11 @@ class _RemainingTab extends StatelessWidget {
                   m(plan['expense_planned']),
                   color: AppColors.expense,
                   hint: toNum(plan['expense_by_card']) > 0
-                      ? 'Gồm ${moneyShort(plan['expense_by_card'])} chi bằng thẻ'
+                      ? 'Không gồm ${moneyShort(plan['expense_by_card'])} chi bằng thẻ'
                       : null,
                 ),
                 if (toNum(plan['card_planned']) > 0)
-                  PlanLine(
-                    '− Chi tiêu thẻ',
-                    m(plan['card_planned']),
-                    color: AppColors.expense,
-                    hint: 'Kế hoạch loại "Thẻ"',
-                  ),
+                  PlanLine('− Thẻ', m(plan['card_planned']), color: AppColors.expense, hint: 'Kế hoạch thanh toán thẻ'),
                 if (toNum(plan['loan_planned']) > 0)
                   PlanLine('− Trả vay', m(plan['loan_planned']), color: AppColors.expense, hint: 'Gốc + lãi'),
                 if (toNum(plan['saving_planned']) != 0)
@@ -1266,9 +1262,16 @@ class _RemainingTab extends StatelessWidget {
                   hint: act['opening_source'] == 'actual' ? 'Theo thực tế tháng trước' : 'Chưa có dữ liệu tháng trước',
                 ),
                 PlanLine('+ Thu', m(act['income']), color: AppColors.income),
-                PlanLine('− Chi', m(act['expense']), color: AppColors.expense, hint: 'Đã thanh toán, gồm lãi/phí vay'),
-                if (toNum(act['loan_principal']) > 0)
-                  PlanLine('− Trả gốc vay', m(act['loan_principal']), color: AppColors.expense),
+                PlanLine(
+                  '− Chi',
+                  m(act['expense']),
+                  color: AppColors.expense,
+                  hint: 'Đã thanh toán, không gồm chi bằng thẻ',
+                ),
+                if (toNum(act['card']) > 0)
+                  PlanLine('− Thẻ', m(act['card']), color: AppColors.expense, hint: 'Đã thanh toán sao kê'),
+                if (toNum(act['loan']) > 0)
+                  PlanLine('− Trả vay', m(act['loan']), color: AppColors.expense, hint: 'Gốc + lãi + phí đã trả'),
                 if (toNum(act['saving']) != 0) PlanLine('− Gửi tích lũy', m(act['saving']), color: AppColors.expense),
                 PlanLine(
                   '= Còn lại thực tế',

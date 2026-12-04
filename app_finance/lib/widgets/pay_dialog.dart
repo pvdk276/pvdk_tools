@@ -8,12 +8,12 @@ import '../screens/planning_screens.dart';
 import '../state/app_state.dart';
 import 'common.dart';
 
-/// Mục 18.1 – khoản chi nhập vào chỉ được lưu; tích "Đã thanh toán" mới tính là thực tế đã chi.
+/// Mục 18.1 – khoản chi nhập vào chỉ là ghi nhận; tích "Đã thanh toán" mới tính là đã chi.
 ///
-/// Hộp thoại xác nhận: "Trừ số tiền này trực tiếp vào số tiền còn lại thực tế?"
-///  - Đồng ý → đánh dấu đã thanh toán, trừ Còn lại thực tế; trừ số dư tài khoản / ghi nợ thẻ nếu bật.
-///  - Hủy → không thay đổi.
-/// Trả về lựa chọn trừ tài khoản, hoặc null nếu hủy.
+/// Tích "Đã thanh toán" luôn trừ vào ví (nếu có) và tính vào Chi, Còn lại thực tế.
+/// [recordOption] (tích khoản cố định chưa có số): cho chọn "Chỉ ghi nhận số thực tế" — lưu số tiền,
+/// chưa thanh toán, chưa trừ ví; sau này tích "Đã thanh toán" mới trừ.
+/// Trả về true = thanh toán, false = chỉ ghi nhận, null = hủy.
 Future<bool?> askPaid(
   BuildContext context, {
   required String title,
@@ -21,63 +21,84 @@ Future<bool?> askPaid(
   String? amount,
   String? source,
   bool isCard = false,
+  bool recordOption = false,
   List<Widget> Function(StateSetter set)? fields,
 }) async {
-  var deductAccount = true;
+  var pay = true;
   final key = GlobalKey<FormState>();
+  final wallet = source != null && source.isNotEmpty ? source : null;
+  final canRecord = recordOption && !isCard;
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (c, set) => AlertDialog(
-        icon: IconBubble(categoryIcon(category), color: colorFor(category), size: 48),
-        title: Text('Đã thanh toán: $title'),
-        content: Form(
-          key: key,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+      builder: (c, set) {
+        final cs = Theme.of(c).colorScheme;
+        Widget option(bool value, IconData icon, String label, String detail) => Card(
+          margin: const EdgeInsets.only(top: 8),
+          color: pay == value ? cs.primaryContainer : cs.surfaceContainerHighest,
+          child: ListTile(
+            dense: true,
+            leading: Icon(
+              pay == value ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+              color: pay == value ? cs.primary : cs.outline,
+            ),
+            title: Row(
               children: [
-                if (amount != null)
-                  Text(
-                    amount,
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.expense),
-                  ),
-                ...?fields?.call(set),
-                const SizedBox(height: 10),
-                if (isCard)
-                  InfoNote(
-                    'Đã ghi nợ thẻ${source != null && source.isNotEmpty ? ' $source' : ''} khi lưu khoản chi. '
-                    'Đã tính vào Chi (Còn lại thực tế) của tháng tài chính.',
-                  )
-                else
-                  const Text(
-                    'Đánh dấu đã thanh toán? Số tiền sẽ tính vào Chi và Còn lại thực tế.',
-                    textAlign: TextAlign.center,
-                  ),
-                if (source != null && source.isNotEmpty && !isCard)
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: Icon(isCard ? Icons.credit_card_rounded : Icons.account_balance_wallet_rounded),
-                    title: Text(isCard ? 'Ghi nợ thẻ' : 'Trừ số dư tài khoản'),
-                    subtitle: Text(source),
-                    value: deductAccount,
-                    onChanged: (v) => set(() => deductAccount = v),
-                  ),
+                Icon(icon, size: 18),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
               ],
             ),
+            subtitle: Text(detail),
+            onTap: () => set(() => pay = value),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-          FilledButton(
-            onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
-            child: const Text('Đồng ý'),
+        );
+        return AlertDialog(
+          icon: IconBubble(categoryIcon(category), color: colorFor(category), size: 48),
+          title: Text(canRecord ? title : 'Đã thanh toán: $title'),
+          content: Form(
+            key: key,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (amount != null)
+                    Text(
+                      amount,
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.expense),
+                    ),
+                  ...?fields?.call(set),
+                  const SizedBox(height: 6),
+                  if (isCard)
+                    InfoNote('Đã ghi nợ thẻ${wallet != null ? ' $wallet' : ''}. Trừ Còn lại khi trả sao kê.')
+                  else if (canRecord) ...[
+                    option(
+                      true,
+                      Icons.check_circle_rounded,
+                      'Đã thanh toán',
+                      wallet != null ? 'Trừ $wallet' : 'Trừ Còn lại',
+                    ),
+                    option(false, Icons.edit_note_rounded, 'Chỉ ghi nhận', 'Chưa trừ, tích sau'),
+                  ] else
+                    Text(wallet != null ? 'Trừ $wallet' : 'Trừ Còn lại', textAlign: TextAlign.center),
+                ],
+              ),
+            ),
           ),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+            FilledButton(
+              onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+              child: Text(canRecord && !pay ? 'Ghi nhận' : 'Đã thanh toán'),
+            ),
+          ],
+        );
+      },
     ),
   );
-  return ok == true ? deductAccount : null;
+  return ok == true ? pay : null;
 }
 
 /// Tích được: khoản chi đã lưu (không nháp, không hủy); khoản thu thuộc khoản cố định (ghi nhận → tích "Đã nhận").
@@ -153,11 +174,7 @@ Future<void> togglePaid(BuildContext context, dynamic tx, {VoidCallback? done}) 
     isCard: tx['payment_method'] == 'credit_card',
   );
   if (deduct == null || !context.mounted) return;
-  await runAction(
-    context,
-    () => s.api.post(s.api.f('transactions/$id/pay'), {'deduct_account': deduct}),
-    success: 'Đã thanh toán',
-  );
+  await runAction(context, () => s.api.post(s.api.f('transactions/$id/pay')), success: 'Đã thanh toán');
   done?.call();
 }
 

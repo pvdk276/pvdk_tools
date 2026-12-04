@@ -81,7 +81,8 @@ class TransactionService
                 $this->syncCardCharge($tx);
                 $deductAccount = true;
             } else {
-                $deductAccount = $deductAccount && $tx->financial_account_id;
+                // Tích "Đã thanh toán" luôn trừ ví (nếu có). "Chưa trừ" chỉ có lúc ghi nhận: khi đó khoản chi chưa thanh toán.
+                $deductAccount = (bool) $tx->financial_account_id;
                 if ($deductAccount) {
                     $this->post($tx);
                 }

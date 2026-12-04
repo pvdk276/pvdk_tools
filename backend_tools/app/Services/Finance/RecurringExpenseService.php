@@ -424,11 +424,18 @@ class RecurringExpenseService
         if (in_array($item->kind, self::TARGET_KINDS, true)) {
             return $this->payTarget($family, $item, $eff, $key, $year, $month, $data);
         }
-        $deductAccount = (bool) ($data['deduct_account'] ?? true);
+        $deductAccount = true; // tích "Đã thanh toán" luôn trừ ví
         $deductRemaining = (bool) ($data['deduct_remaining'] ?? true);
+        // "Chỉ ghi nhận số thực tế" (record_only, hoặc deduct_account = false ở bản app cũ): lưu số thực tế,
+        // chưa thanh toán, chưa trừ ví; tích "Đã thanh toán" sau mới trừ.
+        $recordOnly = (bool) ($data['record_only'] ?? ! ($data['deduct_account'] ?? true));
         $this->assertNotChecked($item, $key, 'Tháng này đã tích thanh toán khoản chi này.');
         $all = $item->transactions()->whereDate('recurring_period', $key)->where('status', '!=', 'cancelled')->orderBy('id')->get();
         $pending = $all->whereNull('paid_at')->values();
+        $card = ($data['payment_method'] ?? $eff['payment_method']) === 'credit_card';
+        if ($recordOnly && ! $card && ($pending->isNotEmpty() || $all->isEmpty())) {
+            return $this->recordActual($family, $item, $eff, $key, $year, $month, $data, $pending);
+        }
 
         return DB::transaction(function () use ($family, $item, $eff, $key, $year, $month, $data, $all, $pending, $deductAccount, $deductRemaining) {
             $paid = [];
@@ -466,6 +473,43 @@ class RecurringExpenseService
             $this->check($item, $key, $paid);
 
             return end($paid) ?: $all->last();
+        });
+    }
+
+    /** Chỉ ghi nhận số thực tế của khoản chi cố định trong tháng (chưa thanh toán, chưa trừ ví / Còn lại). */
+    private function recordActual(Family $family, RecurringExpense $item, array $eff, string $key, int $year, int $month,
+        array $data, \Illuminate\Support\Collection $pending): mixed
+    {
+        return DB::transaction(function () use ($family, $item, $eff, $key, $year, $month, $data, $pending) {
+            if ($pending->isEmpty()) {
+                [$tx] = $this->transactions->create($family, [
+                    'kind' => 'expense',
+                    'expense_nature' => 'consumption',
+                    'category_id' => $eff['category_id'],
+                    'transaction_date' => $data['transaction_date'] ?? $this->dueDate($family, $eff['day_of_month'], $year, $month)->toDateString(),
+                    'amount' => $data['amount'] ?? $eff['amount'],
+                    'description' => $eff['name'],
+                    'payment_method' => $data['payment_method'] ?? $eff['payment_method'],
+                    'financial_account_id' => $data['financial_account_id'] ?? $eff['financial_account_id'],
+                    'credit_card_id' => $data['credit_card_id'] ?? $eff['credit_card_id'],
+                    'note' => $data['note'] ?? null,
+                    'recurring_expense_id' => $item->id,
+                    'recurring_period' => $key,
+                ]);
+
+                return $tx;
+            }
+            $tx = null;
+            foreach ($pending as $tx) {
+                if ($tx->status === 'draft') {
+                    $tx = $this->transactions->confirm($tx);
+                }
+                if ($pending->count() === 1 && isset($data['amount']) && (float) $data['amount'] !== (float) $tx->amount) {
+                    $tx = $this->transactions->update($tx, ['amount' => $data['amount']]);
+                }
+            }
+
+            return $tx;
         });
     }
 

@@ -82,8 +82,9 @@ class RemainingController extends Controller
             [$start, $end] = $family->periodRange($year, $month);
             $today = CarbonImmutable::today();
             $date = $today->betweenIncluded($start, $end) ? $today : ($today->lessThan($start) ? $start : $end);
-            // Ghi trực tiếp (không qua tài khoản tiền): chỉ điều chỉnh Còn lại, không đổi số dư tài khoản.
-            $family->transactions()->create([
+            // Ghi qua ví hoạt động đầu tiên để số dư ví luôn khớp Còn lại thực tế.
+            $account = $family->accounts()->where('status', 'active')->orderBy('id')->first();
+            $tx = $family->transactions()->create([
                 'kind' => $kind,
                 'expense_nature' => $kind === 'expense' ? 'consumption' : null,
                 'category_id' => $category->id,
@@ -91,14 +92,19 @@ class RemainingController extends Controller
                 'report_date' => $date->toDateString(),
                 'description' => 'Chênh lệch Còn lại',
                 'amount' => abs($diff),
-                'payment_method' => 'other',
+                'payment_method' => $account ? 'bank' : 'other',
+                'financial_account_id' => $account?->id,
                 'status' => 'confirmed',
                 'confirmed_at' => now(),
                 'paid_at' => $kind === 'expense' ? now() : null,
-                'paid_deduct_account' => false,
+                'paid_deduct_account' => $kind === 'expense' && $account !== null,
                 'performed_by' => auth()->id(),
                 'note' => 'Tạo khi nhập tay Còn lại thực tế',
             ]);
+            if ($account) {
+                app(\App\Services\Finance\LedgerService::class)->post(
+                    $account, $kind === 'expense' ? -abs($diff) : abs($diff), $date->toDateString(), $kind, $tx, 'Chênh lệch Còn lại');
+            }
         });
 
         // Phiên bản mới (không dùng cache của lần tính trước khi tạo giao dịch chênh lệch).

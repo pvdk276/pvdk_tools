@@ -95,6 +95,7 @@ class RecurringExpenseController extends Controller
             'credit_card_id' => 'nullable|integer',
             'note' => 'nullable|string|max:1000',
             'deduct_account' => 'nullable|boolean',
+            'record_only' => 'nullable|boolean', // chỉ ghi nhận số thực tế, chưa thanh toán
             'deduct_remaining' => 'nullable|boolean',
         ]);
 

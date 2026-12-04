@@ -70,9 +70,9 @@ class ReportService
                 'actual' => $remainingActual,
                 'difference' => round($remainingActual - $remainingPlanned, 2),
                 'opening' => $remainingPlan['opening'],
-                'scope' => 'Kế hoạch tự tính = Còn lại đầu tháng + Thu KH − Chi KH − Thẻ (loại Thẻ) − Vay − Tích lũy (KH). '
-                    .'Thực tế = Còn lại thực tế tháng trước + Thu − Chi − Trả gốc vay − Gửi tích lũy (hoặc số nhập tay). '
-                    .'Chi bằng thẻ tính vào Chi theo tháng tài chính của khoản chi',
+                'scope' => 'Còn lại = đầu tháng + Thu − Chi − Thẻ − Trả vay − Gửi tích lũy. '
+                    .'Thực tế: Thu đã nhận, Chi đã thanh toán (không gồm chi bằng thẻ), Thẻ = số đã thanh toán sao kê, '
+                    .'Trả vay = gốc + lãi + phí đã trả (hoặc số nhập tay). Kế hoạch tính tương tự theo số kế hoạch',
                 'actual_detail' => $remainingAct,
                 'reference_income_minus_expense' => round($income['income'] - $income['consumption'] - $income['financial'], 2),
             ],
@@ -133,6 +133,8 @@ class ReportService
             'consumption' => round((float) $base()->where('kind', 'expense')->where('expense_nature', 'consumption')->sum('amount'), 2),
             'financial' => round((float) $base()->where('kind', 'expense')->where('expense_nature', 'financial')->sum('amount') + $loanCosts, 2),
             'loan_costs' => round($loanCosts, 2), // lãi + phí vay (đã nằm trong financial)
+            // Chi đã thanh toán không bằng thẻ (chi bằng thẻ chỉ trừ Còn lại khi thanh toán sao kê).
+            'expense_non_card' => round((float) $base()->where('kind', 'expense')->where('payment_method', '!=', 'credit_card')->sum('amount'), 2),
             'loan_principal_paid' => round($loanPrincipal, 2),
             'card_payments' => round($cardPayments, 2),
         ];
@@ -375,13 +377,13 @@ class ReportService
 
     /**
      * Còn lại thực tế cuối tháng tài chính (lũy kế, cùng cấu trúc với Còn lại kế hoạch):
-     *   Tự tính = Còn lại thực tế tháng trước + Thu − Chi − Trả gốc vay − Gửi tích lũy.
-     *   Chi = khoản chi đã thanh toán (tiêu dùng + lãi/phí); chi bằng thẻ tính theo tháng tài chính của khoản chi,
-     *   nên thanh toán thẻ không trừ thêm.
+     *   Tự tính = Còn lại thực tế tháng trước + Thu − Chi − Thẻ − Trả vay − Gửi tích lũy.
+     *   Thu = đã nhận; Chi = khoản chi đã tích "Đã thanh toán" (có hay không trừ ví), KHÔNG gồm chi bằng thẻ;
+     *   Thẻ = số đã thanh toán sao kê; Trả vay = gốc + lãi + phí đã trả.
      *   Tháng có nhập tay (finance_periods.remaining_actual) → Còn lại thực tế = số nhập tay, tháng sau lấy làm đầu kỳ.
      *
      * @return array{actual: float, computed: float, actual_input: ?float, opening: float, opening_source: string,
-     *   income: float, expense: float, loan_principal: float, saving: float}
+     *   income: float, expense: float, card: float, loan: float, saving: float}
      */
     public function remainingActual(Family $family, int $year, int $month): array
     {
@@ -398,6 +400,7 @@ class ReportService
         // Tháng bắt đầu: tháng có dữ liệu sớm nhất (giao dịch, trả vay, gửi tích lũy, nhập tay).
         $firstDates = array_filter([
             $family->transactions()->spent()->min('report_date'),
+            $family->creditCardPayments()->where('status', 'confirmed')->min('payment_date'),
             $family->liabilityPayments()->where('status', 'confirmed')->min('payment_date'),
             AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')->min('contribution_date'),
         ]);
@@ -419,10 +422,11 @@ class ReportService
             $opening = $balance;
             [$start, $end] = $family->periodRange($y, $m);
             $ie = $this->incomeExpense($family, $start, $end);
-            $expense = round($ie['consumption'] + $ie['financial'], 2);
+            $expense = $ie['expense_non_card'];
+            $loan = round($ie['loan_principal_paid'] + $ie['loan_costs'], 2);
             $saving = round((float) AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
                 ->whereBetween('contribution_date', [$start->toDateString(), $end->toDateString()])->sum('amount'), 2);
-            $computed = round($opening + $ie['income'] - $expense - $ie['loan_principal_paid'] - $saving, 2);
+            $computed = round($opening + $ie['income'] - $expense - $ie['card_payments'] - $loan - $saving, 2);
             $input = $inputs[$k] ?? null;
             $balance = $input ?? $computed;
             $result = $this->remainingActualCache[$family->id.':'.$k] = [
@@ -433,8 +437,9 @@ class ReportService
                 // actual = Còn lại thực tế tháng trước; none = chưa có dữ liệu trước đó (bắt đầu từ 0).
                 'opening_source' => $k === $from ? 'none' : 'actual',
                 'income' => $ie['income'],
-                'expense' => $expense,
-                'loan_principal' => $ie['loan_principal_paid'],
+                'expense' => $expense, // chi đã thanh toán, không gồm chi bằng thẻ
+                'card' => $ie['card_payments'], // thanh toán sao kê thẻ
+                'loan' => $loan, // trả vay: gốc + lãi + phí
                 'saving' => $saving,
             ];
         }
@@ -447,7 +452,8 @@ class ReportService
 
     /**
      * Còn lại kế hoạch (tự tính, không nhập tay):
-     *   = Còn lại đầu tháng + Thu KH − Chi KH (trừ phần chi bằng thẻ) − Thẻ (sao kê đến hạn) − Vay (gốc + lãi) − Tích lũy.
+     *   = Còn lại đầu tháng + Thu KH − Chi KH (không gồm chi bằng thẻ) − Thẻ (KH thanh toán thẻ trong tháng)
+     *     − Vay (gốc + lãi) − Tích lũy.
      * Còn lại đầu tháng = Còn lại thực tế cuối tháng trước (tháng trước đã qua/đang diễn ra);
      * tháng trước còn ở tương lai thì lấy Còn lại kế hoạch của tháng trước (lũy kế kế hoạch).
      *
@@ -484,8 +490,10 @@ class ReportService
                 $plan = $this->budgetSummary($family, $period->id, $y, $m);
                 // Cùng cấu trúc với thực tế: chi bằng thẻ tính vào Chi (lúc chi), không trừ thêm khi thanh toán thẻ;
                 // chỉ trừ thêm kế hoạch loại "Thẻ" (chi tiêu dự kiến trên thẻ ngoài các khoản chi cố định).
-                $computed = round($opening + $plan['income'] - $plan['expense']
-                    - $plan['card_fixed'] - $plan['loan'] - $plan['saving'], 2);
+                // Chi bằng thẻ không trừ lúc chi mà trừ khi thanh toán sao kê (Thẻ = kế hoạch trả thẻ của tháng).
+                $expenseNonCard = round($plan['expense'] - $plan['expense_by_card'], 2);
+                $computed = round($opening + $plan['income'] - $expenseNonCard
+                    - $plan['card'] - $plan['loan'] - $plan['saving'], 2);
                 $input = $period->remaining_planned !== null ? round((float) $period->remaining_planned, 2) : null;
                 $this->remainingPlanCache[$cacheKey] = [
                     'planned' => $input ?? $computed,
@@ -495,9 +503,9 @@ class ReportService
                     'opening_source' => $openingSource ?? 'planned',
                     'opening' => round($opening, 2),
                     'income_planned' => $plan['income'],
-                    'expense_planned' => $plan['expense'],
+                    'expense_planned' => $expenseNonCard, // không gồm chi bằng thẻ
                     'expense_by_card' => $plan['expense_by_card'],
-                    'card_planned' => $plan['card_fixed'],
+                    'card_planned' => $plan['card'], // kế hoạch thanh toán thẻ trong tháng
                     'loan_planned' => $plan['loan'],
                     'saving_planned' => $plan['saving'],
                 ];
@@ -540,7 +548,9 @@ class ReportService
             'expense_by_card' => round($expenseByCard, 2),
             // Kế hoạch loại "Thẻ" (chi tiêu dự kiến trên thẻ, ngoài các khoản chi cố định).
             'card_fixed' => round($recurring['card'] ?? 0, 2),
-            // Tiền ra khỏi tài khoản: vay = gốc + lãi các kỳ đến hạn; tích lũy = gửi tích lũy cố định.
+            // Tiền ra khỏi tài khoản: thẻ = kế hoạch thanh toán thẻ của tháng (tab Kế hoạch → Thẻ);
+            // vay = gốc + lãi các kỳ đến hạn; tích lũy = gửi tích lũy cố định.
+            'card' => $obligations->cards($family, $year, $month)['planned_total'],
             'loan' => $obligations->loans($family, $year, $month)['planned_total'],
             // Tích lũy = gửi cố định + kế hoạch lẻ của tháng (số âm = rút về, làm tăng Còn lại).
             'saving' => round(($recurring['saving'] ?? 0) + PlanItem::totalFor($family->id, 'saving', $year, $month), 2),
@@ -729,8 +739,8 @@ class ReportService
     /**
      * Timeline tóm tắt 12 tháng tài chính của một năm (màn Kế hoạch → Timeline), cùng cấu trúc với Còn lại:
      *   Còn lại = Còn lại đầu tháng + Thu − Chi − Vay − Gửi tích lũy (lũy kế).
-     *  - Kế hoạch: Chi = chi KH + kế hoạch loại Thẻ; Vay = gốc + lãi các kỳ đến hạn.
-     *  - Thực tế:  Chi = khoản chi đã thanh toán (gồm chi bằng thẻ), không gồm lãi/phí vay; Vay = gốc + lãi + phí đã trả.
+     *  - Kế hoạch: Chi = chi KH không bằng thẻ + KH thanh toán thẻ; Vay = gốc + lãi các kỳ đến hạn.
+     *  - Thực tế:  Chi = khoản chi đã thanh toán (không bằng thẻ) + số đã thanh toán thẻ; Vay = gốc + lãi + phí đã trả.
      * Tháng tương lai: thực tế = null.
      */
     public function timeline(Family $family, int $year): array
@@ -749,13 +759,14 @@ class ReportService
             $actual = null;
             if ($status !== 'future') {
                 $ie = $this->incomeExpense($family, $start, $end);
-                $remaining = $this->remainingActual($family, $year, $m)['actual'];
+                $ra = $this->remainingActual($family, $year, $m);
+                $remaining = $ra['actual'];
                 $accInput = $family->period($year, $m)->accumulation_actual;
                 $acc = $accInput !== null ? round((float) $accInput, 2) : $this->assetsValueAt($family, $end);
                 $actual = [
                     'income' => $ie['income'],
-                    'expense' => round($ie['consumption'] + $ie['financial'] - $ie['loan_costs'], 2),
-                    'loan' => round($ie['loan_principal_paid'] + $ie['loan_costs'], 2),
+                    'expense' => round($ra['expense'] + $ra['card'], 2),
+                    'loan' => $ra['loan'],
                     'remaining' => $remaining,
                     'accumulation' => $acc,
                     'total_assets' => round($remaining + $acc, 2),
@@ -770,7 +781,7 @@ class ReportService
                 'status' => $status,
                 'planned' => [
                     'income' => $plan['income'],
-                    'expense' => round($plan['expense'] + $plan['card_fixed'], 2),
+                    'expense' => round($plan['expense'] - $plan['expense_by_card'] + $plan['card'], 2),
                     'loan' => $plan['loan'],
                     'remaining' => $remainingPlanned,
                     'accumulation' => $accPlanned,

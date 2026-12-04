@@ -424,6 +424,8 @@ Future<void> toggleRecurring(BuildContext context, dynamic r, String kind) async
     category: r['category']?['name'],
     source: card ? (r['credit_card']?['card_name']) : (r['account']?['name']),
     isCard: card,
+    // Chưa có giao dịch: cho chọn chỉ ghi nhận số thực tế (chưa thanh toán).
+    recordOption: entered == null,
     fields: (set) => [
       if (entered != null) ...[
         // Mục cha: thực tế = tổng các mục con (sửa ở từng mục con).
@@ -447,9 +449,9 @@ Future<void> toggleRecurring(BuildContext context, dynamic r, String kind) async
       'month': s.monthNo,
       if (entered == null) 'amount': parseMoney(amount.text),
       'transaction_date': dateIso(date),
-      'deduct_account': deduct,
+      if (!deduct) 'record_only': true,
     }),
-    success: 'Đã thanh toán ${r['name']}',
+    success: deduct ? 'Đã thanh toán ${r['name']}' : 'Đã ghi nhận ${r['name']}',
   );
 }
 
@@ -1202,8 +1204,9 @@ Future<void> editRemainingActual(BuildContext context, dynamic d) async {
           children: [
             KV('Đầu tháng', m(d['opening'])),
             KV('+ Thu', m(d['income']), color: AppColors.income),
-            KV('− Chi', m(d['expense']), color: AppColors.expense),
-            if (toNum(d['loan_principal']) > 0) KV('− Trả gốc vay', m(d['loan_principal']), color: AppColors.expense),
+            KV('− Chi (không gồm thẻ)', m(d['expense']), color: AppColors.expense),
+            if (toNum(d['card']) > 0) KV('− Thanh toán thẻ', m(d['card']), color: AppColors.expense),
+            if (toNum(d['loan']) > 0) KV('− Trả vay', m(d['loan']), color: AppColors.expense),
             if (toNum(d['saving']) != 0) KV('− Gửi tích lũy', m(d['saving']), color: AppColors.expense),
             KV('= Tự tính', m(computed), bold: true, icon: Icons.calculate_rounded),
             const SizedBox(height: 8),
