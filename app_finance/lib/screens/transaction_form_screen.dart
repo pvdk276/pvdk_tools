@@ -68,6 +68,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   List _members = [];
   bool _busy = false;
 
+  /// Phân loại: mặc định chỉ hiện 3 hàng, bấm "Xem thêm" để mở hết.
+  bool _catsExpanded = false;
+
   List _categories = [];
   List _accounts = [];
   List _cards = [];
@@ -321,7 +324,11 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                       child: SegmentedButton<String>(
-                        style: SegmentedButton.styleFrom(selectedBackgroundColor: _color),
+                        style: SegmentedButton.styleFrom(
+                          selectedBackgroundColor: _color,
+                          selectedForegroundColor: Colors.white,
+                          visualDensity: VisualDensity.compact,
+                        ),
                         segments: [
                           for (final k in ['expense', 'income', 'transfer'])
                             ButtonSegment(
@@ -337,6 +344,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                             _kind = v.first;
                             _categoryId = null;
                             _parentId = null;
+                            _catsExpanded = false;
                           });
                           _periodChanged();
                         },
@@ -351,22 +359,16 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       ),
                     ),
                   _amountField(),
-                  if (_kind != 'transfer') _categoryGrid(),
+                  // Nguồn tiền (ví/thẻ), ngày, nội dung — mỗi mục một hàng, nằm trên phân loại.
                   _section([
                     IgnorePointer(
                       ignoring: _locked,
                       child: Opacity(
                         opacity: _locked ? .45 : 1,
-                        child: Column(children: _sourceFields()),
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        Expanded(
-                          flex: 5,
-                          child: IgnorePointer(
-                            ignoring: _locked,
-                            child: DateField(
+                        child: Column(
+                          children: [
+                            ..._sourceFields(),
+                            DateField(
                               label: 'Ngày',
                               value: _date,
                               onChanged: (d) {
@@ -374,22 +376,17 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                                 _periodChanged();
                               },
                             ),
-                          ),
+                          ],
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          flex: 6,
-                          child: TextFormField(
-                            controller: _desc,
-                            decoration: const InputDecoration(
-                              labelText: 'Nội dung',
-                              prefixIcon: Icon(Icons.notes_rounded),
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
+                    ),
+                    TextFormField(
+                      controller: _desc,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(labelText: 'Nội dung', prefixIcon: Icon(Icons.notes_rounded)),
                     ),
                   ]),
+                  if (_kind != 'transfer') _categoryGrid(),
                   if (_kind != 'transfer') _linkSection(),
                   _moreSection(),
                 ],
@@ -595,7 +592,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
 
   Widget _amountField() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
       child: IgnorePointer(
         ignoring: _locked,
         child: TextFormField(
@@ -604,12 +601,13 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           textAlign: TextAlign.center,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly, ThousandsFormatter()],
-          style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800, color: _color, letterSpacing: -1),
+          style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: _color, letterSpacing: -1),
           decoration: InputDecoration(
             hintText: '0',
             hintStyle: TextStyle(color: _color.withValues(alpha: .35)),
             suffixText: '₫',
-            suffixStyle: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: _color),
+            suffixStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: _color),
+            isDense: true,
             border: InputBorder.none,
             enabledBorder: InputBorder.none,
             focusedBorder: InputBorder.none,
@@ -620,34 +618,93 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     );
   }
 
+  /// Phân loại dạng lưới nhỏ (5 cột). Thu gọn: tối đa 3 hàng, mục đang chọn luôn hiện; bấm "Xem thêm" để mở hết.
   Widget _categoryGrid() {
+    const cols = 5;
+    const rows = 3;
     final cats = _catsForKind;
+    final cs = Theme.of(context).colorScheme;
+    final canCollapse = cats.length > cols * rows;
+    var shown = cats;
+    if (canCollapse && !_catsExpanded) {
+      shown = cats.take(cols * rows - 1).toList();
+      final sel = cats.firstWhere((c) => c['id'] == _categoryId, orElse: () => null);
+      // Mục đang chọn nằm ngoài 3 hàng đầu → vẫn hiện ở ô cuối.
+      if (sel != null && !shown.contains(sel)) shown = [...shown.take(cols * rows - 2), sel];
+    }
+    final selected = cats.firstWhere((c) => c['id'] == _categoryId, orElse: () => null);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: LayoutBuilder(
-            builder: (context, c) {
-              final w = (c.maxWidth / 4).floorToDouble();
-              return Wrap(
-                children: [
-                  for (final cat in cats)
-                    SizedBox(
-                      width: w,
-                      child: _CategoryChoice(
-                        name: cat['name'],
-                        type: _kind,
-                        selected: _categoryId == cat['id'],
-                        onTap: () => setState(() {
-                          _categoryId = cat['id'];
-                          if (_kind == 'expense' && cat['name'].toString().contains('Phí & lãi')) _nature = 'financial';
-                        }),
-                      ),
+          padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.category_rounded, size: 18, color: cs.onSurfaceVariant),
+                    const SizedBox(width: 6),
+                    const Text('Phân loại', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(width: 8),
+                    if (selected != null)
+                      Expanded(
+                        child: Text(
+                          selected['name'],
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: colorFor(selected['name']), fontWeight: FontWeight.w600),
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 4),
+              LayoutBuilder(
+                builder: (context, c) {
+                  final w = (c.maxWidth / cols).floorToDouble();
+                  return AnimatedSize(
+                    duration: const Duration(milliseconds: 180),
+                    alignment: Alignment.topCenter,
+                    child: Wrap(
+                      children: [
+                        for (final cat in shown)
+                          SizedBox(
+                            width: w,
+                            child: _CategoryChoice(
+                              name: cat['name'],
+                              type: _kind,
+                              selected: _categoryId == cat['id'],
+                              onTap: () => setState(() {
+                                _categoryId = cat['id'];
+                                if (_kind == 'expense' && cat['name'].toString().contains('Phí & lãi')) {
+                                  _nature = 'financial';
+                                }
+                              }),
+                            ),
+                          ),
+                        if (canCollapse && !_catsExpanded)
+                          SizedBox(
+                            width: w,
+                            child: _MoreChoice(
+                              label: '+${cats.length - shown.length}',
+                              onTap: () => setState(() => _catsExpanded = true),
+                            ),
+                          ),
+                      ],
                     ),
-                ],
-              );
-            },
+                  );
+                },
+              ),
+              if (canCollapse && _catsExpanded)
+                TextButton.icon(
+                  onPressed: () => setState(() => _catsExpanded = false),
+                  icon: const Icon(Icons.expand_less_rounded),
+                  label: const Text('Thu gọn'),
+                ),
+            ],
           ),
         ),
       ),
@@ -779,7 +836,7 @@ class _CategoryChoice extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
         child: Column(
           children: [
             AnimatedContainer(
@@ -792,17 +849,56 @@ class _CategoryChoice extends StatelessWidget {
               child: IconBubble(
                 categoryIcon(name, type: type),
                 color: color,
-                size: 44,
+                size: 34,
                 filled: selected,
               ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 2),
             Text(
               name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11, fontWeight: selected ? FontWeight.w700 : FontWeight.w500),
+              style: TextStyle(fontSize: 10.5, fontWeight: selected ? FontWeight.w700 : FontWeight.w500),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Ô "+N" ở cuối lưới phân loại khi thu gọn: bấm để xem tất cả.
+class _MoreChoice extends StatelessWidget {
+  const _MoreChoice({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+        child: Column(
+          children: [
+            Container(
+              width: 42, // khớp ô phân loại (icon 34 + viền)
+              height: 42,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
+              child: Text(
+                label,
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: cs.primary),
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Xem thêm',
+              style: TextStyle(fontSize: 10.5, color: cs.primary, fontWeight: FontWeight.w600),
             ),
           ],
         ),
