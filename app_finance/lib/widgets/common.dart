@@ -317,7 +317,11 @@ class MoneyField extends StatelessWidget {
     this.allowZero = false,
     this.icon,
     this.decimal = false,
+    this.validate,
   });
+
+  /// Kiểm tra thêm (sau kiểm tra bắt buộc / > 0): trả thông báo lỗi hoặc null.
+  final String? Function(double? value)? validate;
 
   final TextEditingController controller;
   final String label;
@@ -346,7 +350,7 @@ class MoneyField extends StatelessWidget {
         final n = parseMoney(v ?? '');
         if (n == null) return required ? 'Bắt buộc' : null;
         if (n == 0 && !allowZero && required) return 'Phải lớn hơn 0';
-        return null;
+        return validate?.call(n);
       },
     );
   }

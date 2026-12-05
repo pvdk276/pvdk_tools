@@ -809,6 +809,40 @@ class _ObligationTab extends StatelessWidget {
                 planned: 0,
                 children: [for (final e in extraItems) extraRow(context, e)],
               ),
+            if (!_card && List.from(data['balances'] ?? []).isNotEmpty)
+              PlanSection(
+                title: 'Gốc còn lại · lãi tháng',
+                icon: Icons.account_balance_wallet_rounded,
+                color: color,
+                actions: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: money(data['balance_total'], symbol: false),
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                          ),
+                          TextSpan(
+                            text: ' · lãi ${money(data['interest_total'], symbol: false)}',
+                            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                children: [
+                  for (final b in List.from(data['balances']))
+                    PlanLine(
+                      b['name'] ?? '',
+                      money(b['principal'], symbol: false),
+                      hint: 'Gốc còn lại cuối tháng',
+                      secondary: 'lãi ${money(b['interest'], symbol: false)}',
+                    ),
+                ],
+              ),
           ],
         );
       },
@@ -954,6 +988,9 @@ class _ObligationTab extends StatelessWidget {
     final fee = TextEditingController();
     var mode = 'reduce_payment';
     final key = GlobalKey<FormState>();
+    final closing = toNum(i['closing_principal']);
+    // Người dùng đã chọn không trả hết gốc → số trả thêm phải nhỏ hơn gốc còn lại.
+    var partialOnly = false;
     final ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -979,10 +1016,16 @@ class _ObligationTab extends StatelessWidget {
                           controller: extra,
                           label: 'Số gốc trả thêm',
                           icon: Icons.fast_forward_rounded,
+                          validate: (v) => partialOnly && v != null && v >= closing - 0.5
+                              ? 'Nhập số nhỏ hơn gốc còn lại (${money(closing)})'
+                              : null,
                         ),
                       ),
                       TextButton(
-                        onPressed: () => set(() => extra.text = moneyInput(i['closing_principal'])),
+                        onPressed: () => set(() {
+                          partialOnly = false;
+                          extra.text = moneyInput(closing);
+                        }),
                         child: const Text('Tất toán'),
                       ),
                     ],
@@ -1018,7 +1061,30 @@ class _ObligationTab extends StatelessWidget {
                     'tiền chỉ bị trừ khi tích "Đã thanh toán" ở kế hoạch.',
                   ),
                   FilledButton(
-                    onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+                    onPressed: () async {
+                      if (!key.currentState!.validate()) return;
+                      final v = parseMoney(extra.text) ?? 0;
+                      if (v >= closing - 0.5) {
+                        // Trả thêm ≥ gốc còn lại: hỏi có trả hết gốc (tất toán) không.
+                        final settle = await confirm(
+                          c,
+                          'Trả hết gốc còn lại?',
+                          'Số trả thêm ${money(v)} ≥ gốc còn lại sau kỳ ${money(closing)}. '
+                              'Đồng ý: trả ${money(closing)} và tất toán "${i['name']}" ở kỳ này — '
+                              'các tháng sau không còn kế hoạch trả khoản vay này. '
+                              'Không: nhập số nhỏ hơn gốc còn lại.',
+                          ok: 'Tất toán',
+                        );
+                        if (!c.mounted) return;
+                        if (!settle) {
+                          set(() => partialOnly = true);
+                          key.currentState!.validate();
+                          return;
+                        }
+                        extra.text = moneyInput(closing);
+                      }
+                      Navigator.pop(c, true);
+                    },
                     child: const Padding(padding: EdgeInsets.all(12), child: Text('Xem lịch trả dự kiến')),
                   ),
                 ],
@@ -1032,7 +1098,8 @@ class _ObligationTab extends StatelessWidget {
     final res = await runAction(
       context,
       () => s.api.post(s.api.f(_path(i, 'prepay-plan')), {
-        'extra_principal': parseMoney(extra.text),
+        // Tất toán: gửi đúng gốc còn lại (không làm tròn theo ô nhập).
+        'extra_principal': (parseMoney(extra.text) ?? 0) >= closing - 0.5 ? closing : parseMoney(extra.text),
         if (fee.text.isNotEmpty) 'fee_amount': parseMoney(fee.text),
         'mode': mode,
       }),

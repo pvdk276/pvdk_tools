@@ -186,9 +186,22 @@ class PlanObligationService
         [$start, $end] = $family->periodRange($year, $month);
         $key = RecurringExpense::periodKey($year, $month);
         $items = [];
+        $balances = [];
         foreach ($family->liabilities()->whereIn('status', ['active', 'paused', 'settled'])->with('appliedVersion')->get() as $loan) {
             if (! $loan->appliedVersion) {
                 continue;
+            }
+            // Gốc còn lại tính đến cuối tháng: dư nợ sau kỳ gần nhất đến hạn trước/trong tháng theo lịch;
+            // chưa tới kỳ đầu thì là dư nợ đầu kỳ đầu tiên.
+            $schedule = LiabilitySchedule::where('schedule_version_id', $loan->appliedVersion->id);
+            $last = (clone $schedule)->whereDate('due_date', '<=', $end->toDateString())->orderByDesc('due_date')->orderByDesc('period_no')->first();
+            $first = $last ? null : (clone $schedule)->orderBy('period_no')->first();
+            $balance = round((float) ($last ? $last->closing_principal : ($first?->opening_principal ?? $loan->tracking_principal)), 2);
+            if ($balance > 0 || $loan->status !== 'settled') {
+                // Lãi của tháng: lãi theo lịch các kỳ đến hạn trong tháng.
+                $interest = round((float) (clone $schedule)->whereBetween('due_date', [$start->toDateString(), $end->toDateString()])
+                    ->sum('planned_interest'), 2);
+                $balances[] = ['liability_id' => $loan->id, 'name' => $loan->name, 'principal' => $balance, 'interest' => $interest];
             }
             $rows = LiabilitySchedule::where('schedule_version_id', $loan->appliedVersion->id)
                 ->whereBetween('due_date', [$start->toDateString(), $end->toDateString()])->orderBy('period_no')->get();
@@ -221,7 +234,11 @@ class PlanObligationService
             ->map(fn ($p) => ['name' => ($p->payment_type === 'regular' ? 'Trả nợ ' : 'Trả trước ').$p->liability?->name,
                 'amount' => (float) $p->total_paid, 'transaction_date' => $p->payment_date->toDateString()]);
 
-        return $this->summary('loan', $items, $extra);
+        return $this->summary('loan', $items, $extra) + [
+            'balances' => $balances,
+            'balance_total' => round(array_sum(array_column($balances, 'principal')), 2),
+            'interest_total' => round(array_sum(array_column($balances, 'interest')), 2),
+        ];
     }
 
     private function summary(string $kind, array $items, $extra): array
