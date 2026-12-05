@@ -1015,6 +1015,9 @@ class ReportService
         [$cy, $cm] = $family->periodOf(now());
         $current = $cy * 12 + $cm;
         $months = [];
+        // Tích lũy cuối tháng trước (để tính phần tăng trong tháng).
+        $prevPlanned = $this->accumulationPlanned($family, $year - 1, 12)['planned'];
+        $prevActual = $this->accumulationActualAt($family, $year - 1, 12);
         for ($m = 1; $m <= 12; $m++) {
             $key = $year * 12 + $m;
             $status = $key < $current ? 'past' : ($key === $current ? 'current' : 'future');
@@ -1028,13 +1031,13 @@ class ReportService
                 $ie = $this->incomeExpense($family, $start, $end);
                 $ra = $this->remainingActual($family, $year, $m);
                 $remaining = $ra['actual'];
-                $accInput = $family->period($year, $m)->accumulation_actual;
-                $acc = $accInput !== null ? round((float) $accInput, 2) : $this->assetsValueAt($family, $end);
+                $acc = $this->accumulationActualAt($family, $year, $m);
                 $actual = [
                     'income' => $ie['income'],
                     'expense' => round($ra['expense'] + $ra['card'], 2),
                     'loan' => $ra['loan'],
                     'remaining' => $remaining,
+                    'saving' => round($acc - $prevActual, 2),
                     'accumulation' => $acc,
                     'total_assets' => round($remaining + $acc, 2),
                 ];
@@ -1051,11 +1054,14 @@ class ReportService
                     'expense' => round($plan['expense'] - $plan['expense_by_card'] + $plan['card'], 2),
                     'loan' => $plan['loan'],
                     'remaining' => $remainingPlanned,
+                    'saving' => round($accPlanned - $prevPlanned, 2),
                     'accumulation' => $accPlanned,
                     'total_assets' => round($remainingPlanned + $accPlanned, 2),
                 ],
                 'actual' => $actual,
             ];
+            $prevPlanned = $accPlanned;
+            $prevActual = $actual['accumulation'] ?? $prevActual;
         }
 
         // Năm có dữ liệu sớm nhất (để app biết cuộn ngược tới đâu).
@@ -1067,6 +1073,14 @@ class ReportService
             'first_year' => $first ? $family->periodOf(CarbonImmutable::parse($first))[0] : $cy,
             'months' => $months,
         ];
+    }
+
+    /** Tích lũy thực tế lũy kế cuối tháng: số nhập tay của tháng, không có thì tổng giá trị tài sản tích lũy. */
+    private function accumulationActualAt(Family $family, int $year, int $month): float
+    {
+        $input = $family->period($year, $month)->accumulation_actual;
+
+        return $input !== null ? round((float) $input, 2) : $this->assetsValueAt($family, $family->periodRange($year, $month)[1]);
     }
 
     /** Báo cáo tháng/năm: tách chi phí tiêu dùng, chi phí tài chính, trả gốc, thanh toán thẻ, dòng tiền. */

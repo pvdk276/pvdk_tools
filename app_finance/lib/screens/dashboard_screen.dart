@@ -361,51 +361,9 @@ class _PlanActualTile extends StatelessWidget {
                   color: overIsBad && a > p ? AppColors.expense : color,
                 ),
               ],
-              // Thu/Chi: cố định (hàng tháng) ở trên, phát sinh thêm ở dưới — dạng Thực tế / Kế hoạch.
-              if (data['fixed'] != null) ...[
-                const SizedBox(height: 10),
-                _split(context, Icons.repeat_rounded, 'Cố định', data['fixed']),
-                _split(context, Icons.add_circle_outline_rounded, 'Phát sinh', data['extra']),
-              ],
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _split(BuildContext context, IconData icon, String label, dynamic v) {
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Row(
-        children: [
-          Icon(icon, size: 13, color: cs.onSurfaceVariant),
-          const SizedBox(width: 4),
-          Text(label, style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-          const SizedBox(width: 6),
-          Expanded(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: moneyShort(v['actual']),
-                      style: TextStyle(fontWeight: FontWeight.w700, color: color),
-                    ),
-                    TextSpan(
-                      text: ' / ${moneyShort(v['planned'])}',
-                      style: TextStyle(color: cs.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-                style: const TextStyle(fontSize: 12),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

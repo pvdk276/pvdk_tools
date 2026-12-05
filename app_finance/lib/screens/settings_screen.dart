@@ -84,6 +84,16 @@ class SettingsScreen extends StatelessWidget {
               s.isMember ? null : () => _editStartDay(context, s),
             ),
           ]),
+          if (s.family?['role'] == 'owner')
+            _group(context, [
+              _tile(
+                Icons.delete_forever_rounded,
+                AppColors.expense,
+                'Xóa gia đình',
+                null,
+                () => _deleteFamily(context, s),
+              ),
+            ]),
           _group(context, [
             _tile(Icons.dns_rounded, cs.outline, 'Máy chủ', s.api.baseUrl, null),
             _tile(Icons.logout_rounded, AppColors.expense, 'Đăng xuất', null, () async {
@@ -123,6 +133,52 @@ class SettingsScreen extends StatelessWidget {
     ),
     onTap: onTap,
   );
+}
+
+/// Xóa gia đình (chủ hộ): nhập lại đúng tên gia đình để xác nhận.
+Future<void> _deleteFamily(BuildContext context, AppState s) async {
+  final name = (s.family?['name'] ?? '').toString();
+  final ctrl = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        icon: const Icon(Icons.warning_amber_rounded, color: AppColors.expense),
+        title: const Text('Xóa gia đình?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Toàn bộ dữ liệu của "$name" (giao dịch, kế hoạch, ví, thẻ, khoản vay, tài sản) '
+              'sẽ không còn truy cập được với mọi thành viên. Không thể hoàn tác.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              onChanged: (_) => set(() {}),
+              decoration: InputDecoration(labelText: 'Nhập "$name" để xác nhận'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.expense),
+            onPressed: ctrl.text.trim() == name.trim() ? () => Navigator.pop(c, true) : null,
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  try {
+    await s.deleteFamily(ctrl.text.trim());
+  } catch (e) {
+    if (context.mounted) showError(context, e);
+  }
 }
 
 /// Xem trước khi đổi ngày bắt đầu: tháng hiện tại giữ nguyên, tháng sau nối sang ngày mới.

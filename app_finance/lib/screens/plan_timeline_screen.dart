@@ -8,7 +8,8 @@ import '../widgets/common.dart';
 import 'transactions_screen.dart';
 import 'year_report_screen.dart';
 
-/// Timeline tóm tắt theo năm và tháng tài chính: Thu, Chi (gồm thẻ), Vay, Còn lại, Tích lũy, Tổng tài sản.
+/// Timeline tóm tắt theo năm và tháng tài chính: Thu, Chi (gồm thẻ), Vay, Còn lại, Tích lũy trong tháng,
+/// Tích lũy (lũy kế), Tổng tài sản. Tháng hiện tại viền xanh lá; tháng có ghi chú nền vàng nhạt + biểu tượng ghi chú.
 ///
 /// Cuộn mượt cho danh sách dài:
 ///  - mỗi tháng có chiều cao cố định (SliverFixedExtentList) → không phải đo từng ô, nhảy tới năm/tháng tức thì;
@@ -26,7 +27,7 @@ class PlanTimelineScreen extends StatefulWidget {
 
 class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTickerProviderStateMixin {
   static const _headerH = 52.0;
-  static const _itemH = 212.0;
+  static const _itemH = 234.0;
   static const _yearH = _headerH + 12 * _itemH;
   static const _futureYears = 3;
 
@@ -417,6 +418,9 @@ class _MonthCard extends StatelessWidget {
     final src = actual ? act : planned;
     final start = dateVn(m['start']).substring(0, 5);
     final end = dateVn(m['end']).substring(0, 5);
+    final month = DateTime(m['year'] as int, m['month'] as int);
+    final note = context.select<AppState, String?>((s) => s.noteOf(month));
+    final member = context.select<AppState, bool>((s) => s.isMember);
 
     Widget row(String label, String key, Color? color, {bool bold = false, bool lowerIsBetter = false}) {
       final v = src?[key];
@@ -463,10 +467,15 @@ class _MonthCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
       child: Card(
-        shape: isCurrent
+        color: note != null
+            ? Color.alphaBlend(noteColor.withValues(alpha: .08), Theme.of(context).cardTheme.color ?? cs.surface)
+            : null,
+        shape: isCurrent || note != null
             ? RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(20),
-                side: BorderSide(color: cs.primary, width: 1.5),
+                side: isCurrent
+                    ? const BorderSide(color: AppColors.income, width: 2)
+                    : BorderSide(color: noteColor.withValues(alpha: .5)),
               )
             : null,
         child: InkWell(
@@ -481,13 +490,44 @@ class _MonthCard extends StatelessWidget {
                     children: [
                       Text(
                         'Tháng ${m['month']}/${m['year']}',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                          color: isCurrent ? AppColors.income : null,
+                        ),
                       ),
                       const SizedBox(width: 8),
                       Text('$start – $end', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-                      const Spacer(),
+                      const SizedBox(width: 4),
+                      if (note != null || !member)
+                        InkResponse(
+                          radius: 16,
+                          onTap: () => showMonthNote(context, month),
+                          child: Tooltip(
+                            message: note ?? 'Thêm ghi chú tháng',
+                            child: Padding(
+                              padding: const EdgeInsets.all(3),
+                              child: Icon(
+                                note != null ? Icons.sticky_note_2_rounded : Icons.sticky_note_2_outlined,
+                                size: 17,
+                                color: note != null ? noteColor : cs.outlineVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (note != null)
+                        Expanded(
+                          child: Text(
+                            note,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11.5, color: noteColor, fontWeight: FontWeight.w600),
+                          ),
+                        )
+                      else
+                        const Spacer(),
                       if (isCurrent)
-                        _Badge('Hiện tại', cs.primary)
+                        _Badge('Hiện tại', AppColors.income)
                       else if (noActual)
                         _Badge('Chưa diễn ra', cs.outline),
                     ],
@@ -499,6 +539,7 @@ class _MonthCard extends StatelessWidget {
                 row('Vay', 'loan', _loanColor, lowerIsBetter: true),
                 const Padding(padding: EdgeInsets.symmetric(vertical: 4), child: Divider()),
                 row('Còn lại', 'remaining', cs.primary),
+                row('Tích lũy trong tháng', 'saving', AppColors.warning.withValues(alpha: .55)),
                 row('Tích lũy', 'accumulation', AppColors.warning),
                 row('Tổng tài sản', 'total_assets', cs.onSurface, bold: true),
               ],

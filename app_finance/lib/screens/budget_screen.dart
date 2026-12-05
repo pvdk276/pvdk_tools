@@ -540,12 +540,7 @@ Widget planItemRow(BuildContext context, dynamic i, String type) {
                   i['name'] ?? '',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                    decoration: paid ? TextDecoration.lineThrough : null,
-                    color: paid ? cs.onSurfaceVariant : null,
-                  ),
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                 ),
                 const SizedBox(height: 2),
                 planMeta(context, [
@@ -558,18 +553,28 @@ Widget planItemRow(BuildContext context, dynamic i, String type) {
             ),
           ),
           const SizedBox(width: 8),
-          PlanActualAmounts(
-            planned: i['amount'],
-            actual: i['entered'] == true ? i['actual'] : null,
-            done: paid,
-            expense: !income,
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => editPlanAmounts(context, i, kind: type, recurring: false),
+            child: PlanActualAmounts(
+              planned: i['amount'],
+              actual: i['entered'] == true ? i['actual'] : null,
+              done: paid,
+              expense: !income,
+            ),
           ),
           PopupMenuButton<String>(
             tooltip: 'Tuỳ chọn',
             icon: Icon(Icons.more_vert_rounded, size: 20, color: cs.onSurfaceVariant),
             padding: EdgeInsets.zero,
-            onSelected: (_) => showPlanItemForm(context, type, existing: i),
+            onSelected: (v) => v == 'amounts'
+                ? editPlanAmounts(context, i, kind: type, recurring: false)
+                : showPlanItemForm(context, type, existing: i),
             itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'amounts',
+                child: ListTile(leading: Icon(Icons.payments_rounded), title: Text('Sửa kế hoạch / thực tế')),
+              ),
               PopupMenuItem(
                 value: 'edit',
                 child: ListTile(leading: Icon(Icons.edit_rounded), title: Text('Sửa / xóa')),
@@ -833,12 +838,7 @@ class _ObligationTab extends StatelessWidget {
                     _card ? i['name'] : '${i['name']} · kỳ ${i['period_no']}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
-                      decoration: paid ? TextDecoration.lineThrough : null,
-                      color: paid ? cs.onSurfaceVariant : null,
-                    ),
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                   ),
                   const SizedBox(height: 2),
                   planMeta(context, [

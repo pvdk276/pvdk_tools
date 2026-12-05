@@ -423,7 +423,7 @@ class _YearReportScreenState extends State<YearReportScreen> {
       },
       child: Container(
         decoration: current
-            ? BoxDecoration(color: cs.primaryContainer.withValues(alpha: .5), borderRadius: BorderRadius.circular(8))
+            ? BoxDecoration(color: AppColors.income.withValues(alpha: .14), borderRadius: BorderRadius.circular(8))
             : null,
         child: _cells(
           context,
@@ -431,7 +431,7 @@ class _YearReportScreenState extends State<YearReportScreen> {
             'T${r['month']}',
             style: TextStyle(
               fontWeight: current ? FontWeight.w800 : FontWeight.w600,
-              color: status == 'future' ? cs.outline : null,
+              color: current ? AppColors.income : (status == 'future' ? cs.outline : null),
             ),
           ),
           r[_metric.key],

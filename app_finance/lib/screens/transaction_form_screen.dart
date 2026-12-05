@@ -47,6 +47,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   final _ref = TextEditingController();
   final _note = TextEditingController();
 
+  /// Chi tiết ghi chú tự do (tên, số tiền có thể âm): chỉ để ghi chú, không ảnh hưởng số tiền giao dịch.
+  final List<(TextEditingController, TextEditingController)> _details = [];
+
   late String _kind;
   String _nature = 'consumption';
   String _method = 'cash';
@@ -118,6 +121,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _performerId = e['performed_by'];
       _parentId = e['recurring_expense_id'];
       _planItemId = e['plan_item_id'];
+      for (final d in List.from(e['details'] ?? [])) {
+        _addDetail(d['name']?.toString() ?? '', d['amount']);
+      }
     }
     if (e == null && widget.initialDate != null) _date = widget.initialDate!;
     final p = widget.initialParent;
@@ -245,6 +251,20 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     if (_loaded) _loadParents();
   }
 
+  void _addDetail([String name = '', dynamic amount]) {
+    final a = amount == null ? '' : '${toNum(amount) < 0 ? '-' : ''}${moneyInput(toNum(amount).abs())}';
+    _details.add((TextEditingController(text: name), TextEditingController(text: a)));
+  }
+
+  double get _detailsTotal => _details.fold<double>(0, (t, d) => t + (parseMoney(d.$2.text) ?? 0));
+
+  /// Dòng chi tiết có nội dung (bỏ dòng trống) để gửi lên máy chủ.
+  List<Map<String, dynamic>> get _detailsBody => [
+    for (final (name, amount) in _details)
+      if (name.text.trim().isNotEmpty || parseMoney(amount.text) != null)
+        {'name': name.text.trim().isEmpty ? null : name.text.trim(), 'amount': parseMoney(amount.text) ?? 0},
+  ];
+
   List get _catsForKind => _categories.where((c) => c['type'] == _kind).toList();
 
   Future<void> _save() async {
@@ -262,6 +282,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(),
       'reference_no': _ref.text.trim().isEmpty ? null : _ref.text.trim(),
       'note': _note.text.trim().isEmpty ? null : _note.text.trim(),
+      'details': _detailsBody.isEmpty ? null : _detailsBody,
       'category_id': _kind == 'transfer' ? null : _categoryId,
       if (_kind == 'expense') 'expense_nature': _nature,
       if (_kind == 'expense') 'payment_method': _method,
@@ -462,7 +483,92 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     return _section(rows);
   }
 
-  /// Thêm: khoản chi có chi tiết, mã GD, ghi chú (thu gọn mặc định).
+  /// Chi tiết ghi chú: các dòng tên + số tiền (được nhập số âm), tự tính tổng. Không ảnh hưởng số tiền giao dịch.
+  List<Widget> _detailRows() {
+    final cs = Theme.of(context).colorScheme;
+    final total = _detailsTotal;
+    return [
+      Padding(
+        padding: const EdgeInsets.only(top: 16, bottom: 4),
+        child: Row(
+          children: [
+            Icon(Icons.list_alt_rounded, size: 20, color: cs.onSurfaceVariant),
+            const SizedBox(width: 10),
+            const Text('Chi tiết', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text('không ảnh hưởng số tiền', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+            ),
+          ],
+        ),
+      ),
+      for (var i = 0; i < _details.length; i++)
+        Row(
+          children: [
+            Expanded(
+              flex: 3,
+              child: TextField(
+                controller: _details[i].$1,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(labelText: 'Tên', isDense: true),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 2,
+              child: TextField(
+                controller: _details[i].$2,
+                textAlign: TextAlign.end,
+                keyboardType: const TextInputType.numberWithOptions(signed: true),
+                inputFormatters: [_SignedMoneyFormatter()],
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Số tiền', isDense: true, suffixText: '₫'),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Xóa dòng',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.close_rounded, size: 18, color: cs.outline),
+              onPressed: () => setState(() => _details.removeAt(i)),
+            ),
+          ],
+        ),
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(
+          children: [
+            TextButton.icon(
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Thêm dòng'),
+              onPressed: () => setState(_addDetail),
+            ),
+            const Spacer(),
+            if (_details.isNotEmpty)
+              Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: 'Tổng  ',
+                      style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+                    ),
+                    TextSpan(
+                      text: money(total),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                        color: total < 0 ? AppColors.expense : null,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// Thêm (⋯, thu gọn mặc định): mã GD, ghi chú, chi tiết.
   Widget _moreSection() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
@@ -470,6 +576,12 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         child: ExpansionTile(
           leading: const Icon(Icons.more_horiz_rounded),
           title: const Text('Thêm'),
+          subtitle: _details.isEmpty
+              ? null
+              : Text(
+                  'Chi tiết: ${_details.length} dòng · Tổng ${money(_detailsTotal)}',
+                  style: const TextStyle(fontSize: 12),
+                ),
           dense: true,
           shape: const Border(),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -484,6 +596,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               maxLines: 2,
               decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.sticky_note_2_outlined)),
             ),
+            ..._detailRows(),
           ],
         ),
       ),
@@ -978,6 +1091,21 @@ class _MoreChoice extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Số tiền có dấu: cho phép dấu "-" ở đầu, nhóm hàng nghìn bằng dấu chấm.
+class _SignedMoneyFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final negative = newValue.text.trimLeft().startsWith('-');
+    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    final body = digits.isEmpty ? '' : moneyInput(int.tryParse(digits) ?? 0);
+    final text = '${negative ? '-' : ''}$body';
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
     );
   }
 }

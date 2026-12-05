@@ -55,7 +55,7 @@ class ReportController extends Controller
     {
         $data = $request->validate(['year' => 'required|integer|min:2000|max:2100', 'refresh' => 'nullable|boolean']);
         $version = Cache::get(EnsureFamilyMember::versionKey($family->id), '0');
-        $key = "finance:timeline:v2:{$family->id}:{$data['year']}:{$version}";
+        $key = "finance:timeline:v4:{$family->id}:{$data['year']}:{$version}";
         if ($request->boolean('refresh')) {
             Cache::forget($key);
         }

@@ -130,7 +130,7 @@ class TransactionService
 
         if ($tx->status === 'confirmed' && ! $unpaidExpense) {
             // Giao dịch đã thực chi/thu chỉ cho sửa thông tin mô tả; thay đổi tiền/tài khoản phải hủy và tạo lại.
-            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'reference_no', 'expense_group_id', 'performed_by', 'plan_item_id']));
+            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'details', 'reference_no', 'expense_group_id', 'performed_by', 'plan_item_id']));
             if (isset($allowed['category_id'])) {
                 $this->assertCategory($tx->family, $tx->kind, $allowed['category_id']);
             }
@@ -160,7 +160,7 @@ class TransactionService
         $merged = array_merge($tx->only([
             'kind', 'expense_nature', 'category_id', 'transaction_date', 'description', 'amount', 'currency',
             'payment_method', 'financial_account_id', 'to_account_id', 'credit_card_id', 'reference_no', 'note',
-            'expense_group_id', 'recurring_expense_id', 'plan_item_id',
+            'details', 'expense_group_id', 'recurring_expense_id', 'plan_item_id',
         ]), ['recurring_period' => $tx->recurring_period?->toDateString()], $data, ['status' => $tx->status]);
         if ((array_key_exists('transaction_date', $data) || $tx->next_period) && ! array_key_exists('recurring_period', $data)) {
             // Đổi ngày, hoặc trước đây tính vào tháng sau (thẻ) → tháng của khoản cha tính lại theo ngày/kỳ sao kê mới.
@@ -190,6 +190,41 @@ class TransactionService
         });
 
         return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
+    }
+
+    /**
+     * Đổi số tiền thực tế của giao dịch thu/chi.
+     *  - Chi đã thanh toán (không phải thẻ): bỏ thanh toán → sửa số → thanh toán lại (giữ lựa chọn trừ Còn lại).
+     *  - Thu đã nhận: bỏ xác nhận → sửa số → xác nhận lại.
+     *  - Còn lại (chưa thanh toán, nháp, chi thẻ): sửa trực tiếp.
+     */
+    public function changeAmount(Transaction $tx, float $amount): Transaction
+    {
+        if ($tx->status === 'cancelled' || $tx->kind === 'transfer') {
+            throw ValidationException::withMessages(['amount' => 'Chỉ sửa được số tiền của khoản thu/chi chưa hủy.']);
+        }
+        if (abs((float) $tx->amount - $amount) < 0.005) {
+            return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
+        }
+
+        return DB::transaction(function () use ($tx, $amount) {
+            if ($tx->kind === 'expense' && $tx->status === 'confirmed' && $tx->paid_at && $tx->payment_method !== 'credit_card') {
+                $deductRemaining = $tx->paid_remaining_item_id !== null;
+                $this->unpay($tx);
+                $tx = $this->update($tx->fresh(), ['amount' => $amount]);
+
+                return $this->pay($tx->fresh(), true, $deductRemaining);
+            }
+            if ($tx->kind === 'income' && $tx->status === 'confirmed') {
+                $this->unconfirm($tx);
+                $tx = $this->update($tx->fresh(), ['amount' => $amount]);
+                $this->confirm($tx->fresh());
+
+                return $tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']);
+            }
+
+            return $this->update($tx, ['amount' => $amount]);
+        });
     }
 
     public function confirm(Transaction $tx): Transaction

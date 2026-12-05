@@ -19,6 +19,11 @@ class TransactionController extends Controller
             'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name', 'group:id,name', 'performer:id,name', 'recurringExpense:id,name', 'planItem:id,name',
         ]);
 
+        if ($request->boolean('mine')) {
+            // Chỉ giao dịch của tôi: do tôi nhập hoặc tôi là người thực hiện.
+            $me = $request->user()->id;
+            $q->where(fn ($q) => $q->where('user_id', $me)->orWhere('performed_by', $me));
+        }
         foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method', 'expense_group_id', 'performed_by', 'recurring_expense_id', 'plan_item_id'] as $f) {
             $q->when($request->query($f), fn ($q, $v) => $q->where($f, $v));
         }
@@ -97,6 +102,14 @@ class TransactionController extends Controller
         return $this->service->update($transaction, $request->validate($rules));
     }
 
+    /** Sửa số tiền thực tế (kể cả giao dịch đã thanh toán / đã nhận: hoàn lại rồi ghi lại theo số mới). */
+    public function changeAmount(Request $request, Family $family, Transaction $transaction)
+    {
+        $data = $request->validate(['amount' => 'required|numeric|gt:0|max:9999999999999999']);
+
+        return $this->service->changeAmount($transaction, (float) $data['amount']);
+    }
+
     public function confirm(Family $family, Transaction $transaction)
     {
         return $this->service->confirm($transaction);
@@ -151,6 +164,10 @@ class TransactionController extends Controller
             'reference_no' => 'nullable|string|max:100',
             'status' => 'nullable|in:draft,confirmed',
             'note' => 'nullable|string|max:1000',
+            // Chi tiết ghi chú tự do (tên, số tiền có thể âm) — không ảnh hưởng số tiền giao dịch.
+            'details' => 'nullable|array|max:200',
+            'details.*.name' => 'nullable|string|max:255',
+            'details.*.amount' => 'nullable|numeric|min:-9999999999999999|max:9999999999999999',
             'expense_group_id' => 'nullable|integer',
             'plan_item_id' => 'nullable|integer',
             'make_recurring' => 'nullable|boolean',

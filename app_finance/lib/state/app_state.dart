@@ -24,6 +24,39 @@ class AppState extends ChangeNotifier {
   /// Tăng mỗi khi dữ liệu tài chính thay đổi để các màn hình tự tải lại.
   int revision = 0;
 
+  /// Ghi chú theo tháng tài chính, khóa = năm*12 + tháng (chỉ tháng có ghi chú).
+  Map<int, String> notes = {};
+
+  String? noteOf(DateTime m) => notes[m.year * 12 + m.month];
+
+  /// Tải ghi chú các tháng của gia đình hiện tại.
+  Future<void> loadNotes() async {
+    if (api.familyId == null) return;
+    try {
+      final list = await api.get(api.f('period-notes')) as List;
+      notes = {
+        for (final n in list)
+          if ((n['note'] ?? '').toString().isNotEmpty)
+            (n['year'] as num).toInt() * 12 + (n['month'] as num).toInt(): n['note'] as String,
+      };
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Lưu ghi chú cho một tháng tài chính; rỗng = xóa ghi chú.
+  Future<void> saveNote(DateTime m, String note) async {
+    await api.put(api.f('period-notes'), {'year': m.year, 'month': m.month, 'note': note.trim()});
+    final key = m.year * 12 + m.month;
+    note.trim().isEmpty ? notes.remove(key) : notes[key] = note.trim();
+    notifyListeners();
+  }
+
+  /// Xóa gia đình hiện tại (chỉ chủ hộ). [name] phải khớp tên gia đình để xác nhận.
+  Future<void> deleteFamily(String name) async {
+    await api.delete(api.f(''), query: {'name': name});
+    await clearFamily();
+  }
+
   bool get loggedIn => api.token != null;
   bool get hasFamily => api.familyId != null;
 
@@ -116,8 +149,10 @@ class AppState extends ChangeNotifier {
     api.familyId = f['id'] as int;
     await _prefs.setInt('family_id', api.familyId!);
     month = currentPeriod;
+    notes = {};
     revision++;
     notifyListeners();
+    loadNotes();
   }
 
   /// Tải lại thông tin gia đình (sau khi mở lại app hoặc đổi thiết lập).
@@ -128,6 +163,7 @@ class AppState extends ChangeNotifier {
       if (resetMonth) month = currentPeriod;
       revision++;
       notifyListeners();
+      loadNotes();
     } catch (_) {}
   }
 
@@ -141,6 +177,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> clearFamily() async {
     family = null;
+    notes = {};
     api.familyId = null;
     await _prefs.remove('family_id');
     notifyListeners();

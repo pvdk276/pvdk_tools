@@ -55,6 +55,39 @@ class FamilyController extends Controller
         return $family->fresh()->toArray() + ['role' => $request->attributes->get('family_role'), 'me' => $request->user()->id];
     }
 
+    /** Xóa gia đình (chỉ chủ hộ): xóa mềm, dữ liệu vẫn giữ trong CSDL nhưng không ai truy cập được nữa. */
+    public function destroy(Request $request, Family $family)
+    {
+        $data = $request->validate(['name' => 'required|string']);
+        if (trim($data['name']) !== trim($family->name)) {
+            throw ValidationException::withMessages(['name' => 'Tên gia đình nhập lại không khớp.']);
+        }
+        $family->delete();
+
+        return response()->noContent();
+    }
+
+    /** Ghi chú của các tháng tài chính (chỉ tháng có ghi chú). */
+    public function notes(Family $family)
+    {
+        return $family->periods()->whereNotNull('note')->where('note', '!=', '')
+            ->orderBy('year')->orderBy('month')->get(['year', 'month', 'note']);
+    }
+
+    /** Lưu ghi chú cho một tháng tài chính; bỏ trống = xóa ghi chú. */
+    public function updateNote(Request $request, Family $family)
+    {
+        $data = $request->validate([
+            'year' => 'required|integer|min:2000|max:2100',
+            'month' => 'required|integer|min:1|max:12',
+            'note' => 'nullable|string|max:5000',
+        ]);
+        $note = trim((string) ($data['note'] ?? ''));
+        $family->period($data['year'], $data['month'])->update(['note' => $note === '' ? null : $note]);
+
+        return ['year' => $data['year'], 'month' => $data['month'], 'note' => $note === '' ? null : $note];
+    }
+
     public function addMember(Request $request, Family $family)
     {
         $data = $request->validate([

@@ -18,6 +18,7 @@ class Transaction extends FinanceModel
         'recurring_period' => 'date:Y-m-d',
         'paid_at' => 'datetime',
         'paid_deduct_account' => 'boolean',
+        'details' => 'array',
     ];
 
     protected $appends = ['next_period'];

@@ -163,7 +163,12 @@ class MonthSelector extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Container(
-        decoration: BoxDecoration(color: Theme.of(context).cardTheme.color, borderRadius: BorderRadius.circular(30)),
+        // Tháng hiện tại: viền và chữ xanh lá để dễ nhận ra.
+        decoration: BoxDecoration(
+          color: isCurrent ? AppColors.income.withValues(alpha: .12) : Theme.of(context).cardTheme.color,
+          borderRadius: BorderRadius.circular(30),
+          border: isCurrent ? Border.all(color: AppColors.income.withValues(alpha: .6)) : null,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -186,12 +191,16 @@ class MonthSelector extends StatelessWidget {
                         Icon(
                           Icons.calendar_month_rounded,
                           size: 16,
-                          color: isCurrent ? cs.primary : cs.onSurfaceVariant,
+                          color: isCurrent ? AppColors.income : cs.onSurfaceVariant,
                         ),
                         const SizedBox(width: 6),
                         Text(
                           '${s.monthNo.toString().padLeft(2, '0')}/${s.year}',
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                            color: isCurrent ? AppColors.income : null,
+                          ),
                         ),
                       ],
                     ),
@@ -204,6 +213,7 @@ class MonthSelector extends StatelessWidget {
                 ),
               ),
             ),
+            MonthNoteButton(s.month),
             IconButton(
               visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.chevron_right_rounded),
@@ -213,6 +223,87 @@ class MonthSelector extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Màu đánh dấu tháng có ghi chú.
+const noteColor = Color(0xFFD97706);
+
+/// Nút ghi chú của tháng: tô màu khi tháng có ghi chú; bấm để xem / sửa.
+class MonthNoteButton extends StatelessWidget {
+  const MonthNoteButton(this.month, {super.key, this.size = 18});
+
+  final DateTime month;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<AppState>();
+    final note = s.noteOf(month);
+    final has = note != null;
+    // Thành viên chỉ xem: tháng không có ghi chú thì ẩn nút.
+    if (!has && s.isMember) return const SizedBox(width: 4);
+    return IconButton(
+      visualDensity: VisualDensity.compact,
+      tooltip: has ? note : 'Thêm ghi chú tháng',
+      icon: Icon(
+        has ? Icons.sticky_note_2_rounded : Icons.sticky_note_2_outlined,
+        size: size,
+        color: has ? noteColor : Theme.of(context).colorScheme.outline,
+      ),
+      onPressed: () => showMonthNote(context, month),
+    );
+  }
+}
+
+/// Xem / sửa ghi chú của một tháng tài chính (thành viên chỉ xem).
+Future<void> showMonthNote(BuildContext context, DateTime month) async {
+  final s = context.read<AppState>();
+  final current = s.noteOf(month) ?? '';
+  final title = 'Ghi chú tháng ${month.month}/${month.year}';
+  if (s.isMember) {
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.sticky_note_2_rounded, color: noteColor),
+        title: Text(title),
+        content: Text(current),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng'))],
+      ),
+    );
+    return;
+  }
+  final ctrl = TextEditingController(text: current);
+  final result = await showDialog<String>(
+    context: context,
+    builder: (c) => AlertDialog(
+      icon: const Icon(Icons.sticky_note_2_rounded, color: noteColor),
+      title: Text(title),
+      content: TextField(
+        controller: ctrl,
+        autofocus: true,
+        minLines: 3,
+        maxLines: 8,
+        decoration: const InputDecoration(hintText: 'Nội dung ghi chú cho tháng này'),
+      ),
+      actions: [
+        if (current.isNotEmpty)
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+            onPressed: () => Navigator.pop(c, ''),
+            child: const Text('Xóa'),
+          ),
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+        FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('Lưu')),
+      ],
+    ),
+  );
+  if (result == null || result.trim() == current.trim() || !context.mounted) return;
+  try {
+    await s.saveNote(month, result);
+    if (context.mounted) showOk(context, result.trim().isEmpty ? 'Đã xóa ghi chú' : 'Đã lưu ghi chú');
+  } catch (e) {
+    if (context.mounted) showError(context, e);
   }
 }
 

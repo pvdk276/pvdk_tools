@@ -40,6 +40,9 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
     Route::prefix('families/{family}')->middleware(['family.member', 'member.guard'])->scopeBindings()->group(function () {
         Route::get('/', [FamilyController::class, 'show']);
         Route::put('/', [FamilyController::class, 'update'])->middleware('family.member:admin');
+        Route::delete('/', [FamilyController::class, 'destroy'])->middleware('family.member:owner');
+        Route::get('period-notes', [FamilyController::class, 'notes']);
+        Route::put('period-notes', [FamilyController::class, 'updateNote']);
         Route::post('members', [FamilyController::class, 'addMember'])->middleware('family.member:admin');
         Route::delete('members/{user}', [FamilyController::class, 'removeMember'])
             ->middleware('family.member:admin')->withoutScopedBindings();
@@ -119,6 +122,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::post('transactions/{transaction}/cancel', [TransactionController::class, 'cancel']);
         Route::post('transactions/{transaction}/pay', [TransactionController::class, 'pay']);
         Route::post('transactions/{transaction}/unpay', [TransactionController::class, 'unpay']);
+        Route::post('transactions/{transaction}/amount', [TransactionController::class, 'changeAmount']);
 
         Route::get('credit-cards', [CreditCardController::class, 'index']);
         Route::post('credit-cards', [CreditCardController::class, 'store']);

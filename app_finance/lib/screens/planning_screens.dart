@@ -242,6 +242,9 @@ class RecurringChecklist extends StatelessWidget {
   String get _kind => data['kind'] ?? 'expense';
   bool get _income => _kind == 'income';
 
+  /// Sửa nhanh KH / TT: khoản thu/chi cố định (thực tế là giao dịch thu/chi).
+  bool get _amountsEditable => _kind == 'expense' || _kind == 'income';
+
   @override
   Widget build(BuildContext context) {
     final items = List.from(data['items']);
@@ -306,8 +309,8 @@ class RecurringChecklist extends StatelessWidget {
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
                       fontSize: 14,
-                      decoration: dim ? TextDecoration.lineThrough : null,
-                      color: dim ? cs.onSurfaceVariant : null,
+                      decoration: skipped ? TextDecoration.lineThrough : null,
+                      color: skipped ? cs.onSurfaceVariant : null,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -336,11 +339,15 @@ class RecurringChecklist extends StatelessWidget {
                 style: TextStyle(color: cs.outline, decoration: TextDecoration.lineThrough),
               )
             else
-              PlanActualAmounts(
-                planned: r['amount'],
-                actual: r['entered'] == true ? r['actual'] : null,
-                done: paid,
-                expense: !_income,
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: _amountsEditable ? () => editPlanAmounts(context, r, kind: _kind, recurring: true) : null,
+                child: PlanActualAmounts(
+                  planned: r['amount'],
+                  actual: r['entered'] == true ? r['actual'] : null,
+                  done: paid,
+                  expense: !_income,
+                ),
               ),
             PopupMenuButton<String>(
               tooltip: 'Tuỳ chọn tháng này',
@@ -349,9 +356,15 @@ class RecurringChecklist extends StatelessWidget {
               onSelected: (v) => switch (v) {
                 'skip' => _setSkipped(context, r, true),
                 'restore' => _setSkipped(context, r, false),
+                'amounts' => editPlanAmounts(context, r, kind: _kind, recurring: true),
                 _ => _editMonth(context, r, data['is_past'] == true),
               },
               itemBuilder: (_) => [
+                if (!skipped && _amountsEditable)
+                  const PopupMenuItem(
+                    value: 'amounts',
+                    child: ListTile(leading: Icon(Icons.edit_rounded), title: Text('Sửa kế hoạch / thực tế')),
+                  ),
                 if (skipped)
                   const PopupMenuItem(
                     value: 'restore',
@@ -542,6 +555,120 @@ Future<void> _toggleIncome(BuildContext context, dynamic r, String kind) async {
     }),
     success: '${_doneLabel(kind)} ${r['name']}',
   );
+}
+
+/// Sửa nhanh số Kế hoạch và Thực tế của một khoản (cố định hoặc kế hoạch phát sinh thêm) trong tháng đang xem.
+///  - Kế hoạch: khoản cố định → sửa riêng tháng này; khoản phát sinh thêm → sửa số tiền của khoản.
+///  - Thực tế: đã có 1 giao dịch → đổi số tiền giao dịch (đã thanh toán/đã nhận thì hoàn lại rồi ghi lại theo số mới);
+///    chưa có → ghi nhận số thực tế (chưa thanh toán / chưa nhận); nhiều giao dịch → sửa ở từng giao dịch.
+Future<void> editPlanAmounts(BuildContext context, dynamic r, {required String kind, required bool recurring}) async {
+  final s = context.read<AppState>();
+  if (s.isMember) {
+    showError(context, 'Thành viên chỉ được xem mục này.');
+    return;
+  }
+  final income = kind == 'income';
+  final count = (r['entries_count'] ?? 0) as int;
+  final txId = count == 1 ? (r['transaction']?['id']) : null;
+  final canActual = count <= 1 && (count == 0 || txId != null);
+  final planned = TextEditingController(text: moneyInput(r['amount']));
+  final actual = TextEditingController(text: r['entered'] == true ? moneyInput(r['actual']) : '');
+  final key = GlobalKey<FormState>();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(r['name'] ?? ''),
+      content: Form(
+        key: key,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            MoneyField(controller: planned, label: 'Kế hoạch', allowZero: true, icon: Icons.flag_rounded),
+            const SizedBox(height: 8),
+            if (canActual)
+              MoneyField(
+                controller: actual,
+                label: income ? 'Thực tế (đã nhận / ghi nhận)' : 'Thực tế (đã chi / ghi nhận)',
+                required: false,
+                icon: Icons.payments_rounded,
+                helper: count == 0
+                    ? 'Chưa có giao dịch: lưu số thực tế ở trạng thái ${income ? 'chưa nhận' : 'chưa thanh toán'}.'
+                    : (r['paid'] == true
+                          ? 'Đã ${income ? 'nhận' : 'thanh toán'}: số dư ví được điều chỉnh theo số mới.'
+                          : null),
+              )
+            else
+              KV('Thực tế (tổng $count giao dịch)', money(r['actual']), icon: Icons.functions_rounded, bold: true),
+            if (!canActual) const InfoNote('Có nhiều giao dịch: sửa số tiền ở từng giao dịch trong màn Giao dịch.'),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+        FilledButton(
+          onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+          child: const Text('Lưu'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final newPlanned = parseMoney(planned.text) ?? 0;
+  final newActual = parseMoney(actual.text);
+  final planChanged = (newPlanned - toNum(r['amount'])).abs() >= 0.5;
+  final actualChanged =
+      canActual &&
+      newActual != null &&
+      newActual > 0 &&
+      (r['entered'] != true || (newActual - toNum(r['actual'])).abs() >= 0.5);
+  if (!planChanged && !actualChanged) return;
+  final period = {'year': s.year, 'month': s.monthNo};
+  final (start, end) = s.periodRange;
+  final today = DateUtils.dateOnly(DateTime.now());
+  final defaultDate = recurring
+      ? r['due_date'] as String
+      : dateIso(today.isBefore(start) || today.isAfter(end) ? start : today);
+  await runAction(context, () async {
+    if (planChanged) {
+      if (recurring) {
+        await s.api.put(s.api.f('recurring-expenses/${r['id']}/month'), {...period, 'amount': newPlanned});
+      } else {
+        await s.api.put(s.api.f('plan-items/${r['id']}'), {'amount': newPlanned});
+      }
+    }
+    if (actualChanged) {
+      if (txId != null) {
+        await s.api.post(s.api.f('transactions/$txId/amount'), {'amount': newActual});
+      } else if (!recurring) {
+        await s.api.post(s.api.f('plan-items/${r['id']}/pay'), {
+          'amount': newActual,
+          'transaction_date': defaultDate,
+          'record_only': true,
+        });
+      } else if (!income) {
+        await s.api.post(s.api.f('recurring-expenses/${r['id']}/pay'), {
+          ...period,
+          'amount': newActual,
+          'transaction_date': defaultDate,
+          'record_only': true,
+        });
+      } else {
+        // Thu cố định chưa có giao dịch: ghi nhận khoản thu chờ nhận (nháp) gắn với khoản cố định của tháng.
+        await s.api.post(s.api.f('transactions'), {
+          'kind': 'income',
+          'status': 'draft',
+          'category_id': r['category_id'],
+          'transaction_date': defaultDate,
+          'amount': newActual,
+          'description': r['name'],
+          'financial_account_id': r['financial_account_id'] ?? r['account']?['id'],
+          'recurring_expense_id': r['id'],
+          'recurring_period': '${s.year}-${s.monthNo.toString().padLeft(2, '0')}-01',
+        });
+      }
+    }
+    return true;
+  }, success: 'Đã cập nhật ${r['name']}');
 }
 
 /// Bỏ qua / khôi phục một khoản kế hoạch trong tháng đang xem (các tháng khác giữ nguyên).

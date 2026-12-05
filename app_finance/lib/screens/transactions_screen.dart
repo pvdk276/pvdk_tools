@@ -31,9 +31,13 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   String? _status;
   String? _method;
 
+  /// Chỉ giao dịch của tôi (tôi nhập hoặc tôi thực hiện). Chưa chọn: thành viên mặc định bật.
+  bool? _mine;
+
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
+    final mine = _mine ?? context.select<AppState, bool>((s) => s.isMember);
     final filtered = _status != null || _method != null;
     return Scaffold(
       appBar: AppBar(
@@ -103,6 +107,18 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     _kindChip('expense', kindIcons['expense']!, 'Chi'),
                     _kindChip('income', kindIcons['income']!, 'Thu'),
                     _kindChip('transfer', kindIcons['transfer']!, 'Chuyển'),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8, bottom: 6),
+                      child: FilterChip(
+                        avatar: Icon(Icons.person_rounded, size: 18, color: mine ? Colors.white : null),
+                        showCheckmark: false,
+                        label: const Text('Của tôi'),
+                        selected: mine,
+                        selectedColor: Theme.of(context).colorScheme.primary,
+                        labelStyle: TextStyle(color: mine ? Colors.white : null, fontWeight: FontWeight.w600),
+                        onSelected: (v) => setState(() => _mine = v),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -111,13 +127,20 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         ),
       ),
       body: AsyncView(
-        key: ValueKey('$_kind$_status$_method'),
+        key: ValueKey('$_kind$_status$_method$mine'),
         load: () {
           final period = {'year': s.year, 'month': s.monthNo};
           return Future.wait([
             s.api.get(
               s.api.f('transactions'),
-              query: {...period, 'kind': _kind, 'status': _status, 'payment_method': _method, 'per_page': 500},
+              query: {
+                ...period,
+                'kind': _kind,
+                'status': _status,
+                'payment_method': _method,
+                if (mine) 'mine': 1,
+                'per_page': 500,
+              },
             ),
             // Kế hoạch trong tháng luôn hiển thị (kể cả chưa có giao dịch).
             for (final k in ['expense', 'income']) ...[
@@ -460,11 +483,7 @@ class _MonthPlan extends StatelessWidget {
         title,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontWeight: FontWeight.w600,
-          decoration: done ? TextDecoration.lineThrough : null,
-          color: done ? cs.onSurfaceVariant : null,
-        ),
+        style: TextStyle(fontWeight: FontWeight.w600),
       ),
       subtitle: Text(sub, style: const TextStyle(fontSize: 11)),
       trailing: Row(
@@ -528,11 +547,7 @@ class _ParentRowState extends State<_ParentRow> {
                         r['name'],
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          decoration: done ? TextDecoration.lineThrough : null,
-                          color: done ? cs.onSurfaceVariant : null,
-                        ),
+                        style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                       planMeta(context, [
                         ('Cố định', null),
