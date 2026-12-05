@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/style_mark.dart';
 import 'account_detail_screen.dart';
 import 'asset_screens.dart';
 import 'card_detail_screen.dart';
@@ -165,10 +166,15 @@ class _AccountsTab extends StatelessWidget {
 
   Widget _accountTile(BuildContext context, dynamic a) {
     final inactive = a['status'] != 'active';
-    final color = inactive ? Theme.of(context).colorScheme.outline : colorFor(a['name']);
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      leading: IconBubble(accountTypeIcons[a['type']] ?? Icons.wallet, color: color, size: 42),
+      leading: markBubbleFor(
+        a,
+        accountTypeIcons[a['type']] ?? Icons.wallet,
+        fallbackKey: a['name'],
+        size: 42,
+        override: inactive ? Theme.of(context).colorScheme.outline : null,
+      ),
       title: Text(a['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: inactive
           ? const IconText(Icons.pause_circle_rounded, 'Ngừng dùng')
@@ -235,12 +241,20 @@ class CreditCardVisual extends StatelessWidget {
     'napas': [Color(0xFF831843), Color(0xFFEC4899)],
   };
 
+  static const _defaultGradient = [Color(0xFF4C1D95), Color(0xFF8B5CF6)];
+
+  /// Màu mặc định theo mạng lưới thẻ (khi chưa chọn màu riêng).
+  static Color baseColor(dynamic c) => (_gradients[c['network']] ?? _defaultGradient)[1];
+
   @override
   Widget build(BuildContext context) {
     final inactive = c['status'] != 'active';
+    final custom = hexColor(c['color']);
     final colors = inactive
         ? [Colors.grey.shade700, Colors.grey.shade500]
-        : (_gradients[c['network']] ?? [const Color(0xFF4C1D95), const Color(0xFF8B5CF6)]);
+        : custom != null
+        ? [Color.lerp(custom, Colors.black, .35)!, Color.lerp(custom, Colors.white, .12)!]
+        : (_gradients[c['network']] ?? _defaultGradient);
     final limit = toNum(c['credit_limit']);
     final debt = toNum(c['current_debt']);
     final latest = c['latest_statement'];
@@ -257,98 +271,102 @@ class CreditCardVisual extends StatelessWidget {
           ),
           child: InkWell(
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CardDetailScreen(id: c['id']))),
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          c['bank_name'],
-                          style: const TextStyle(color: w70, fontWeight: FontWeight.w700, fontSize: 13),
-                        ),
-                      ),
-                      Text(
-                        (c['network'] ?? '').toString().toUpperCase(),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w900,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    c['card_name'],
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
+            child: CustomPaint(
+              painter: PatternPainter(c['pattern'], Colors.white.withValues(alpha: .12), unit: 16),
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
                           child: Text(
-                            money(debt),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 26,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -.5,
+                            c['bank_name'],
+                            style: const TextStyle(color: w70, fontWeight: FontWeight.w700, fontSize: 13),
+                          ),
+                        ),
+                        Text(
+                          (c['network'] ?? '').toString().toUpperCase(),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      c['card_name'],
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              money(debt),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 26,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -.5,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      if (c['last_four_digits'] != null)
-                        Text(
-                          '•••• ${c['last_four_digits']}',
-                          style: const TextStyle(color: w70, fontWeight: FontWeight.w700, letterSpacing: 1.5),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: limit > 0 ? (debt / limit).clamp(0, 1).toDouble() : 0,
-                      color: Colors.white,
-                      backgroundColor: Colors.white24,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      IconText(Icons.speed_rounded, moneyShort(c['available_limit']), color: Colors.white, size: 12),
-                      const Spacer(),
-                      if (due)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
-                          child: IconText(
-                            Icons.schedule_rounded,
-                            '${moneyShort(latest['remaining_amount'])} · ${dateVn(latest['due_date']).substring(0, 5)}',
-                            color: AppColors.expense,
-                            size: 11,
+                        if (c['last_four_digits'] != null)
+                          Text(
+                            '•••• ${c['last_four_digits']}',
+                            style: const TextStyle(color: w70, fontWeight: FontWeight.w700, letterSpacing: 1.5),
                           ),
-                        )
-                      else
-                        IconText(
-                          Icons.event_repeat_rounded,
-                          [
-                            'Chốt ${dateVn(c['next_statement_date']).substring(0, 5)}',
-                            if (c['next_payment_date'] != null) 'Trả ${dateVn(c['next_payment_date']).substring(0, 5)}',
-                          ].join(' · '),
-                          color: w70,
-                          size: 12,
-                        ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: limit > 0 ? (debt / limit).clamp(0, 1).toDouble() : 0,
+                        color: Colors.white,
+                        backgroundColor: Colors.white24,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        IconText(Icons.speed_rounded, moneyShort(c['available_limit']), color: Colors.white, size: 12),
+                        const Spacer(),
+                        if (due)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                            child: IconText(
+                              Icons.schedule_rounded,
+                              '${moneyShort(latest['remaining_amount'])} · ${dateVn(latest['due_date']).substring(0, 5)}',
+                              color: AppColors.expense,
+                              size: 11,
+                            ),
+                          )
+                        else
+                          IconText(
+                            Icons.event_repeat_rounded,
+                            [
+                              'Chốt ${dateVn(c['next_statement_date']).substring(0, 5)}',
+                              if (c['next_payment_date'] != null)
+                                'Trả ${dateVn(c['next_payment_date']).substring(0, 5)}',
+                            ].join(' · '),
+                            color: w70,
+                            size: 12,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

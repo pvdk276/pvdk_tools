@@ -26,6 +26,8 @@ class AccountController extends Controller
             'opening_balance' => 'nullable|numeric',
             'opening_date' => 'nullable|date',
             'note' => 'nullable|string|max:500',
+            'color' => 'nullable|regex:/^#[0-9A-Fa-f]{6}$/',
+            'pattern' => 'nullable|in:none,stripes,dots,grid,waves,rings,zigzag',
         ]);
         $account = $family->accounts()->create($data);
 
@@ -43,6 +45,8 @@ class AccountController extends Controller
             'name' => 'sometimes|string|max:100',
             'status' => 'sometimes|in:active,inactive',
             'note' => 'nullable|string|max:500',
+            'color' => 'nullable|regex:/^#[0-9A-Fa-f]{6}$/',
+            'pattern' => 'nullable|in:none,stripes,dots,grid,waves,rings,zigzag',
         ];
         // Chỉ được sửa số dư đầu kỳ khi tài khoản chưa có phát sinh.
         if (! $account->entries()->exists()) {

@@ -7,7 +7,9 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/style_mark.dart';
 import 'expense_group_screens.dart';
+import 'wallets_screen.dart';
 
 /// Form thêm/sửa giao dịch Thu / Chi / Chuyển khoản nội bộ.
 class TransactionFormScreen extends StatefulWidget {
@@ -915,7 +917,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
             value: a['id'] as int,
             child: Row(
               children: [
-                Icon(accountTypeIcons[a['type']], size: 18),
+                markBubbleFor(a, accountTypeIcons[a['type']] ?? Icons.wallet, fallbackKey: a['name'], size: 24),
                 const SizedBox(width: 8),
                 Expanded(child: Text(a['name'], overflow: TextOverflow.ellipsis)),
                 Text(moneyShort(a['current_balance']), style: const TextStyle(fontSize: 12)),
@@ -980,8 +982,22 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                   for (final c in _cards)
                     DropdownMenuItem(
                       value: c['id'] as int,
-                      child: Text(
-                        '${c['card_name']}${c['last_four_digits'] != null ? ' •${c['last_four_digits']}' : ''}',
+                      child: Row(
+                        children: [
+                          MarkBubble(
+                            Icons.credit_card_rounded,
+                            color: hexColor(c['color']) ?? CreditCardVisual.baseColor(c),
+                            pattern: c['pattern'],
+                            size: 24,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${c['card_name']}${c['last_four_digits'] != null ? ' •${c['last_four_digits']}' : ''}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                 ],

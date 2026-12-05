@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Finance\Category;
 use App\Models\Finance\Family;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class CategoryController extends Controller
 {
@@ -14,7 +15,7 @@ class CategoryController extends Controller
         return $family->categories()
             ->when($request->query('type'), fn ($q, $t) => $q->where('type', $t))
             ->when(! $request->boolean('include_hidden'), fn ($q) => $q->where('is_hidden', false))
-            ->orderBy('type')->orderBy('sort_order')->get();
+            ->orderBy('type')->ordered()->get();
     }
 
     public function store(Request $request, Family $family)
@@ -40,6 +41,32 @@ class CategoryController extends Controller
         ]));
 
         return $category;
+    }
+
+    /** Sắp xếp lại danh mục của một loại theo thứ tự ids gửi lên. Mục "Khác" vẫn luôn hiển thị cuối. */
+    public function reorder(Request $request, Family $family)
+    {
+        $data = $request->validate([
+            'type' => 'required|in:expense,income',
+            'ids' => 'required|array|max:500',
+            'ids.*' => 'integer',
+        ]);
+        $cats = $family->categories()->where('type', $data['type'])->get()->keyBy('id');
+        DB::transaction(function () use ($cats, $data) {
+            $order = 0;
+            foreach (array_unique($data['ids']) as $id) {
+                if ($c = $cats->get($id)) {
+                    $c->update(['sort_order' => $order++]);
+                    $cats->forget($id);
+                }
+            }
+            // Danh mục không có trong danh sách gửi lên: giữ thứ tự cũ, xếp sau.
+            foreach ($cats->sortBy('sort_order') as $c) {
+                $c->update(['sort_order' => $order++]);
+            }
+        });
+
+        return $family->categories()->where('type', $data['type'])->ordered()->get();
     }
 
     public function destroy(Family $family, Category $category)

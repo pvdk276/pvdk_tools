@@ -850,7 +850,7 @@ class ReportService
             ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
             ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id');
 
-        return $family->categories()->where('type', $type)->orderBy('sort_order')->get()
+        return $family->categories()->where('type', $type)->ordered()->get()
             ->filter(fn ($c) => ! $c->is_hidden || isset($planned[$c->id]) || isset($actual[$c->id]) || isset($recurring[$c->id]) || isset($pending[$c->id]))
             ->map(function ($c) use ($planned, $actual, $recurring, $pending, $recurringActual, $groupActual, $itemActual) {
                 $extra = (float) ($planned[$c->id]->planned_amount ?? 0);

@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/style_mark.dart';
+import 'wallets_screen.dart';
 
 class CardFormScreen extends StatefulWidget {
   const CardFormScreen({super.key, this.existing});
@@ -29,6 +31,8 @@ class _CardFormScreenState extends State<CardFormScreen> {
   late final _openingDebt = TextEditingController(text: moneyInput(widget.existing?['opening_debt']));
   late String _network = widget.existing?['network'] ?? 'visa';
   late bool _active = (widget.existing?['status'] ?? 'active') == 'active';
+  late String? _color = widget.existing?['color'];
+  late String _pattern = widget.existing?['pattern'] ?? 'none';
   bool _busy = false;
 
   Future<void> _save() async {
@@ -44,6 +48,8 @@ class _CardFormScreenState extends State<CardFormScreen> {
       'payment_due_day': int.parse(_dueDay.text),
       'interest_rate': _rate.text.trim().isEmpty ? null : double.tryParse(_rate.text.replaceAll(',', '.')),
       'opening_debt': parseMoney(_openingDebt.text) ?? 0,
+      'color': _color,
+      'pattern': _pattern,
       if (widget.existing != null) 'status': _active ? 'active' : 'inactive',
     };
     setState(() => _busy = true);
@@ -150,6 +156,17 @@ class _CardFormScreenState extends State<CardFormScreen> {
                 value: _active,
                 onChanged: (v) => setState(() => _active = v),
               ),
+            MarkPicker(
+              color: _color,
+              pattern: _pattern,
+              icon: Icons.credit_card_rounded,
+              autoColor: CreditCardVisual.baseColor({'network': _network}),
+              onChanged: (c, p) => setState(() {
+                _color = c;
+                _pattern = p;
+              }),
+            ),
+            const SizedBox(height: 12),
             const InfoNote('Giao dịch sau ngày chốt sẽ thuộc kỳ sao kê tháng tiếp theo.'),
             const SizedBox(height: 12),
             FilledButton(

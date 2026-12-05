@@ -129,6 +129,8 @@ class CreditCardController extends Controller
             'interest_rate' => 'nullable|numeric|min:0|max:100',
             'opening_debt' => 'nullable|numeric|min:0',
             'note' => 'nullable|string|max:500',
+            'color' => 'nullable|regex:/^#[0-9A-Fa-f]{6}$/',
+            'pattern' => 'nullable|in:none,stripes,dots,grid,waves,rings,zigzag',
         ];
     }
 }

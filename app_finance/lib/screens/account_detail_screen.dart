@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/icons.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/style_mark.dart';
 
 const _flowLabels = {
   'income': 'Thu',
@@ -22,6 +24,8 @@ Future<void> showAccountForm(BuildContext context, {dynamic existing}) async {
   final opening = TextEditingController(text: moneyInput(existing?['opening_balance']));
   var type = existing?['type'] ?? 'bank';
   var active = (existing?['status'] ?? 'active') == 'active';
+  String? color = existing?['color'];
+  String pattern = existing?['pattern'] ?? 'none';
   final key = GlobalKey<FormState>();
   final ok = await showDialog<bool>(
     context: context,
@@ -30,36 +34,49 @@ Future<void> showAccountForm(BuildContext context, {dynamic existing}) async {
         title: Text(existing == null ? 'Tài khoản tiền mới' : 'Sửa tài khoản'),
         content: Form(
           key: key,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Tên tài khoản'),
-                validator: (v) => (v ?? '').trim().isEmpty ? 'Bắt buộc' : null,
-              ),
-              DropdownButtonFormField<String>(
-                initialValue: type,
-                decoration: const InputDecoration(labelText: 'Loại'),
-                items: [
-                  for (final e in accountTypeLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
-                ],
-                onChanged: (v) => set(() => type = v!),
-              ),
-              MoneyField(
-                controller: opening,
-                label: 'Số dư đầu kỳ',
-                required: false,
-                helper: existing != null ? 'Chỉ sửa được khi tài khoản chưa có phát sinh' : null,
-              ),
-              if (existing != null)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Đang sử dụng'),
-                  value: active,
-                  onChanged: (v) => set(() => active = v),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: name,
+                  decoration: const InputDecoration(labelText: 'Tên tài khoản'),
+                  validator: (v) => (v ?? '').trim().isEmpty ? 'Bắt buộc' : null,
+                  onChanged: (_) => set(() {}),
                 ),
-            ],
+                DropdownButtonFormField<String>(
+                  initialValue: type,
+                  decoration: const InputDecoration(labelText: 'Loại'),
+                  items: [
+                    for (final e in accountTypeLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  ],
+                  onChanged: (v) => set(() => type = v!),
+                ),
+                MoneyField(
+                  controller: opening,
+                  label: 'Số dư đầu kỳ',
+                  required: false,
+                  helper: existing != null ? 'Chỉ sửa được khi tài khoản chưa có phát sinh' : null,
+                ),
+                if (existing != null)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Đang sử dụng'),
+                    value: active,
+                    onChanged: (v) => set(() => active = v),
+                  ),
+                MarkPicker(
+                  color: color,
+                  pattern: pattern,
+                  icon: accountTypeIcons[type] ?? Icons.wallet,
+                  autoColor: colorFor(name.text.trim()),
+                  onChanged: (c2, p2) => set(() {
+                    color = c2;
+                    pattern = p2;
+                  }),
+                ),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -77,6 +94,8 @@ Future<void> showAccountForm(BuildContext context, {dynamic existing}) async {
     'name': name.text.trim(),
     'type': type,
     'opening_balance': parseMoney(opening.text) ?? 0,
+    'color': color,
+    'pattern': pattern,
     if (existing != null) 'status': active ? 'active' : 'inactive',
   };
   await runAction(

@@ -267,43 +267,12 @@ class CategoriesScreen extends StatelessWidget {
           load: () => s.api.get(s.api.f('categories'), query: {'include_hidden': 1}),
           builder: (context, data, reload) {
             final all = List.from(data);
-            Widget tab(String type) => ListView(
-              children: [
-                for (final c in all.where((c) => c['type'] == type))
-                  ListTile(
-                    title: Text(
-                      c['name'],
-                      style: TextStyle(color: c['is_hidden'] == true ? Theme.of(context).colorScheme.outline : null),
-                    ),
-                    subtitle: c['is_hidden'] == true ? const Text('Đã ẩn') : null,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(icon: const Icon(Icons.edit, size: 20), onPressed: () => _rename(context, c)),
-                        IconButton(
-                          tooltip: c['is_hidden'] == true ? 'Hiện' : 'Ẩn',
-                          icon: Icon(c['is_hidden'] == true ? Icons.visibility : Icons.visibility_off, size: 20),
-                          onPressed: () => runAction(
-                            context,
-                            () => s.api.put(s.api.f('categories/${c['id']}'), {'is_hidden': !(c['is_hidden'] == true)}),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.add),
-                    label: const Text('Thêm danh mục'),
-                    onPressed: () => _add(context, type),
-                  ),
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12),
-                  child: InfoNote('Danh mục đã có giao dịch không thể xóa, chỉ có thể ẩn.'),
-                ),
-              ],
+            Widget tab(String type) => _CategoryTab(
+              key: ValueKey('$type:${all.length}'),
+              type: type,
+              items: all.where((c) => c['type'] == type).toList(),
+              onAdd: () => _add(context, type),
+              onRename: (c) => _rename(context, c),
             );
             return TabBarView(children: [tab('expense'), tab('income')]);
           },
@@ -343,6 +312,109 @@ class CategoriesScreen extends StatelessWidget {
     final name = await _ask(context, 'Đổi tên danh mục', c['name']);
     if (name == null || name.isEmpty || !context.mounted) return;
     await runAction(context, () => s.api.put(s.api.f('categories/${c['id']}'), {'name': name}));
+  }
+}
+
+/// Mục "Khác" luôn nằm cuối danh sách (khớp với thứ tự máy chủ trả về).
+const _otherNames = ['khác', 'thu khác', 'chi khác'];
+
+bool _isOther(dynamic c) => _otherNames.contains((c['name'] ?? '').toString().trim().toLowerCase());
+
+/// Danh mục một loại: kéo ⠿ để sắp xếp; mục "Khác" ghim cố định ở cuối.
+class _CategoryTab extends StatefulWidget {
+  const _CategoryTab({super.key, required this.type, required this.items, required this.onAdd, required this.onRename});
+
+  final String type;
+  final List items;
+  final VoidCallback onAdd;
+  final void Function(dynamic c) onRename;
+
+  @override
+  State<_CategoryTab> createState() => _CategoryTabState();
+}
+
+class _CategoryTabState extends State<_CategoryTab> {
+  late List _items = widget.items.where((c) => !_isOther(c)).toList();
+  late List _others = widget.items.where(_isOther).toList();
+
+  @override
+  void didUpdateWidget(_CategoryTab old) {
+    super.didUpdateWidget(old);
+    _items = widget.items.where((c) => !_isOther(c)).toList();
+    _others = widget.items.where(_isOther).toList();
+  }
+
+  Future<void> _reorder(int from, int to) async {
+    setState(() => _items.insert(to, _items.removeAt(from)));
+    final s = context.read<AppState>();
+    await runAction(
+      context,
+      () => s.api.post(s.api.f('categories/reorder'), {
+        'type': widget.type,
+        'ids': [
+          for (final c in [..._items, ..._others]) c['id'],
+        ],
+      }),
+    );
+  }
+
+  Widget _tile(BuildContext context, dynamic c, {int? index}) {
+    final s = context.read<AppState>();
+    final hidden = c['is_hidden'] == true;
+    return ListTile(
+      key: ValueKey(c['id']),
+      leading: index != null
+          ? ReorderableDragStartListener(index: index, child: const Icon(Icons.drag_indicator_rounded))
+          : Tooltip(
+              message: 'Mục "Khác" luôn nằm cuối',
+              child: Icon(Icons.push_pin_outlined, color: Theme.of(context).colorScheme.outline),
+            ),
+      title: Text(c['name'], style: TextStyle(color: hidden ? Theme.of(context).colorScheme.outline : null)),
+      subtitle: hidden ? const Text('Đã ẩn') : null,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(icon: const Icon(Icons.edit, size: 20), onPressed: () => widget.onRename(c)),
+          IconButton(
+            tooltip: hidden ? 'Hiện' : 'Ẩn',
+            icon: Icon(hidden ? Icons.visibility : Icons.visibility_off, size: 20),
+            onPressed: () =>
+                runAction(context, () => s.api.put(s.api.f('categories/${c['id']}'), {'is_hidden': !hidden})),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ReorderableListView.builder(
+      buildDefaultDragHandles: false,
+      itemCount: _items.length,
+      onReorderItem: _reorder,
+      itemBuilder: (context, i) => _tile(context, _items[i], index: i),
+      footer: Column(
+        children: [
+          for (final c in _others) _tile(context, c),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.add),
+              label: const Text('Thêm danh mục'),
+              onPressed: widget.onAdd,
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12),
+            child: InfoNote(
+              'Giữ biểu tượng ⠿ và kéo để sắp xếp. Mục "Khác" luôn nằm cuối. '
+              'Danh mục đã có giao dịch không thể xóa, chỉ có thể ẩn.',
+            ),
+          ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
   }
 }
 
