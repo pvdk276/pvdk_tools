@@ -64,6 +64,21 @@ class PlanController extends Controller
         return $this->service->loans($family, $p['year'], $p['month']);
     }
 
+    /** Đổi lãi suất khoản vay từ tháng đang xem (chỉ tháng này hoặc cả các tháng tới), tính lại và áp dụng lịch. */
+    public function changeLoanRate(Request $request, Family $family, Liability $liability)
+    {
+        $data = $request->validate([
+            'year' => 'required|integer|min:2000|max:2100',
+            'month' => 'required|integer|min:1|max:12',
+            'annual_rate' => 'required|numeric|min:0|max:100',
+            'interest_type' => 'nullable|in:fixed,floating',
+            'note' => 'nullable|string|max:255',
+            'scope' => 'required|in:month,forward',
+        ]);
+
+        return $this->service->changeLoanRate($family, $liability, $data);
+    }
+
     public function payLoan(Request $request, Family $family, Liability $liability, LiabilitySchedule $schedule)
     {
         $data = $request->validate($this->payRules());

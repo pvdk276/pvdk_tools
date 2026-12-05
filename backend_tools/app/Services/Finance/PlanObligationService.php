@@ -198,10 +198,16 @@ class PlanObligationService
             $first = $last ? null : (clone $schedule)->orderBy('period_no')->first();
             $balance = round((float) ($last ? $last->closing_principal : ($first?->opening_principal ?? $loan->tracking_principal)), 2);
             if ($balance > 0 || $loan->status !== 'settled') {
-                // Lãi của tháng: lãi theo lịch các kỳ đến hạn trong tháng.
-                $interest = round((float) (clone $schedule)->whereBetween('due_date', [$start->toDateString(), $end->toDateString()])
-                    ->sum('planned_interest'), 2);
-                $balances[] = ['liability_id' => $loan->id, 'name' => $loan->name, 'principal' => $balance, 'interest' => $interest];
+                // Lãi suất đang áp dụng trong tháng: mốc lãi suất gần nhất có hiệu lực đến cuối tháng, không có thì lãi suất khoản vay.
+                $period = $loan->ratePeriods()->whereDate('effective_from', '<=', $end->toDateString())->reorder('effective_from', 'desc')->first();
+                $balances[] = [
+                    'liability_id' => $loan->id,
+                    'name' => $loan->name,
+                    'principal' => $balance,
+                    'rate' => round((float) ($period?->annual_rate ?? $loan->annual_interest_rate), 4),
+                    'rate_note' => $period?->note,
+                    'interest_type' => $loan->interest_type ?: 'fixed', // fixed | floating
+                ];
             }
             $rows = LiabilitySchedule::where('schedule_version_id', $loan->appliedVersion->id)
                 ->whereBetween('due_date', [$start->toDateString(), $end->toDateString()])->orderBy('period_no')->get();
@@ -237,8 +243,62 @@ class PlanObligationService
         return $this->summary('loan', $items, $extra) + [
             'balances' => $balances,
             'balance_total' => round(array_sum(array_column($balances, 'principal')), 2),
-            'interest_total' => round(array_sum(array_column($balances, 'interest')), 2),
         ];
+    }
+
+    /**
+     * Đổi lãi suất khoản vay tại tháng tài chính (year, month):
+     *  - scope = forward: áp dụng từ tháng này cho các tháng tới (bỏ các mốc lãi suất sau đó);
+     *  - scope = month: chỉ tháng này, tháng sau trở lại mức lãi suất cũ.
+     * Mốc lãi suất theo tháng của ngày đến hạn kỳ vay trong tháng. Lưu xong tính lại lịch (giữ ngày đáo hạn) và áp dụng ngay.
+     */
+    public function changeLoanRate(Family $family, Liability $loan, array $data): array
+    {
+        if ($loan->repayment_method === 'custom') {
+            throw ValidationException::withMessages(['annual_rate' => 'Lịch tùy chỉnh không tự tính lại được: hãy nhập lại lịch trả nợ.']);
+        }
+        $current = $loan->appliedVersion()->first();
+        if (! $current) {
+            throw ValidationException::withMessages(['annual_rate' => 'Khoản vay chưa có lịch trả nợ.']);
+        }
+        [$start, $end] = $family->periodRange($data['year'], $data['month']);
+        $row = LiabilitySchedule::where('schedule_version_id', $current->id)
+            ->whereBetween('due_date', [$start->toDateString(), $end->toDateString()])->orderBy('period_no')->first();
+        $from = ($row ? CarbonImmutable::parse($row->due_date) : $start)->startOfMonth();
+        $next = $from->addMonth();
+
+        $periods = $loan->ratePeriods()->get()->map(fn ($p) => [
+            'effective_from' => $p->effective_from->toDateString(),
+            'annual_rate' => (float) $p->annual_rate,
+            'note' => $p->note,
+        ])->values();
+        $rateAt = fn (CarbonImmutable $d) => (float) ($periods->filter(fn ($p) => $p['effective_from'] <= $d->toDateString())
+            ->sortBy('effective_from')->last()['annual_rate'] ?? $loan->annual_interest_rate);
+        $nextRate = $rateAt($next); // lãi suất tháng sau trước khi đổi
+        $hasNext = $periods->contains(fn ($p) => $p['effective_from'] === $next->toDateString());
+
+        $periods = $periods->reject(fn ($p) => $data['scope'] === 'forward'
+            ? $p['effective_from'] >= $from->toDateString()
+            : $p['effective_from'] === $from->toDateString());
+        $periods->push(['effective_from' => $from->toDateString(), 'annual_rate' => (float) $data['annual_rate'], 'note' => $data['note'] ?? null]);
+        if ($data['scope'] === 'month' && ! $hasNext) {
+            $periods->push(['effective_from' => $next->toDateString(), 'annual_rate' => $nextRate, 'note' => null]);
+        }
+
+        return DB::transaction(function () use ($loan, $periods, $data, $from) {
+            $this->loans->setRatePeriods($loan, $periods->sortBy('effective_from')->values()->all());
+            if (! empty($data['interest_type'])) {
+                $loan->update(['interest_type' => $data['interest_type']]);
+            }
+            $result = $this->loans->recalculate($loan->fresh(), [
+                'mode' => 'reduce_payment',
+                'reason' => 'Đổi lãi suất '.rtrim(rtrim(number_format((float) $data['annual_rate'], 4, '.', ''), '0'), '.').'%/năm từ '.$from->format('m/Y')
+                    .($data['scope'] === 'month' ? ' (chỉ tháng này)' : ''),
+            ]);
+            $this->loans->applyVersion($result['version']);
+
+            return ['notes' => $result['warnings'], 'version_id' => $result['version']->id];
+        });
     }
 
     private function summary(string $kind, array $items, $extra): array

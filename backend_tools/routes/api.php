@@ -75,6 +75,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::post('plan/cards/{creditCard}/pay', [PlanController::class, 'payCard']);
         Route::post('plan/cards/{creditCard}/unpay', [PlanController::class, 'unpayCard']);
         Route::get('plan/loans', [PlanController::class, 'loans']);
+        Route::post('plan/loans/{liability}/rate', [PlanController::class, 'changeLoanRate']);
         Route::post('plan/loans/{liability}/schedules/{schedule}/pay', [PlanController::class, 'payLoan']);
         Route::post('plan/loans/{liability}/schedules/{schedule}/unpay', [PlanController::class, 'unpayLoan']);
         Route::post('plan/loans/{liability}/schedules/{schedule}/prepay-plan', [PlanController::class, 'prepayPlan']);

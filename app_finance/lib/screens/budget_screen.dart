@@ -764,6 +764,34 @@ class _ObligationTab extends StatelessWidget {
                   : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ. Tích "Đã thanh toán" ghi trả kỳ vay (lãi, phí tính vào Chi). '
                         'Menu ⋮ của từng kỳ: lập kế hoạch trả trước thêm (xem lịch dự kiến trước khi áp dụng) hoặc xem lịch trả.',
             ),
+            if (!_card && List.from(data['balances'] ?? []).isNotEmpty)
+              PlanSection(
+                title: 'Tình trạng khoản vay',
+                icon: Icons.account_balance_wallet_rounded,
+                color: color,
+                actions: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: Text(
+                      money(data['balance_total'], symbol: false),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                    ),
+                  ),
+                ],
+                children: [
+                  for (final b in List.from(data['balances']))
+                    PlanLine(
+                      b['name'] ?? '',
+                      money(b['principal'], symbol: false),
+                      hint: [
+                        'Gốc còn lại cuối tháng',
+                        'Lãi ${_rate(b['rate'])}%/năm · ${b['interest_type'] == 'floating' ? 'Thả nổi' : 'Cố định'}',
+                        if ((b['rate_note'] ?? '').toString().isNotEmpty) b['rate_note'],
+                      ].join(' · '),
+                      onTap: s.isMember ? null : () => _editRate(context, b),
+                    ),
+                ],
+              ),
             PlanSection(
               title: _card ? 'Thanh toán thẻ' : 'Trả vay',
               icon: _card ? Icons.credit_card_rounded : Icons.account_balance_rounded,
@@ -809,44 +837,121 @@ class _ObligationTab extends StatelessWidget {
                 planned: 0,
                 children: [for (final e in extraItems) extraRow(context, e)],
               ),
-            if (!_card && List.from(data['balances'] ?? []).isNotEmpty)
-              PlanSection(
-                title: 'Gốc còn lại · lãi tháng',
-                icon: Icons.account_balance_wallet_rounded,
-                color: color,
-                actions: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: money(data['balance_total'], symbol: false),
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                          ),
-                          TextSpan(
-                            text: ' · lãi ${money(data['interest_total'], symbol: false)}',
-                            style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-                children: [
-                  for (final b in List.from(data['balances']))
-                    PlanLine(
-                      b['name'] ?? '',
-                      money(b['principal'], symbol: false),
-                      hint: 'Gốc còn lại cuối tháng',
-                      secondary: 'lãi ${money(b['interest'], symbol: false)}',
-                    ),
-                ],
-              ),
           ],
         );
       },
     );
+  }
+
+  /// Sửa lãi suất đang áp dụng của khoản vay ngay tại tháng đang xem: chỉ tháng này hoặc cả các tháng tới.
+  /// Lưu xong máy chủ tính lại lịch trả nợ (giữ ngày đáo hạn) và áp dụng ngay.
+  Future<void> _editRate(BuildContext context, dynamic b) async {
+    final s = context.read<AppState>();
+    final rate = TextEditingController(text: _rate(b['rate']));
+    final note = TextEditingController(text: b['rate_note'] ?? '');
+    var type = (b['interest_type'] ?? 'fixed') as String;
+    var scope = 'forward';
+    final key = GlobalKey<FormState>();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: Text('Lãi suất · ${b['name']}'),
+          content: Form(
+            key: key,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextFormField(
+                    controller: rate,
+                    autofocus: true,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Lãi suất',
+                      suffixText: '%/năm',
+                      prefixIcon: Icon(Icons.percent_rounded),
+                    ),
+                    validator: (v) {
+                      final n = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
+                      return n == null || n < 0 || n > 100 ? 'Nhập lãi suất 0 – 100' : null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'fixed', label: Text('Cố định')),
+                      ButtonSegment(value: 'floating', label: Text('Thả nổi')),
+                    ],
+                    selected: {type},
+                    showSelectedIcon: false,
+                    onSelectionChanged: (v) => set(() => type = v.first),
+                  ),
+                  TextFormField(
+                    controller: note,
+                    decoration: const InputDecoration(
+                      labelText: 'Ghi chú (vd ưu đãi 12 tháng)',
+                      prefixIcon: Icon(Icons.notes_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  RadioGroup<String>(
+                    groupValue: scope,
+                    onChanged: (v) => set(() => scope = v!),
+                    child: Column(
+                      children: [
+                        RadioListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: 'forward',
+                          title: Text('Áp dụng từ tháng ${s.monthNo}/${s.year} cho các tháng tới'),
+                        ),
+                        RadioListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: 'month',
+                          title: Text('Chỉ tháng ${s.monthNo}/${s.year}'),
+                          subtitle: const Text('Tháng sau trở lại lãi suất cũ'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const InfoNote(
+                    'Lịch trả nợ được tính lại theo lãi suất mới (giữ ngày đáo hạn) và áp dụng ngay. '
+                    'Kỳ đã thanh toán giữ nguyên; kế hoạch trả trước ở kỳ chưa trả sẽ bị bỏ.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+            FilledButton(
+              onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+              child: const Text('Lưu'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await runAction(
+      context,
+      () => s.api.post(s.api.f('plan/loans/${b['liability_id']}/rate'), {
+        'year': s.year,
+        'month': s.monthNo,
+        'annual_rate': double.parse(rate.text.trim().replaceAll(',', '.')),
+        'interest_type': type,
+        'note': note.text.trim().isEmpty ? null : note.text.trim(),
+        'scope': scope,
+      }),
+      success: 'Đã cập nhật lãi suất ${b['name']}',
+    );
+  }
+
+  /// Lãi suất dạng 8,5 (bỏ số 0 thừa).
+  static String _rate(dynamic v) {
+    final t = toNum(v).toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), '');
+    return t.replaceAll('.', ',');
   }
 
   Widget _item(BuildContext context, dynamic i) {
