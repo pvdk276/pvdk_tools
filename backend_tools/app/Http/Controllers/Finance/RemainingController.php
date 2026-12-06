@@ -88,6 +88,10 @@ class RemainingController extends Controller
             'member_id' => 'nullable|integer',
         ]);
         [$year, $month] = [$data['year'], $data['month']];
+        // Thành viên (role member) chỉ sửa được Còn lại của chính mình, không sửa số chung của gia đình.
+        if ($request->attributes->get('family_role') === 'member') {
+            $data['member_id'] = $request->user()->id;
+        }
         if (! empty($data['member_id'])) {
             return $this->adjustMember($family, $year, $month, (int) $data['member_id'], $data['amount'] ?? null);
         }

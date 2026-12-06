@@ -33,7 +33,11 @@ class MemberWriteGuard
         'credit-cards/{creditCard}' => 'creditCard',
         'credit-cards/{creditCard}/*' => 'creditCard',
         'plan/goal' => null, // mục tiêu + ghi chú năm của chính mình (kiểm tra trong controller)
+        'remaining/actual' => null, // Còn lại thực tế của chính mình (controller ép member_id = mình)
     ];
+
+    /** Mục đọc mà controller tự giới hạn về số của chính thành viên (chỉ xem của mình vẫn mở được). */
+    private const OWN_SCOPED_READS = ['plan/goal', 'reports/timeline', 'accumulation', 'remaining/plan'];
 
     /** Mục chỉ có số chung của gia đình: thành viên bị giới hạn (chỉ xem của mình) không được xem. */
     private const FAMILY_ONLY_READS = [
@@ -44,8 +48,8 @@ class MemberWriteGuard
     {
         if ($request->isMethodSafe() && EnsureFamilyMember::ownOnly($request)) {
             $uri = substr($request->route()->uri(), strlen(self::PREFIX));
-            // Mục tiêu năm: controller tự giới hạn về mục tiêu của chính thành viên.
-            abort_if($uri !== 'plan/goal' && \Illuminate\Support\Str::is(self::FAMILY_ONLY_READS, $uri), 403,
+            // Mục tiêu năm, timeline, tích lũy, Còn lại: controller tự giới hạn về số của chính thành viên.
+            abort_if(! in_array($uri, self::OWN_SCOPED_READS, true) && \Illuminate\Support\Str::is(self::FAMILY_ONLY_READS, $uri), 403,
                 'Bạn chỉ được xem dữ liệu của mình.');
         }
         if ($request->isMethodSafe() || $request->attributes->get('family_role') !== 'member') {
