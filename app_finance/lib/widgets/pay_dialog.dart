@@ -27,7 +27,8 @@ Future<bool?> askPaid(
 }) async {
   // Khoản thu: "Đã nhận", cộng vào ví.
   final doneLabel = income ? 'Đã nhận' : 'Đã thanh toán';
-  String effect(String? w) => income ? (w != null ? 'Cộng $w' : 'Cộng Còn lại') : (w != null ? 'Trừ $w' : 'Trừ Còn lại');
+  String effect(String? w) =>
+      income ? (w != null ? 'Cộng $w' : 'Cộng Còn lại') : (w != null ? 'Trừ $w' : 'Trừ Còn lại');
   var pay = true;
   final key = GlobalKey<FormState>();
   final wallet = source != null && source.isNotEmpty ? source : null;
@@ -122,6 +123,25 @@ String? periodNote(dynamic tx) => switch (tx['period_shift']) {
 };
 
 /// Chi: đã tích "Đã thanh toán". Thu: đã xác nhận nhận tiền.
+/// Chuyển tiền (cặp chi + thu): thực hiện xong là cả hai bên đã thanh toán / đã nhận (không tích riêng).
+bool isTransferDone(dynamic tx) => tx['transfer_pair_id'] != null && tx['status'] == 'confirmed';
+
+/// Dấu ✓ cố định cho cặp chuyển tiền (thay ô tích).
+class TransferDoneMark extends StatelessWidget {
+  const TransferDoneMark(this.tx, {super.key});
+
+  final dynamic tx;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tx['kind'] == 'income' ? 'Đã nhận (chuyển tiền)' : 'Đã thanh toán (chuyển tiền)',
+    child: const Padding(
+      padding: EdgeInsets.symmetric(horizontal: 12),
+      child: Icon(Icons.check_circle_rounded, color: AppColors.income, size: 22),
+    ),
+  );
+}
+
 bool isPaid(dynamic tx) => tx['kind'] == 'income' ? tx['status'] == 'confirmed' : tx['paid_at'] != null;
 
 String paidLabel(dynamic tx) => tx['kind'] == 'income'

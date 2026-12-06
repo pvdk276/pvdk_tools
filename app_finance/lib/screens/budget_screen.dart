@@ -1927,8 +1927,13 @@ class _RemainingTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
+    // Lọc thành viên: Còn lại của riêng người đó (không sửa / nhập tay, không mở chi tiết của cả nhà).
+    final filter = context.select<AppState, int?>((s) => s.memberFilter);
+    final scoped = filter != null;
     return AsyncView(
-      load: () => s.api.get(s.api.f('remaining/plan'), query: {'year': s.year, 'month': s.monthNo}),
+      key: ValueKey(filter),
+      load: () =>
+          s.api.get(s.api.f('remaining/plan'), query: {'year': s.year, 'month': s.monthNo, 'member_id': ?filter}),
       builder: (context, plan, reload) {
         final act = Map.from(plan['actual'] ?? {});
         final actual = toNum(act['actual']);
@@ -1951,12 +1956,13 @@ class _RemainingTab extends StatelessWidget {
               title: plan['planned_input'] != null ? 'Kế hoạch (sửa tay)' : 'Kế hoạch (tự tính)',
               icon: Icons.flag_rounded,
               actions: [
-                IconButton(
-                  tooltip: 'Sửa kế hoạch cuối tháng',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.edit_rounded, size: 20),
-                  onPressed: () => editRemainingPlan(context, plan),
-                ),
+                if (!scoped)
+                  IconButton(
+                    tooltip: 'Sửa kế hoạch cuối tháng',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.edit_rounded, size: 20),
+                    onPressed: () => editRemainingPlan(context, plan),
+                  ),
               ],
               children: plan['mode'] == 'forecast'
                   ? [
@@ -1967,7 +1973,7 @@ class _RemainingTab extends StatelessWidget {
                         m(plan['expense_left']),
                         color: AppColors.expense,
                         hint: 'Chưa thanh toán, không gồm thẻ',
-                        onTap: () => showRemainingDetail(context, 'expense'),
+                        onTap: scoped ? null : () => showRemainingDetail(context, 'expense'),
                       ),
                       if (toNum(plan['card_left']) != 0)
                         PlanLine('− Thẻ', m(plan['card_left']), color: AppColors.expense, hint: 'Chưa thanh toán'),
@@ -1978,7 +1984,7 @@ class _RemainingTab extends StatelessWidget {
                         m(plan['saving_left']),
                         color: AppColors.expense,
                         hint: 'Chưa gửi',
-                        onTap: () => showRemainingDetail(context, 'saving'),
+                        onTap: scoped ? null : () => showRemainingDetail(context, 'saving'),
                       ),
                       PlanLine(
                         '= Còn lại kế hoạch',
@@ -2004,7 +2010,7 @@ class _RemainingTab extends StatelessWidget {
                         '+ Thu',
                         m(plan['income_planned']),
                         color: AppColors.income,
-                        onTap: () => showRemainingDetail(context, 'income'),
+                        onTap: scoped ? null : () => showRemainingDetail(context, 'income'),
                       ),
                       PlanLine(
                         '− Chi',
@@ -2013,7 +2019,7 @@ class _RemainingTab extends StatelessWidget {
                         hint: toNum(plan['expense_by_card']) > 0
                             ? 'Không gồm ${moneyShort(plan['expense_by_card'])} chi bằng thẻ'
                             : null,
-                        onTap: () => showRemainingDetail(context, 'expense'),
+                        onTap: scoped ? null : () => showRemainingDetail(context, 'expense'),
                       ),
                       if (toNum(plan['card_planned']) > 0)
                         PlanLine(
@@ -2029,7 +2035,7 @@ class _RemainingTab extends StatelessWidget {
                           '− Gửi tích lũy',
                           m(plan['saving_planned']),
                           color: AppColors.expense,
-                          onTap: () => showRemainingDetail(context, 'saving'),
+                          onTap: scoped ? null : () => showRemainingDetail(context, 'saving'),
                         ),
                       PlanLine(
                         '= Còn lại kế hoạch',
@@ -2046,12 +2052,13 @@ class _RemainingTab extends StatelessWidget {
               title: act['actual_input'] != null ? 'Thực tế (nhập tay)' : 'Thực tế (tự tính)',
               icon: Icons.savings_rounded,
               actions: [
-                IconButton(
-                  tooltip: 'Nhập Còn lại thực tế',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.edit_rounded, size: 20),
-                  onPressed: () => editRemainingActual(context, act),
-                ),
+                if (!scoped)
+                  IconButton(
+                    tooltip: 'Nhập Còn lại thực tế',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.edit_rounded, size: 20),
+                    onPressed: () => editRemainingActual(context, act),
+                  ),
               ],
               children: [
                 PlanLine(
@@ -2063,14 +2070,14 @@ class _RemainingTab extends StatelessWidget {
                   '+ Thu',
                   m(act['income']),
                   color: AppColors.income,
-                  onTap: () => showRemainingDetail(context, 'income'),
+                  onTap: scoped ? null : () => showRemainingDetail(context, 'income'),
                 ),
                 PlanLine(
                   '− Chi',
                   m(act['expense']),
                   color: AppColors.expense,
                   hint: 'Đã thanh toán, không gồm chi bằng thẻ',
-                  onTap: () => showRemainingDetail(context, 'expense'),
+                  onTap: scoped ? null : () => showRemainingDetail(context, 'expense'),
                 ),
                 if (toNum(act['card']) > 0)
                   PlanLine('− Thẻ', m(act['card']), color: AppColors.expense, hint: 'Đã thanh toán sao kê'),
@@ -2081,7 +2088,7 @@ class _RemainingTab extends StatelessWidget {
                     '− Gửi tích lũy',
                     m(act['saving']),
                     color: AppColors.expense,
-                    onTap: () => showRemainingDetail(context, 'saving'),
+                    onTap: scoped ? null : () => showRemainingDetail(context, 'saving'),
                   ),
                 PlanLine(
                   '= Còn lại thực tế',

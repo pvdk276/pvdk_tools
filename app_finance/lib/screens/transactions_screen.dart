@@ -738,7 +738,7 @@ class _ParentRowState extends State<_ParentRow> {
               ),
             ),
             Text(money(t['amount'], symbol: false), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-            if (canMarkPaid(t)) PaidCheckbox(t),
+            if (canMarkPaid(t)) PaidCheckbox(t) else if (isTransferDone(t)) TransferDoneMark(t),
           ],
         ),
       ),
@@ -923,7 +923,7 @@ class TransactionTile extends StatelessWidget {
               if (unpaid) Text(paidLabel(tx), style: const TextStyle(fontSize: 11, color: AppColors.warning)),
             ],
           ),
-          if (canMarkPaid(tx)) PaidCheckbox(tx),
+          if (canMarkPaid(tx)) PaidCheckbox(tx) else if (isTransferDone(tx)) TransferDoneMark(tx),
         ],
       ),
       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TransactionDetailScreen(id: tx['id']))),
@@ -990,7 +990,7 @@ class TransactionDetailScreen extends StatelessWidget {
                         ),
                         visualDensity: VisualDensity.compact,
                       ),
-                      if (canMarkPaid(tx))
+                      if (canMarkPaid(tx) || isTransferDone(tx))
                         Chip(
                           avatar: Icon(
                             isPaid(tx) ? Icons.check_circle_rounded : Icons.pending_actions_rounded,

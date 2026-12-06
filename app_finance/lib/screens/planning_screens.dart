@@ -409,7 +409,19 @@ class RecurringChecklist extends StatelessWidget {
 Future<void> toggleRecurring(BuildContext context, dynamic r, String kind) async {
   final s = context.read<AppState>();
   // Chuyển tiền cố định (cả bên nhận hiện ở tab Thu): tích = chuyển, tạo cả chi và thu.
-  if (r['is_transfer'] == true) return _toggleTransfer(context, r);
+  if (r['is_transfer'] == true) {
+    // Chỉ người chuyển được tích / bỏ tích (tích = trừ tiền tài khoản của người chuyển).
+    final sender = r['transfer_side'] == 'in' ? r['sender_id'] : r['assignee_id'];
+    if (sender != null && sender != s.myId) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Chỉ ${s.memberName(sender) ?? 'người chuyển'} được tích / bỏ tích khoản chuyển tiền này.'),
+        ),
+      );
+      return;
+    }
+    return _toggleTransfer(context, r);
+  }
   if (kind == 'income' || isTargetKind(kind)) return _toggleIncome(context, r, kind);
   if (r['paid'] == true) {
     final ok = await confirm(

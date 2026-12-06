@@ -30,7 +30,18 @@ class RemainingController extends Controller
         $data = $request->validate([
             'year' => 'required|integer|min:2000|max:2100',
             'month' => 'required|integer|min:1|max:12',
+            'member_id' => 'nullable|integer',
         ]);
+        // Lọc theo thành viên: Còn lại của riêng người đó (chỉ xem của mình → luôn là mình). Không có số sửa / nhập tay.
+        $member = \App\Http\Middleware\EnsureFamilyMember::ownOnly($request) ? $request->user()->id : ($data['member_id'] ?? null);
+        if ($member) {
+            abort_unless($family->memberships()->where('member_id', $member)->exists(), 422, 'Thành viên không thuộc gia đình.');
+            $plan = $reports->memberRemainingPlanned($family, $data['year'], $data['month'], (int) $member);
+            $actual = $reports->memberRemainingActual($family, $data['year'], $data['month'], (int) $member);
+
+            return $plan + ['member_id' => (int) $member, 'computed' => $plan['planned'], 'planned_input' => null,
+                'actual' => $actual + ['computed' => $actual['actual'], 'actual_input' => null]];
+        }
 
         return $reports->remainingPlanned($family, $data['year'], $data['month'])
             + ['actual' => $reports->remainingActual($family, $data['year'], $data['month'])];

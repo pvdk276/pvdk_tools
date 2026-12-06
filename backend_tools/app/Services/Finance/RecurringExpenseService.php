@@ -575,6 +575,8 @@ class RecurringExpenseService
             return $this->payTarget($family, $item, $eff, $key, $year, $month, $data);
         }
         if ($item->isTransfer()) {
+            $this->assertTransferSender($item->assignee_id);
+
             return $this->payTransfer($family, $item, $eff, $key, $year, $month, $data);
         }
         $deductAccount = true; // tích "Đã thanh toán" luôn trừ ví
@@ -628,6 +630,17 @@ class RecurringExpenseService
 
             return end($paid) ?: $all->last();
         });
+    }
+
+    /**
+     * Chuyển tiền: chỉ người chuyển được tích / bỏ tích (tích = trừ tiền tài khoản của người chuyển).
+     * Chưa xác định người chuyển → ai cũng được.
+     */
+    public function assertTransferSender(?int $senderId): void
+    {
+        if ($senderId && $senderId !== (int) auth()->id()) {
+            abort(403, 'Chỉ người chuyển được tích / bỏ tích khoản chuyển tiền này.');
+        }
     }
 
     /** Tích "Đã chuyển" khoản chuyển tiền cố định: tạo cặp chi (người chuyển) + thu (người nhận). */
@@ -761,6 +774,9 @@ class RecurringExpenseService
      */
     public function unpay(RecurringExpense $item, int $year, int $month): void
     {
+        if ($item->isTransfer()) {
+            $this->assertTransferSender($item->assignee_id);
+        }
         if (in_array($item->kind, self::TARGET_KINDS, true)) {
             $rec = $this->doneRecords($item->kind, [$item->id], RecurringExpense::periodKey($year, $month))->first();
             if ($rec) {

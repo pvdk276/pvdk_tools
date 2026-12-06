@@ -177,9 +177,15 @@ class TransactionController extends Controller
 
     public function cancel(Request $request, Family $family, Transaction $transaction)
     {
-        return $transaction->transfer_pair_id
-            ? $this->transfers->cancel($transaction, $request->input('reason'))
-            : $this->service->cancel($transaction, $request->input('reason'));
+        if ($transaction->transfer_pair_id) {
+            // Hủy chuyển tiền = bỏ tích: chỉ người chuyển (người thực hiện bên chi).
+            [$out] = $this->transfers->pairOf($transaction);
+            app(RecurringExpenseService::class)->assertTransferSender($out->performed_by);
+
+            return $this->transfers->cancel($transaction, $request->input('reason'));
+        }
+
+        return $this->service->cancel($transaction, $request->input('reason'));
     }
 
     /** Chuyển tiền luôn đã thực hiện: không tích / bỏ tích riêng từng bên. */
