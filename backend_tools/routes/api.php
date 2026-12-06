@@ -49,11 +49,11 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::delete('members/{user}', [FamilyController::class, 'removeMember'])
             ->middleware('family.member:admin')->withoutScopedBindings();
 
-        Route::get('dashboard', [ReportController::class, 'dashboard']);
-        Route::get('reports/period', [ReportController::class, 'period']);
-        Route::get('reports/year', [ReportController::class, 'year']);
-        Route::get('reports/timeline', [ReportController::class, 'timeline']);
-        Route::get('reports/net-worth', [ReportController::class, 'netWorth']);
+        Route::get('dashboard', [ReportController::class, 'dashboard'])->middleware('family.cache');
+        Route::get('reports/period', [ReportController::class, 'period'])->middleware('family.cache');
+        Route::get('reports/year', [ReportController::class, 'year'])->middleware('family.cache');
+        Route::get('reports/timeline', [ReportController::class, 'timeline'])->middleware('family.cache');
+        Route::get('reports/net-worth', [ReportController::class, 'netWorth'])->middleware('family.cache');
 
         Route::get('categories', [CategoryController::class, 'index']);
         Route::post('categories', [CategoryController::class, 'store']);
@@ -61,42 +61,42 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::put('categories/{category}', [CategoryController::class, 'update']);
         Route::delete('categories/{category}', [CategoryController::class, 'destroy']);
 
-        Route::get('budgets', [BudgetController::class, 'index']);
+        Route::get('budgets', [BudgetController::class, 'index'])->middleware('family.cache');
         Route::put('budgets', [BudgetController::class, 'upsert']);
         Route::post('budgets/copy-previous', [BudgetController::class, 'copyPrevious']);
-        Route::get('plan-items', [PlanItemController::class, 'index']);
+        Route::get('plan-items', [PlanItemController::class, 'index'])->middleware('family.cache');
         Route::post('plan-items', [PlanItemController::class, 'store']);
         Route::put('plan-items/{planItem}', [PlanItemController::class, 'update']);
         Route::delete('plan-items/{planItem}', [PlanItemController::class, 'destroy']);
         Route::post('plan-items/{planItem}/pay', [PlanItemController::class, 'pay']);
         Route::post('plan-items/{planItem}/unpay', [PlanItemController::class, 'unpay']);
-        Route::get('accumulation', [BudgetController::class, 'accumulation']);
+        Route::get('accumulation', [BudgetController::class, 'accumulation'])->middleware('family.cache');
         Route::put('accumulation', [BudgetController::class, 'updateAccumulation']);
 
-        Route::get('plan/year', [PlanController::class, 'year']);
+        Route::get('plan/year', [PlanController::class, 'year'])->middleware('family.cache');
         Route::get('plan/goal', [PlanController::class, 'goal']);
         Route::put('plan/goal', [PlanController::class, 'updateGoal']);
-        Route::get('plan/cards', [PlanController::class, 'cards']);
+        Route::get('plan/cards', [PlanController::class, 'cards'])->middleware('family.cache');
         Route::post('plan/cards/{creditCard}/pay', [PlanController::class, 'payCard']);
         Route::post('plan/cards/{creditCard}/unpay', [PlanController::class, 'unpayCard']);
-        Route::get('plan/loans', [PlanController::class, 'loans']);
+        Route::get('plan/loans', [PlanController::class, 'loans'])->middleware('family.cache');
         Route::post('plan/loans/{liability}/rate', [PlanController::class, 'changeLoanRate']);
         Route::post('plan/loans/{liability}/schedules/{schedule}/pay', [PlanController::class, 'payLoan']);
         Route::post('plan/loans/{liability}/schedules/{schedule}/unpay', [PlanController::class, 'unpayLoan']);
         Route::post('plan/loans/{liability}/schedules/{schedule}/prepay-plan', [PlanController::class, 'prepayPlan']);
         Route::post('plan/loans/{liability}/schedules/{schedule}/prepay-plan/cancel', [PlanController::class, 'cancelPrepayPlan']);
 
-        Route::get('remaining', [RemainingController::class, 'index']);
-        Route::get('remaining/plan', [RemainingController::class, 'plan']);
-        Route::get('remaining/detail', [RemainingController::class, 'detail']);
+        Route::get('remaining', [RemainingController::class, 'index'])->middleware('family.cache');
+        Route::get('remaining/plan', [RemainingController::class, 'plan'])->middleware('family.cache');
+        Route::get('remaining/detail', [RemainingController::class, 'detail'])->middleware('family.cache');
         Route::put('remaining/plan', [RemainingController::class, 'updatePlan']);
         Route::put('remaining/actual', [RemainingController::class, 'updateActual']);
         Route::put('remaining', [RemainingController::class, 'upsert']);
         Route::post('remaining-items', [RemainingController::class, 'storeItem']);
         Route::put('remaining-items/{remainingItem}', [RemainingController::class, 'updateItem']);
 
-        Route::get('recurring-expenses', [RecurringExpenseController::class, 'index']);
-        Route::get('recurring-expenses/all', [RecurringExpenseController::class, 'all']);
+        Route::get('recurring-expenses', [RecurringExpenseController::class, 'index'])->middleware('family.cache');
+        Route::get('recurring-expenses/all', [RecurringExpenseController::class, 'all'])->middleware('family.cache');
         Route::post('recurring-expenses', [RecurringExpenseController::class, 'store']);
         Route::put('recurring-expenses/{recurringExpense}', [RecurringExpenseController::class, 'update']);
         Route::delete('recurring-expenses/{recurringExpense}', [RecurringExpenseController::class, 'destroy']);
@@ -112,7 +112,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::put('expense-groups/{expenseGroup}', [ExpenseGroupController::class, 'update']);
         Route::delete('expense-groups/{expenseGroup}', [ExpenseGroupController::class, 'destroy']);
 
-        Route::get('accounts', [AccountController::class, 'index']);
+        Route::get('accounts', [AccountController::class, 'index'])->middleware('family.cache');
         Route::post('accounts', [AccountController::class, 'store']);
         Route::get('accounts/{account}', [AccountController::class, 'show']);
         Route::put('accounts/{account}', [AccountController::class, 'update']);
@@ -130,7 +130,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::post('transactions/{transaction}/unpay', [TransactionController::class, 'unpay']);
         Route::post('transactions/{transaction}/amount', [TransactionController::class, 'changeAmount']);
 
-        Route::get('credit-cards', [CreditCardController::class, 'index']);
+        Route::get('credit-cards', [CreditCardController::class, 'index'])->middleware('family.cache');
         Route::post('credit-cards', [CreditCardController::class, 'store']);
         Route::get('credit-cards/{creditCard}', [CreditCardController::class, 'show']);
         Route::put('credit-cards/{creditCard}', [CreditCardController::class, 'update']);
@@ -140,7 +140,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::post('credit-cards/{creditCard}/payments', [CreditCardController::class, 'pay']);
         Route::post('credit-cards/{creditCard}/payments/{payment}/cancel', [CreditCardController::class, 'cancelPayment']);
 
-        Route::get('assets', [AssetController::class, 'index']);
+        Route::get('assets', [AssetController::class, 'index'])->middleware('family.cache');
         Route::post('assets', [AssetController::class, 'store']);
         Route::get('assets/{asset}', [AssetController::class, 'show']);
         Route::put('assets/{asset}', [AssetController::class, 'update']);
@@ -163,7 +163,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::post('assets/{asset}/prices', [StockPortfolioController::class, 'prices']);
         Route::put('assets/{asset}/cash', [StockPortfolioController::class, 'setCash']);
 
-        Route::get('loans', [LoanController::class, 'index']);
+        Route::get('loans', [LoanController::class, 'index'])->middleware('family.cache');
         Route::post('loans', [LoanController::class, 'store']);
         Route::get('loans/{liability}', [LoanController::class, 'show']);
         Route::put('loans/{liability}', [LoanController::class, 'update']);

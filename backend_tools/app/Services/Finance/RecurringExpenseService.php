@@ -56,6 +56,42 @@ class RecurringExpenseService
         private LedgerService $ledger,
     ) {}
 
+    /**
+     * Ghi nhớ kết quả đọc (itemsFor / forPeriod) trong một request GET: báo cáo gọi lại cùng tháng rất nhiều lần.
+     * Request ghi (POST/PUT/…) không ghi nhớ để luôn đọc số mới sau khi sửa. null = tự động; true/false = ép (tinker).
+     */
+    public static ?bool $memoize = null;
+
+    /** @var array<string, mixed> */
+    private static array $memo = [];
+
+    private static function remember(string $key, \Closure $fn): mixed
+    {
+        $on = self::$memoize ?? (! app()->runningInConsole() && request()->isMethodSafe());
+        if (! $on) {
+            return $fn();
+        }
+
+        return self::$memo[$key] ??= $fn();
+    }
+
+    public static function flushMemo(): void
+    {
+        self::$memo = [];
+    }
+
+    /** whereIn với danh sách rỗng → bỏ qua truy vấn (luôn rỗng). */
+    private static function byIds(string $model, $ids, array $columns, bool $withTrashed = false): Collection
+    {
+        $ids = collect($ids)->filter()->unique()->values();
+        if ($ids->isEmpty()) {
+            return collect();
+        }
+        $q = $withTrashed ? $model::withTrashed() : $model::query();
+
+        return $q->whereIn('id', $ids)->get($columns)->keyBy('id');
+    }
+
     /** Chuẩn hóa tài khoản/thẻ theo loại và hình thức. */
     private function normalizeRefs(string $kind, array $v): array
     {
@@ -270,6 +306,12 @@ class RecurringExpenseService
     /** Danh sách khoản cố định của tháng (theo dữ liệu riêng của tháng) kèm trạng thái đã chi. */
     public function forPeriod(Family $family, int $year, int $month, string $kind = 'expense'): array
     {
+        return self::remember("period:{$family->id}:{$year}:{$month}:{$kind}",
+            fn () => $this->computeForPeriod($family, $year, $month, $kind));
+    }
+
+    private function computeForPeriod(Family $family, int $year, int $month, string $kind): array
+    {
         $key = RecurringExpense::periodKey($year, $month);
         $items = $this->itemsFor($family, $year, $month, withSkipped: true, kind: $kind);
         $active = $items->where('is_skipped', false);
@@ -280,8 +322,8 @@ class RecurringExpenseService
         $isDone = fn ($t) => $t->status === 'confirmed' && ($kind !== 'expense' || $t->paid_at !== null);
         // Thu/chi: mục cha chỉ tích khi người dùng tích chính nó (tích giao dịch con không làm mục cha tự tích).
         $checks = in_array($kind, ['expense', 'income'], true)
-            ? RecurringExpenseCheck::whereIn('recurring_expense_id', $items->pluck('id'))->whereDate('period', $key)
-                ->get()->keyBy('recurring_expense_id')
+            ? ($items->isEmpty() ? collect() : RecurringExpenseCheck::whereIn('recurring_expense_id', $items->pluck('id'))->whereDate('period', $key)
+                ->get()->keyBy('recurring_expense_id'))
             : null;
 
         $list = $items->map(function (array $r) use ($entered, $isDone, $family, $year, $month, $checks) {
@@ -324,17 +366,28 @@ class RecurringExpenseService
      */
     public function itemsFor(Family $family, int $year, int $month, bool $withSkipped = false, ?string $kind = 'expense'): Collection
     {
-        if ($this->isPast($family, $year, $month)) {
-            $this->freezeMonth($family, $year, $month);
-        }
+        return self::remember('items:'.$family->id.':'.$year.':'.$month.':'.(int) $withSkipped.':'.($kind ?? '*'),
+            fn () => $this->computeItemsFor($family, $year, $month, $withSkipped, $kind));
+    }
+
+    private function computeItemsFor(Family $family, int $year, int $month, bool $withSkipped, ?string $kind): Collection
+    {
         $key = RecurringExpense::periodKey($year, $month);
-        $rows = RecurringExpenseMonth::where('family_id', $family->id)->whereDate('period', $key)->get()
-            ->keyBy('recurring_expense_id');
-        $templates = RecurringExpense::withTrashed()->where('family_id', $family->id)
-            ->where(fn ($q) => $q->whereIn('id', $rows->keys())
-                ->orWhere(fn ($q) => $q->whereNull('deleted_at')->activeIn($year, $month)))
-            ->when($kind, fn ($q) => $q->where('kind', $kind))
-            ->get()->keyBy('id');
+        // Dữ liệu gốc của tháng (mọi loại) đọc một lần, lọc loại trong PHP.
+        [$rows, $all] = self::remember("raw:{$family->id}:{$key}", function () use ($family, $year, $month, $key) {
+            if ($this->isPast($family, $year, $month)) {
+                $this->freezeMonth($family, $year, $month);
+            }
+            $rows = RecurringExpenseMonth::where('family_id', $family->id)->whereDate('period', $key)->get()
+                ->keyBy('recurring_expense_id');
+            $templates = RecurringExpense::withTrashed()->where('family_id', $family->id)
+                ->where(fn ($q) => $q->whereIn('id', $rows->keys())
+                    ->orWhere(fn ($q) => $q->whereNull('deleted_at')->activeIn($year, $month)))
+                ->get()->keyBy('id');
+
+            return [$rows, $templates];
+        });
+        $templates = $kind ? $all->where('kind', $kind) : $all;
 
         $items = $templates->map(function (RecurringExpense $t) use ($rows) {
             $row = $rows[$t->id] ?? null;
@@ -361,14 +414,11 @@ class RecurringExpenseService
             ];
         })->filter(fn ($i) => $withSkipped || ! $i['is_skipped']);
 
-        $cats = Category::whereIn('id', $items->pluck('category_id'))->get(['id', 'name'])->keyBy('id');
-        $accs = FinancialAccount::whereIn('id', $items->pluck('financial_account_id')->merge($items->pluck('to_account_id'))->filter())
-            ->get(['id', 'name', 'type'])->keyBy('id');
-        $cards = CreditCard::whereIn('id', $items->pluck('credit_card_id')->merge($items->pluck('to_credit_card_id'))->filter())
-            ->get(['id', 'card_name'])->keyBy('id');
-
-        $loans = Liability::whereIn('id', $items->pluck('liability_id')->filter())->get(['id', 'name'])->keyBy('id');
-        $assets = Asset::withTrashed()->whereIn('id', $items->pluck('asset_id')->filter())->get(['id', 'name', 'asset_type', 'assignee_id'])->keyBy('id');
+        $cats = self::byIds(Category::class, $items->pluck('category_id'), ['id', 'name']);
+        $accs = self::byIds(FinancialAccount::class, $items->pluck('financial_account_id')->merge($items->pluck('to_account_id')), ['id', 'name', 'type']);
+        $cards = self::byIds(CreditCard::class, $items->pluck('credit_card_id')->merge($items->pluck('to_credit_card_id')), ['id', 'card_name']);
+        $loans = self::byIds(Liability::class, $items->pluck('liability_id'), ['id', 'name']);
+        $assets = self::byIds(Asset::class, $items->pluck('asset_id'), ['id', 'name', 'asset_type', 'assignee_id'], withTrashed: true);
         // Gửi tích lũy chưa giao ai: thuộc người được giao tài sản.
         $items = $items->map(fn ($i) => $i['kind'] === 'saving' && $i['assignee_id'] === null && $i['asset_id']
             ? array_merge($i, ['assignee_id' => $assets[$i['asset_id']]?->assignee_id]) : $i);
@@ -896,6 +946,9 @@ class RecurringExpenseService
     /** Bản ghi đã thực hiện của khoản cố định trong tháng, theo loại. */
     private function doneRecords(string $kind, array $ids, string $key): Collection
     {
+        if ($ids === []) {
+            return collect();
+        }
         $q = $kind === 'saving' ? AssetContribution::query() : Transaction::query();
 
         return $q->whereIn('recurring_expense_id', $ids)->whereDate('recurring_period', $key)

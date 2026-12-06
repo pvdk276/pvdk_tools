@@ -134,7 +134,7 @@ class ReportService
         $consumption = round((float) $spent()->where('kind', 'expense')->where('expense_nature', 'consumption')->sum('amount'), 2);
         // Chi phí tài chính gồm cả lãi + phí các khoản vay giao cho thành viên (cả nhà cũng tính như vậy).
         $loanCosts = (float) $family->liabilityPayments()->where('status', 'confirmed')
-            ->whereIn('liability_id', $family->liabilities()->assignedTo($memberId)->pluck('id'))
+            ->whereIn('liability_id', $this->memberLoanIds($family, $memberId))
             ->whereBetween('payment_date', $range)
             ->selectRaw('COALESCE(SUM(interest_paid + fee_paid), 0) as s')->value('s');
         $financial = round((float) $spent()->where('kind', 'expense')->where('expense_nature', 'financial')->sum('amount') + $loanCosts, 2);
@@ -152,7 +152,7 @@ class ReportService
                 ->where(fn ($q) => $q->where('assignee_id', $memberId)->when($kind === 'saving', fn ($q) => $q
                     // Kế hoạch tích lũy chưa giao ai: thuộc người được giao tài sản.
                     ->orWhere(fn ($q) => $q->whereNull('assignee_id')
-                        ->whereIn('asset_id', $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id')))))
+                        ->whereIn('asset_id', $this->memberAssetIds($family, $memberId)))))
                 ->whereDate('period', RecurringExpense::periodKey($year, $month))->get(['amount']);
             if ($fixed->isEmpty() && $items->isEmpty()) {
                 return null;
@@ -313,7 +313,7 @@ class ReportService
             ->selectRaw('kind, category_id, SUM(amount) as total, COUNT(*) as cnt')->groupBy('kind', 'category_id')->get();
         $cats = Category::whereIn('id', $rows->pluck('category_id')->filter()->unique())->pluck('name', 'id');
         $loanCosts = round((float) $family->liabilityPayments()->where('status', 'confirmed')
-            ->when($memberId, fn ($q) => $q->whereIn('liability_id', $family->liabilities()->assignedTo($memberId)->pluck('id')))
+            ->when($memberId, fn ($q) => $q->whereIn('liability_id', $this->memberLoanIds($family, $memberId)))
             ->whereBetween('payment_date', $range)
             ->selectRaw('COALESCE(SUM(interest_paid + fee_paid), 0) as s')->value('s'), 2);
 
@@ -418,7 +418,7 @@ class ReportService
         $actual = $this->memberAssetsValueAt($family, $end, $memberId);
         $prev = CarbonImmutable::create($year, $month, 1)->subMonth();
         $opening = $this->memberAssetsValueAt($family, $family->periodRange($prev->year, $prev->month)[1], $memberId);
-        $assetIds = $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id');
+        $assetIds = $this->memberAssetIds($family, $memberId);
         $contributed = round((float) AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
             ->whereIn('asset_id', $assetIds)
             ->whereBetween('contribution_date', [$start->toDateString(), $end->toDateString()])->sum('amount'), 2);
@@ -448,7 +448,7 @@ class ReportService
      */
     public function accumulationPlanned(Family $family, int $year, int $month, ?int $memberId = null): array
     {
-        $memberAssets = $memberId ? $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id')->all() : null;
+        $memberAssets = $memberId ? $this->memberAssetIds($family, $memberId)->all() : null;
         $values = fn (CarbonImmutable $d) => $memberAssets === null
             ? $this->assetValuesAt($family, $d) : $this->assetValuesAt($family, $d)->whereIn('id', $memberAssets)->values();
         $manualOf = fn ($period, string $f) => $memberId ? null : $period->{$f};
@@ -595,10 +595,36 @@ class ReportService
         return round((float) $this->assetValuesAt($family, $date)->sum('value'), 2);
     }
 
+    /** @var array<string, mixed> Tra cứu dùng lại trong một lần tính báo cáo (một instance / request). */
+    private array $onceCache = [];
+
+    private function once(string $key, \Closure $fn): mixed
+    {
+        return array_key_exists($key, $this->onceCache) ? $this->onceCache[$key] : ($this->onceCache[$key] = $fn());
+    }
+
+    /** id tài sản (kể cả đã xóa) giao cho thành viên. */
+    private function memberAssetIds(Family $family, int $memberId): \Illuminate\Support\Collection
+    {
+        return $this->once("massets:{$family->id}:{$memberId}", fn () => $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id'));
+    }
+
+    /** id khoản vay giao cho thành viên. */
+    private function memberLoanIds(Family $family, int $memberId): \Illuminate\Support\Collection
+    {
+        return $this->once("mloans:{$family->id}:{$memberId}", fn () => $family->liabilities()->assignedTo($memberId)->pluck('id'));
+    }
+
+    /** id thẻ tín dụng do thành viên tạo. */
+    private function memberCardIds(Family $family, int $memberId): \Illuminate\Support\Collection
+    {
+        return $this->once("mcards:{$family->id}:{$memberId}", fn () => $family->creditCards()->where('user_id', $memberId)->pluck('id'));
+    }
+
     /** Giá trị tài sản tích lũy giao cho một thành viên tại một ngày (cùng cách tính với cả nhà). */
     public function memberAssetsValueAt(Family $family, CarbonImmutable $date, int $memberId): float
     {
-        $ids = $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id')->all();
+        $ids = $this->memberAssetIds($family, $memberId)->all();
 
         return round((float) $this->assetValuesAt($family, $date)->whereIn('id', $ids)->sum('value'), 2);
     }
@@ -606,7 +632,8 @@ class ReportService
     /** Giá trị từng tài sản tích lũy tại một ngày: [{id, name, value}]. */
     public function assetValuesAt(Family $family, CarbonImmutable $date): \Illuminate\Support\Collection
     {
-        $assets = $family->assets()->where('include_in_net_worth', true)->with(['valuations', 'sales'])->orderBy('id')->get();
+        $assets = $this->once('assets:'.$family->id,
+            fn () => $family->assets()->where('include_in_net_worth', true)->with(['valuations', 'sales'])->orderBy('id')->get());
         $row = fn ($a, float $v) => ['id' => $a->id, 'name' => $a->name, 'value' => round($v, 2)];
         if ($date->greaterThanOrEqualTo(now()->startOfDay())) {
             return $assets->where('status', 'holding')->map(fn ($a) => $row($a, (float) $a->current_value))->values();
@@ -840,9 +867,9 @@ class ReportService
             return $this->memberRemainingCache[$cacheKey.$target];
         }
         $txs = fn () => $family->transactions()->spent()->where('performed_by', $memberId);
-        $cardIds = $family->creditCards()->where('user_id', $memberId)->pluck('id');
-        $loanIds = $family->liabilities()->assignedTo($memberId)->pluck('id');
-        $assetIds = $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id');
+        $cardIds = $this->memberCardIds($family, $memberId);
+        $loanIds = $this->memberLoanIds($family, $memberId);
+        $assetIds = $this->memberAssetIds($family, $memberId);
         $cardPay = fn () => $family->creditCardPayments()->where('status', 'confirmed')->whereIn('credit_card_id', $cardIds);
         $loanPay = fn () => $family->liabilityPayments()->where('status', 'confirmed')->whereIn('liability_id', $loanIds);
         $saving = fn () => AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')->whereIn('asset_id', $assetIds);
@@ -910,7 +937,7 @@ class ReportService
         }
         $recurring = app(RecurringExpenseService::class);
         $key = RecurringExpense::periodKey($year, $month);
-        $memberAssets = $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id');
+        $memberAssets = $this->memberAssetIds($family, $memberId);
         $has = false;
         $fixedOf = fn (string $kind) => $recurring->itemsFor($family, $year, $month, kind: $kind)->where('assignee_id', $memberId);
         $itemsOf = fn (string $kind) => $family->planItems()->where('kind', $kind)
@@ -928,9 +955,9 @@ class ReportService
             }
         }
         $obligations = app(PlanObligationService::class);
-        $loanIds = $family->liabilities()->assignedTo($memberId)->pluck('id')->all();
+        $loanIds = $this->memberLoanIds($family, $memberId)->all();
         $loans = $loanIds ? collect($obligations->loans($family, $year, $month)['items'])->whereIn('liability_id', $loanIds) : collect();
-        $cardIds = $family->creditCards()->where('user_id', $memberId)->pluck('id')->all();
+        $cardIds = $this->memberCardIds($family, $memberId)->all();
         $cards = $cardIds ? collect($obligations->cards($family, $year, $month)['items'])->whereIn('credit_card_id', $cardIds) : collect();
         $planned = fn ($i) => (float) ($i['planned'] ?? $i['amount']);
 
@@ -1026,7 +1053,7 @@ class ReportService
             $expenseLeft += $pi['paid'] ? 0 : max((float) $pi['amount'] - (float) $pi['actual_amount'], (float) $pi['pending_amount'], 0);
         }
         // Tích lũy: khoản gửi cố định + kế hoạch lẻ của thành viên, phần chưa gửi (cùng cách với cả nhà).
-        $memberAssets = $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id');
+        $memberAssets = $this->memberAssetIds($family, $memberId);
         $fixed = $recurring->itemsFor($family, $y, $m, kind: 'saving')->where('assignee_id', $memberId);
         $extra = PlanItem::where('family_id', $family->id)->where('kind', 'saving')
             ->where(fn ($q) => $q->where('assignee_id', $memberId)->orWhere(fn ($q) => $q->whereNull('assignee_id')->whereIn('asset_id', $memberAssets)))
@@ -1619,11 +1646,11 @@ class ReportService
         $range = [$from->toDateString(), $to->toDateString()];
         $txs = fn () => $family->transactions()->spent()->where('performed_by', $memberId)->whereBetween('report_date', $range);
         $income = round((float) $txs()->where('kind', 'income')->sum('amount'), 2);
-        $cards = $family->creditCards()->where('user_id', $memberId)->pluck('id');
+        $cards = $this->memberCardIds($family, $memberId);
         $expense = round((float) $txs()->where('kind', 'expense')->where('payment_method', '!=', 'credit_card')->sum('amount')
             + (float) $family->creditCardPayments()->where('status', 'confirmed')->whereIn('credit_card_id', $cards)
                 ->whereBetween('payment_date', $range)->sum('amount'), 2);
-        $loanIds = $family->liabilities()->assignedTo($memberId)->pluck('id');
+        $loanIds = $this->memberLoanIds($family, $memberId);
         $loan = round((float) $family->liabilityPayments()->where('status', 'confirmed')->whereIn('liability_id', $loanIds)
             ->whereBetween('payment_date', $range)->sum('total_paid'), 2);
         $accumulation = $this->memberAssetsValueAt($family, $to, $memberId);

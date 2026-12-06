@@ -33,7 +33,9 @@ class _AsyncViewState extends State<AsyncView> {
     super.didChangeDependencies();
     final s = context.watch<AppState>();
     final key = '${s.revision}-${widget.watchMonth ? s.month : ''}-${s.api.familyId}';
-    if (key != _key) {
+    // Đang ẩn (tab khác đang mở): hoãn tải lại tới khi hiện lại — tránh mọi màn hình cùng gọi API sau mỗi thao tác.
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (key != _key && (visible || _key == null)) {
       _key = key;
       _reload();
     }

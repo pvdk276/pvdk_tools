@@ -20,6 +20,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'app' => SetCurrentApp::class,
             'family.member' => EnsureFamilyMember::class,
             'member.guard' => MemberWriteGuard::class,
+            'family.cache' => \App\Http\Middleware\CacheFamilyResponse::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

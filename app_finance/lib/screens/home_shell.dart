@@ -72,7 +72,11 @@ class _HomeShellState extends State<HomeShell> {
     final destinations = [_dashboard, _transactions, if (!ownOnly) _plan, _wallets, _more];
     final index = _index.clamp(0, pages.length - 1);
     return Scaffold(
-      body: IndexedStack(index: index, children: pages),
+      // Tab ẩn: tắt TickerMode để AsyncView trong đó hoãn tải lại tới khi tab được mở.
+      body: IndexedStack(
+        index: index,
+        children: [for (var i = 0; i < pages.length; i++) TickerMode(enabled: i == index, child: pages[i])],
+      ),
       // Tab Kế hoạch không có nút nổi: thêm từng mục bằng nút + trong từng phần.
       floatingActionButton: index <= 1
           ? FloatingActionButton(
