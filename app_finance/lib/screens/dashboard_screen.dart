@@ -47,7 +47,14 @@ class DashboardScreen extends StatelessWidget {
           return ListView(
             padding: const EdgeInsets.only(top: 4, bottom: 96),
             children: [
-              _RemainingHero(d['remaining'], readOnly: readOnly, scoped: scoped),
+              _RemainingHero(
+                d['remaining'],
+                readOnly: readOnly,
+                scoped: scoped,
+                // Còn lại thực tế: cả nhà (không phải thành viên) hoặc chính mình khi lọc theo mình.
+                editActual: scoped ? filter == s.myId : !member,
+                memberId: filter,
+              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
                 child: Column(
@@ -153,10 +160,32 @@ class DashboardScreen extends StatelessWidget {
 
 /// Thẻ chính: Còn lại (thực tế), kế hoạch và chênh lệch; chạm để nhập trực tiếp.
 class _RemainingHero extends StatelessWidget {
-  const _RemainingHero(this.r, {this.readOnly = false, this.scoped = false});
+  const _RemainingHero(this.r, {this.readOnly = false, this.scoped = false, this.editActual = false, this.memberId});
 
   final dynamic r;
   final bool readOnly;
+
+  /// Hiện nút sửa Còn lại thực tế ([memberId] != null: của riêng thành viên đó = chính mình).
+  final bool editActual;
+  final int? memberId;
+
+  /// Mở nhập Còn lại thực tế: lấy số chi tiết mới nhất (cả nhà hoặc thành viên) rồi mở hộp nhập.
+  Future<void> _editActual(BuildContext context) async {
+    final s = context.read<AppState>();
+    try {
+      if (memberId == null && r['actual_detail'] != null) {
+        await editRemainingActual(context, r['actual_detail']);
+        return;
+      }
+      final plan = await s.api.get(
+        s.api.f('remaining/plan'),
+        query: {'year': s.year, 'month': s.monthNo, 'member_id': ?memberId},
+      );
+      if (context.mounted) await editRemainingActual(context, plan['actual'], memberId: memberId);
+    } catch (e) {
+      if (context.mounted) showError(context, e);
+    }
+  }
 
   /// Đang lọc theo một thành viên: Còn lại cộng dồn của người đó (cùng công thức với cả nhà).
   final bool scoped;
@@ -186,7 +215,7 @@ class _RemainingHero extends StatelessWidget {
             ),
           ),
           child: InkWell(
-            onTap: readOnly ? null : () => editRemainingActual(context, r['actual_detail']),
+            onTap: editActual ? () => _editActual(context) : null,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
               child: Column(
@@ -200,7 +229,18 @@ class _RemainingHero extends StatelessWidget {
                         'Còn lại · thực tế',
                         style: TextStyle(color: white70, fontWeight: FontWeight.w600),
                       ),
-                      if (!readOnly) ...[const Spacer(), const Icon(Icons.edit_rounded, color: white70, size: 18)],
+                      if (editActual) ...[
+                        const Spacer(),
+                        IconButton(
+                          tooltip: 'Nhập Còn lại thực tế',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          style: IconButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: .18)),
+                          icon: const Icon(Icons.edit_rounded, color: Colors.white, size: 18),
+                          onPressed: () => _editActual(context),
+                        ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 8),
