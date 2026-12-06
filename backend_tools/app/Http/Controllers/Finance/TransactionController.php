@@ -50,7 +50,11 @@ class TransactionController extends Controller
         }
         $q->when($request->query('from'), fn ($q, $d) => $q->whereDate('transaction_date', '>=', $d))
             ->when($request->query('to'), fn ($q, $d) => $q->whereDate('transaction_date', '<=', $d))
-            ->when($request->query('search'), fn ($q, $s) => $q->where('description', 'like', "%{$s}%"));
+            // Tìm theo mô tả, ghi chú, số tham chiếu hoặc tên danh mục.
+            ->when(trim((string) $request->query('search')), fn ($q, $s) => $q->where(fn ($q) => $q
+                ->where('description', 'like', "%{$s}%")->orWhere('note', 'like', "%{$s}%")
+                ->orWhere('reference_no', 'like', "%{$s}%")
+                ->orWhereHas('category', fn ($c) => $c->where('name', 'like', "%{$s}%"))));
 
         $page = $q->orderByDesc('transaction_date')->orderByDesc('id')->paginate($request->integer('per_page', 50));
         if ($range) {

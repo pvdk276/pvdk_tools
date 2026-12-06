@@ -141,6 +141,8 @@ class DashboardScreen extends StatelessWidget {
               if (!member || scoped) _DueSoon(d['due_soon']),
               if (!member) _OverBudget(List.from(d['over_budget'] ?? [])),
               if (!member || scoped) _TrendCard(List.from(d['trend'])),
+              // Thực tế theo danh mục của tháng đang xem (theo bộ lọc thành viên).
+              if (d['by_category'] != null) _ByCategory(d['by_category'], month: s.monthNo),
             ],
           );
         },
@@ -747,6 +749,142 @@ class _OverBudget extends StatelessWidget {
                   ),
                 ],
               ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Thực tế theo danh mục trong tháng: Chi / Thu, tỷ trọng từng danh mục (tổng khớp thẻ Thu / Chi).
+class _ByCategory extends StatefulWidget {
+  const _ByCategory(this.data, {required this.month});
+
+  final dynamic data;
+  final int month;
+
+  @override
+  State<_ByCategory> createState() => _ByCategoryState();
+}
+
+class _ByCategoryState extends State<_ByCategory> {
+  String _kind = 'expense';
+  bool _all = false;
+
+  static const _top = 8;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final d = widget.data[_kind] ?? {'items': [], 'total': 0};
+    final items = List.from(d['items'] ?? []);
+    final shown = _all ? items : items.take(_top).toList();
+    final color = _kind == 'income' ? AppColors.income : AppColors.expense;
+    return SectionCard(
+      title: 'Theo danh mục · tháng ${widget.month}',
+      icon: Icons.donut_large_rounded,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SegmentedButton<String>(
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 'expense', label: Text('Chi')),
+                  ButtonSegment(value: 'income', label: Text('Thu')),
+                ],
+                selected: {_kind},
+                onSelectionChanged: (v) => setState(() {
+                  _kind = v.first;
+                  _all = false;
+                }),
+              ),
+              const Spacer(),
+              Text(
+                money(d['total']),
+                style: TextStyle(fontWeight: FontWeight.w800, color: color),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                _kind == 'income' ? 'Chưa có khoản thu trong tháng.' : 'Chưa có khoản chi trong tháng.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: cs.onSurfaceVariant),
+              ),
+            ),
+          for (final i in shown)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  IconBubble(
+                    i['category_id'] == null ? Icons.percent_rounded : categoryIcon(i['name'], type: _kind),
+                    color: colorFor(i['name']),
+                    size: 34,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                i['name'] ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            Text(
+                              money(i['amount'], symbol: false),
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: LinearProgressIndicator(
+                                  value: (toNum(i['share']) / 100).clamp(0, 1).toDouble(),
+                                  minHeight: 6,
+                                  color: colorFor(i['name']),
+                                  backgroundColor: cs.surfaceContainerHighest,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 44,
+                              child: Text(
+                                '${toNum(i['share']).toStringAsFixed(1)}%',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (items.length > _top)
+            TextButton(
+              onPressed: () => setState(() => _all = !_all),
+              child: Text(_all ? 'Thu gọn' : 'Xem thêm ${items.length - _top} danh mục'),
             ),
         ],
       ),

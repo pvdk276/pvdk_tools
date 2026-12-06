@@ -23,12 +23,21 @@ class PlanItemService
         $txs = Transaction::whereIn('plan_item_id', $items->pluck('id'))->where('status', '!=', 'cancelled')
             ->orderBy('id')->get(['id', 'plan_item_id', 'kind', 'status', 'amount', 'paid_at', 'payment_method', 'transaction_date']);
 
-        return $items->map(function (PlanItem $i) use ($txs) {
+        // Kế hoạch tích lũy chưa giao ai: thuộc người được giao tài sản.
+        $assetOwners = \App\Models\Finance\Asset::withTrashed()->whereIn('id', $items->where('kind', 'saving')->pluck('asset_id')->filter())
+            ->pluck('assignee_id', 'id');
+
+        return $items->map(function (PlanItem $i) use ($txs, $assetOwners) {
             $mine = $txs->where('plan_item_id', $i->id)->values();
             $done = $mine->filter(fn ($t) => $this->isDone($t));
             $first = $mine->first();
 
-            return $i->toArray() + [
+            $row = $i->toArray();
+            if ($i->kind === 'saving' && $row['assignee_id'] === null && $i->asset_id) {
+                $row['assignee_id'] = $assetOwners[$i->asset_id] ?? null;
+            }
+
+            return $row + [
                 'paid' => $i->paid_at !== null,
                 'entered' => $mine->isNotEmpty(),
                 'actual' => round((float) $mine->sum('amount'), 2), // số đã ghi nhận (kể cả chưa thanh toán)

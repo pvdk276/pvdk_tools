@@ -40,11 +40,14 @@ class TransferService
         $v = $this->validated($family, $data);
 
         return DB::transaction(function () use ($family, $v, $data) {
-            $out = $family->transactions()->create($this->outFields($family, $v) + [
+            // Chuyển tiền cố định: cả hai bên gắn khoản cố định (bên chi = kế hoạch chi của người chuyển,
+            // bên thu = kế hoạch thu của người nhận).
+            $link = [
                 'recurring_expense_id' => $data['recurring_expense_id'] ?? null,
                 'recurring_period' => $data['recurring_period'] ?? null,
-            ]);
-            $in = $family->transactions()->create($this->inFields($family, $v) + ['transfer_pair_id' => $out->id]);
+            ];
+            $out = $family->transactions()->create($this->outFields($family, $v) + $link);
+            $in = $family->transactions()->create($this->inFields($family, $v) + $link + ['transfer_pair_id' => $out->id]);
             $out->update(['transfer_pair_id' => $in->id]);
             $this->post($out, $in);
 

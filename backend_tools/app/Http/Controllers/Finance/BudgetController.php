@@ -60,7 +60,15 @@ class BudgetController extends Controller
         $data = $request->validate([
             'year' => 'required|integer|min:2000|max:2100',
             'month' => 'required|integer|min:1|max:12',
+            'member_id' => 'nullable|integer',
         ]);
+        // Lọc theo thành viên: tài sản và kế hoạch tích lũy giao cho người đó (chỉ xem của mình → luôn là mình).
+        $member = \App\Http\Middleware\EnsureFamilyMember::ownOnly($request) ? $request->user()->id : ($data['member_id'] ?? null);
+        if ($member) {
+            abort_unless($family->memberships()->where('member_id', $member)->exists(), 422, 'Thành viên không thuộc gia đình.');
+
+            return $reports->memberAccumulation($family, $data['year'], $data['month'], (int) $member);
+        }
 
         return $reports->accumulation($family, $data['year'], $data['month']);
     }

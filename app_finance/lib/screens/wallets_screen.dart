@@ -178,12 +178,15 @@ class _AccountsTab extends StatelessWidget {
     final inactive = a['status'] != 'active';
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      leading: markBubbleFor(
-        a,
-        accountTypeIcons[a['type']] ?? Icons.wallet,
-        fallbackKey: a['name'],
-        size: 42,
-        override: inactive ? Theme.of(context).colorScheme.outline : null,
+      leading: WithAssignee(
+        a['user_id'],
+        child: markBubbleFor(
+          a,
+          accountTypeIcons[a['type']] ?? Icons.wallet,
+          fallbackKey: a['name'],
+          size: 42,
+          override: inactive ? Theme.of(context).colorScheme.outline : null,
+        ),
       ),
       title: Text(a['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: inactive
@@ -297,6 +300,12 @@ class CreditCardVisual extends StatelessWidget {
                             style: const TextStyle(color: w70, fontWeight: FontWeight.w700, fontSize: 13),
                           ),
                         ),
+                        // Thành viên sở hữu thẻ (người tạo).
+                        if (c['user_id'] != null)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: AssigneeAvatar(c['user_id'], size: 22, border: true),
+                          ),
                         Text(
                           (c['network'] ?? '').toString().toUpperCase(),
                           style: const TextStyle(
@@ -445,7 +454,11 @@ class _LoansTab extends StatelessWidget {
                   children: [
                     WithAssignee(
                       l['assignee_id'],
-                      child: IconBubble(active ? loanIcon(l['name']) : Icons.check_circle_rounded, color: color, size: 42),
+                      child: IconBubble(
+                        active ? loanIcon(l['name']) : Icons.check_circle_rounded,
+                        color: color,
+                        size: 42,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(

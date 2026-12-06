@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -30,6 +32,74 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   String? _kind;
   String? _status;
   String? _method;
+  int? _categoryId;
+  String _search = '';
+  bool _searching = false;
+  final _searchCtrl = TextEditingController();
+  Timer? _debounce;
+  List _categories = [];
+
+  @override
+  void initState() {
+    super.initState();
+    final s = context.read<AppState>();
+    s.api
+        .get(s.api.f('categories'))
+        .then((r) {
+          if (mounted) setState(() => _categories = List.from(r));
+        })
+        .catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onSearch(String v) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), () {
+      if (mounted && v.trim() != _search) setState(() => _search = v.trim());
+    });
+  }
+
+  /// Danh mục theo tab đang chọn (Chi gồm cả "Chuyển tiền").
+  List get _kindCategories =>
+      _categories.where((c) => _kind == null || c['type'] == _kind).toList()
+        ..sort((a, b) => '${a['type']}${a['name']}'.compareTo('${b['type']}${b['name']}'));
+
+  Widget _categoryButton(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final selected = _categories.cast<dynamic>().firstWhere((c) => c['id'] == _categoryId, orElse: () => null);
+    return PopupMenuButton<int>(
+      tooltip: 'Lọc theo loại',
+      icon: Icon(
+        selected != null ? categoryIcon(selected['name'], type: selected['type']) : Icons.category_rounded,
+        color: selected != null ? cs.primary : null,
+      ),
+      onSelected: (v) => setState(() => _categoryId = v == 0 ? null : v),
+      itemBuilder: (_) => [
+        const PopupMenuItem(
+          value: 0,
+          child: ListTile(leading: Icon(Icons.all_inclusive), title: Text('Tất cả loại')),
+        ),
+        for (final c in _kindCategories)
+          PopupMenuItem(
+            value: c['id'] as int,
+            child: ListTile(
+              leading: Icon(
+                categoryIcon(c['name'], type: c['type']),
+                color: c['type'] == 'income' ? AppColors.income : AppColors.expense,
+              ),
+              title: Text(c['name']),
+              trailing: c['id'] == _categoryId ? Icon(Icons.check_rounded, color: cs.primary) : null,
+            ),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,13 +109,41 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final filtered = _status != null || _method != null;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Giao dịch'),
+        title: _searching
+            ? TextField(
+                controller: _searchCtrl,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                decoration: const InputDecoration(
+                  hintText: 'Tìm theo mô tả…',
+                  border: InputBorder.none,
+                  filled: false,
+                  isDense: true,
+                ),
+                onChanged: _onSearch,
+                onSubmitted: (v) => setState(() => _search = v.trim()),
+              )
+            : const Text('Giao dịch'),
         actions: [
           IconButton(
-            tooltip: 'Khoản chi có chi tiết',
-            icon: const Icon(Icons.folder_copy_rounded),
-            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseGroupsScreen())),
+            tooltip: _searching ? 'Đóng tìm kiếm' : 'Tìm kiếm',
+            icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
+            onPressed: () => setState(() {
+              _searching = !_searching;
+              if (!_searching) {
+                _debounce?.cancel();
+                _searchCtrl.clear();
+                _search = '';
+              }
+            }),
           ),
+          _categoryButton(context),
+          if (!_searching)
+            IconButton(
+              tooltip: 'Khoản chi có chi tiết',
+              icon: const Icon(Icons.folder_copy_rounded),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseGroupsScreen())),
+            ),
           PopupMenuButton<String?>(
             tooltip: 'Phương thức',
             icon: Icon(
@@ -112,7 +210,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         ),
       ),
       body: AsyncView(
-        key: ValueKey('$_kind$_status$_method$member'),
+        key: ValueKey('$_kind$_status$_method$member-$_categoryId-$_search'),
         load: () {
           final period = {'year': s.year, 'month': s.monthNo};
           return Future.wait([
@@ -123,6 +221,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 'kind': _kind,
                 'status': _status,
                 'payment_method': _method,
+                'category_id': ?_categoryId,
+                if (_search.isNotEmpty) 'search': _search,
                 // Chuyển tiền nằm trong mục Chi.
                 if (_kind == 'expense') 'include_transfer': 1,
                 'member_id': ?member,
@@ -174,7 +274,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         selected: selected,
         selectedColor: kind == null ? Theme.of(context).colorScheme.primary : color,
         labelStyle: TextStyle(color: selected ? Colors.white : null, fontWeight: FontWeight.w600),
-        onSelected: (_) => setState(() => _kind = kind),
+        onSelected: (_) => setState(() {
+          _kind = kind;
+          // Danh mục không thuộc tab mới → bỏ lọc.
+          final c = _categories.cast<dynamic>().firstWhere((c) => c['id'] == _categoryId, orElse: () => null);
+          if (c != null && kind != null && c['type'] != kind) _categoryId = null;
+        }),
       ),
     );
   }
@@ -979,7 +1084,11 @@ class TransactionDetailScreen extends StatelessWidget {
                   child: InfoNote(
                     'Chuyển tiền: liên kết với khoản ${kind == 'expense' ? 'thu' : 'chi'} '
                     '${tx['pair']?['performer']?['name'] != null ? 'của ${tx['pair']['performer']['name']} ' : ''}'
-                    '${tx['pair']?['account']?['name'] != null ? '(${tx['pair']['account']['name']})' : tx['pair']?['credit_card']?['card_name'] != null ? '(thẻ ${tx['pair']['credit_card']['card_name']})' : ''}. '
+                    '${tx['pair']?['account']?['name'] != null
+                        ? '(${tx['pair']['account']['name']})'
+                        : tx['pair']?['credit_card']?['card_name'] != null
+                        ? '(thẻ ${tx['pair']['credit_card']['card_name']})'
+                        : ''}. '
                     'Sửa hoặc hủy sẽ áp dụng cho cả hai.',
                   ),
                 ),

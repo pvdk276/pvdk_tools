@@ -368,9 +368,12 @@ class RecurringExpenseService
             ->get(['id', 'card_name'])->keyBy('id');
 
         $loans = Liability::whereIn('id', $items->pluck('liability_id')->filter())->get(['id', 'name'])->keyBy('id');
-        $assets = Asset::withTrashed()->whereIn('id', $items->pluck('asset_id')->filter())->get(['id', 'name', 'asset_type'])->keyBy('id');
+        $assets = Asset::withTrashed()->whereIn('id', $items->pluck('asset_id')->filter())->get(['id', 'name', 'asset_type', 'assignee_id'])->keyBy('id');
+        // Gửi tích lũy chưa giao ai: thuộc người được giao tài sản.
+        $items = $items->map(fn ($i) => $i['kind'] === 'saving' && $i['assignee_id'] === null && $i['asset_id']
+            ? array_merge($i, ['assignee_id' => $assets[$i['asset_id']]?->assignee_id]) : $i);
 
-        return $items->map(fn ($i) => $i + [
+        $items = $items->map(fn ($i) => $i + [
             'category' => $cats[$i['category_id']] ?? null,
             'account' => $accs[$i['financial_account_id']] ?? null,
             'credit_card' => $cards[$i['credit_card_id']] ?? null,
@@ -378,7 +381,36 @@ class RecurringExpenseService
             'to_credit_card' => $cards[$i['to_credit_card_id']] ?? null,
             'liability' => $loans[$i['liability_id']] ?? null,
             'asset' => $assets[$i['asset_id']] ?? null,
-        ])->sortBy([['day_of_month', 'asc'], ['id', 'asc']])->values();
+        ]);
+        if ($kind === 'income') {
+            $items = $items->concat($this->transferIncomeItems($family, $year, $month, $withSkipped));
+        }
+
+        return $items->sortBy([['day_of_month', 'asc'], ['id', 'asc']])->values();
+    }
+
+    /**
+     * Bên nhận của chuyển tiền cố định, dạng khoản thu kế hoạch của người nhận (cùng id với khoản chuyển):
+     * giao cho người nhận (assignee_id = receiver), sender_id = người chuyển, transfer_side = in.
+     * Sửa / tích / bỏ tích vẫn thao tác trên khoản chuyển tiền gốc (áp dụng cho cả hai bên).
+     */
+    public function transferIncomeItems(Family $family, int $year, int $month, bool $withSkipped = false): Collection
+    {
+        $out = $this->itemsFor($family, $year, $month, $withSkipped, 'expense')->where('is_transfer', true);
+        if ($out->isEmpty()) {
+            return collect();
+        }
+        // Chỉ tra cứu (không tạo mới trong lúc đọc): danh mục thu "Chuyển tiền" có sẵn từ lần chuyển đầu tiên.
+        $cat = Category::where('family_id', $family->id)->where('type', 'income')
+            ->where('name', TransactionService::TRANSFER_CATEGORY)->first(['id', 'name']);
+
+        return $out->map(fn ($i) => array_merge($i, [
+            'transfer_side' => 'in',
+            'sender_id' => $i['assignee_id'],
+            'assignee_id' => $i['receiver_id'] ?? $i['assignee_id'],
+            'category_id' => $cat?->id,
+            'category' => $cat,
+        ]))->values();
     }
 
     /** Sửa riêng một tháng (kể cả tháng đã qua); không ảnh hưởng cài đặt chung và các tháng khác. */
@@ -851,6 +883,8 @@ class RecurringExpenseService
         $q = $kind === 'saving' ? AssetContribution::query() : Transaction::query();
 
         return $q->whereIn('recurring_expense_id', $ids)->whereDate('recurring_period', $key)
+            // Chuyển tiền cố định gắn cả bên chi lẫn bên thu: thu/chi chỉ lấy bên cùng loại.
+            ->when(in_array($kind, ['expense', 'income'], true), fn ($q) => $q->where('kind', $kind))
             ->where('status', '!=', 'cancelled')->orderBy('id')->get();
     }
 

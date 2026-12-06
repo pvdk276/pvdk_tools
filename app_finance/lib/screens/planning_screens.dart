@@ -332,7 +332,11 @@ class RecurringChecklist extends StatelessWidget {
                     if (!paid && !skipped && r['entered'] == true)
                       (_income ? 'Đã ghi nhận, chưa nhận' : 'Đã ghi nhận, chưa trả', AppColors.warning),
                     if ((r['entries_count'] ?? 0) > 1) ('${r['entries_count']} giao dịch', null),
-                    if (_targetName(r) != null) (_targetName(r)!, null),
+                    // Bên nhận của chuyển tiền cố định (tab Thu): "← từ người chuyển".
+                    if (r['transfer_side'] == 'in')
+                      ('← từ ${s.memberName(r['sender_id']) ?? 'thành viên'}', null)
+                    else if (_targetName(r) != null)
+                      (_targetName(r)!, null),
                     if (!skipped && r['is_custom'] == true) ('Sửa riêng', cs.primary),
                     if ((r['details'] as List?)?.isNotEmpty ?? false)
                       ('${(r['details'] as List).length} chi tiết', null),
@@ -404,8 +408,9 @@ class RecurringChecklist extends StatelessWidget {
 /// Mục cha đã có mục con: thực tế = tổng các mục con, không sửa số ở đây.
 Future<void> toggleRecurring(BuildContext context, dynamic r, String kind) async {
   final s = context.read<AppState>();
-  if (kind == 'income' || isTargetKind(kind)) return _toggleIncome(context, r, kind);
+  // Chuyển tiền cố định (cả bên nhận hiện ở tab Thu): tích = chuyển, tạo cả chi và thu.
   if (r['is_transfer'] == true) return _toggleTransfer(context, r);
+  if (kind == 'income' || isTargetKind(kind)) return _toggleIncome(context, r, kind);
   if (r['paid'] == true) {
     final ok = await confirm(
       context,
@@ -1097,8 +1102,12 @@ class _RecurringFormState extends State<_RecurringForm> {
       if (widget.kind == 'expense') 'receiver_id': transfer ? _receiverId : null,
       'amount': parseMoney(_amount.text),
       'payment_method': _target || transfer ? 'bank' : _method,
-      'financial_account_id': !_target && !transfer && (_method == 'credit_card' || _method == 'other') ? null : _accountId,
-      'credit_card_id': transfer ? null : ((_target ? widget.kind == 'card' : _method == 'credit_card') ? _cardId : null),
+      'financial_account_id': !_target && !transfer && (_method == 'credit_card' || _method == 'other')
+          ? null
+          : _accountId,
+      'credit_card_id': transfer
+          ? null
+          : ((_target ? widget.kind == 'card' : _method == 'credit_card') ? _cardId : null),
       if (widget.kind == 'saving') 'asset_id': _assetId,
       if (!_target) 'assignee_id': _assigneeId,
       'day_of_month': _day,
@@ -1180,7 +1189,10 @@ class _RecurringFormState extends State<_RecurringForm> {
                 MemberAvatar(m['name'], size: 22),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(m['id'] == s.myId ? 'Tôi (${m['name']})' : m['name'] ?? '', overflow: TextOverflow.ellipsis),
+                  child: Text(
+                    m['id'] == s.myId ? 'Tôi (${m['name']})' : m['name'] ?? '',
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
             ),
@@ -1314,7 +1326,11 @@ class _RecurringFormState extends State<_RecurringForm> {
                       padding: const EdgeInsets.only(top: 12),
                       child: SegmentedButton<bool>(
                         segments: const [
-                          ButtonSegment(value: false, icon: Icon(Icons.receipt_long_rounded), label: Text('Chi thường')),
+                          ButtonSegment(
+                            value: false,
+                            icon: Icon(Icons.receipt_long_rounded),
+                            label: Text('Chi thường'),
+                          ),
                           ButtonSegment(value: true, icon: Icon(Icons.swap_horiz_rounded), label: Text('Chuyển tiền')),
                         ],
                         selected: {_transfer},

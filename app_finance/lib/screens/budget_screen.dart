@@ -1569,17 +1569,41 @@ class _SavingTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
+    // Lọc thành viên: tài sản, khoản gửi cố định và kế hoạch tích lũy giao cho người đó.
+    final filter = context.select<AppState, int?>((s) => s.memberFilter);
     return AsyncView(
+      key: ValueKey(filter),
       load: () {
         final q = {'year': s.year, 'month': s.monthNo};
         return Future.wait([
           s.api.get(s.api.f('recurring-expenses'), query: {...q, 'kind': 'saving'}),
-          s.api.get(s.api.f('accumulation'), query: q),
+          s.api.get(s.api.f('accumulation'), query: {...q, 'member_id': ?filter}),
           s.api.get(s.api.f('plan-items'), query: {...q, 'kind': 'saving'}),
         ]);
       },
       builder: (context, all, reload) {
-        final data = all[0];
+        var data = all[0];
+        var planItems = all[2];
+        if (filter != null) {
+          bool mine(dynamic r) => r['assignee_id'] == filter;
+          final rs = List.from(data['items']).where(mine).toList();
+          final paid = rs.where((r) => r['paid'] == true);
+          data = {
+            ...Map.from(data),
+            'items': rs,
+            'planned_total': rs.where((r) => r['is_skipped'] != true).fold<double>(0, (a, r) => a + toNum(r['amount'])),
+            'paid_total': paid.fold<double>(0, (a, r) => a + toNum(r['confirmed_amount'])),
+            'paid_count': paid.length,
+            // Gửi thêm lẻ không gắn thành viên → ẩn khi lọc.
+            'extra': null,
+          };
+          final pis = List.from(planItems['items'] ?? []).where(mine).toList();
+          planItems = {
+            ...Map.from(planItems),
+            'items': pis,
+            'total': pis.fold<double>(0, (a, i) => a + toNum(i['amount'])),
+          };
+        }
         final extra = data['extra'] ?? {'items': [], 'total': 0};
         final items = List.from(extra['items']);
         return ListView(
@@ -1587,7 +1611,7 @@ class _SavingTab extends StatelessWidget {
           children: [
             _AccumulationCard(all[1], color: _color),
             _AccumulationBreakdown(acc: all[1], color: _color),
-            _SavingPlanItems(all[2], acc: all[1], color: _color),
+            _SavingPlanItems(planItems, acc: all[1], color: _color),
             RecurringChecklist(data),
             if (items.isNotEmpty)
               PlanSection(
