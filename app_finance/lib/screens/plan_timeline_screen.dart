@@ -48,15 +48,19 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
   Object? _error;
   int? _revision;
 
+  /// Bộ lọc thành viên đang áp dụng (null = cả nhà).
+  int? _member;
+
   bool get _actual => _tab.index == 1;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final s = context.watch<AppState>();
-    if (_revision != s.revision) {
+    if (_revision != s.revision || _member != s.memberFilter) {
       final first = _revision == null;
       _revision = s.revision;
+      _member = s.memberFilter;
       if (first) {
         _init(s);
       } else {
@@ -104,8 +108,13 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
     }
   }
 
-  Future<Map> _fetch(AppState s, int year, {bool refresh = false}) async =>
-      Map.from(await s.api.get(s.api.f('reports/timeline'), query: {'year': year, if (refresh) 'refresh': 1}) as Map);
+  Future<Map> _fetch(AppState s, int year, {bool refresh = false}) async => Map.from(
+    await s.api.get(
+      s.api.f('reports/timeline'),
+      // Lọc thành viên: timeline chỉ phần của người đó.
+      query: {'year': year, if (refresh) 'refresh': 1, 'member_id': ?s.memberFilter},
+    ) as Map,
+  );
 
   /// Nút tải lại: tính lại mọi năm (năm đang hiện tải ngay, năm khác khi cuộn tới).
   void _reload() {
@@ -126,16 +135,20 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() {});
     });
+    final member = _member;
     _fetch(s, year, refresh: refresh)
         .then((d) {
-          if (mounted) setState(() => _data[year] = d);
+          // Đã đổi bộ lọc thành viên trong lúc tải → bỏ kết quả cũ.
+          if (mounted && member == _member) setState(() => _data[year] = d);
         })
         .catchError((Object e) {
           if (mounted) showError(context, e);
         })
         .whenComplete(() {
           _pending.remove(year);
-          if (mounted) setState(() {});
+          if (!mounted) return;
+          setState(() {});
+          if (member != _member) _ensure(year);
         });
   }
 

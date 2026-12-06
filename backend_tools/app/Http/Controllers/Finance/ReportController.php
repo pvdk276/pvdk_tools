@@ -59,9 +59,16 @@ class ReportController extends Controller
      */
     public function timeline(Request $request, Family $family)
     {
-        $data = $request->validate(['year' => 'required|integer|min:2000|max:2100', 'refresh' => 'nullable|boolean']);
+        $data = $request->validate([
+            'year' => 'required|integer|min:2000|max:2100', 'refresh' => 'nullable|boolean', 'member_id' => 'nullable|integer',
+        ]);
+        // Lọc theo thành viên: chỉ phần của người đó (chỉ xem của mình → luôn là mình).
+        $member = \App\Http\Middleware\EnsureFamilyMember::ownOnly($request) ? $request->user()->id : ($data['member_id'] ?? null);
+        if ($member) {
+            abort_unless($family->memberships()->where('member_id', $member)->exists(), 422, 'Thành viên không thuộc gia đình.');
+        }
 
-        return $this->reports->cachedTimeline($family, $data['year'], $request->boolean('refresh'));
+        return $this->reports->cachedTimeline($family, $data['year'], $request->boolean('refresh'), $member ? (int) $member : null);
     }
 
     public function netWorth(Family $family)

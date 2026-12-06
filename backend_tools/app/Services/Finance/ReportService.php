@@ -840,6 +840,10 @@ class ReportService
     public function memberRemainingActual(Family $family, int $year, int $month, int $memberId): array
     {
         $target = $year * 12 + $month;
+        $cacheKey = $family->id.':'.$memberId.':';
+        if (isset($this->memberRemainingCache[$cacheKey.$target])) {
+            return $this->memberRemainingCache[$cacheKey.$target];
+        }
         $txs = fn () => $family->transactions()->spent()->where('performed_by', $memberId);
         $cardIds = $family->creditCards()->where('user_id', $memberId)->pluck('id');
         $loanIds = $family->liabilities()->assignedTo($memberId)->pluck('id');
@@ -886,9 +890,142 @@ class ReportService
                 'loan' => $loan,
                 'saving' => $save,
             ];
+            $this->memberRemainingCache[$cacheKey.$k] = $row;
         }
 
         return $row;
+    }
+
+    /** @var array<string, array> */
+    private array $memberRemainingCache = [];
+
+    /**
+     * Kế hoạch tháng của một thành viên: khoản cố định + kế hoạch lẻ giao cho người đó
+     * (thu gồm bên nhận chuyển tiền cố định; tích lũy chưa giao ai thuộc người được giao tài sản),
+     * trả vay KH = các kỳ đến hạn của khoản vay giao cho người đó.
+     *
+     * @return array{income: float, expense: float, loan: float, saving: float, has_plan: bool}
+     */
+    public function memberPlanTotals(Family $family, int $year, int $month, int $memberId): array
+    {
+        $recurring = app(RecurringExpenseService::class);
+        $key = RecurringExpense::periodKey($year, $month);
+        $memberAssets = $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id');
+        $has = false;
+        $sum = function (string $kind) use ($family, $year, $month, $memberId, $recurring, $key, $memberAssets, &$has) {
+            $fixed = $recurring->itemsFor($family, $year, $month, kind: $kind)->where('assignee_id', $memberId);
+            $items = $family->planItems()->where('kind', $kind)
+                ->where(fn ($q) => $q->where('assignee_id', $memberId)->when($kind === 'saving', fn ($q) => $q
+                    ->orWhere(fn ($q) => $q->whereNull('assignee_id')->whereIn('asset_id', $memberAssets))))
+                ->whereDate('period', $key)->get(['amount']);
+            $has = $has || $fixed->isNotEmpty() || $items->isNotEmpty();
+
+            return round((float) $fixed->sum('amount') + (float) $items->sum('amount'), 2);
+        };
+        $loanIds = $family->liabilities()->assignedTo($memberId)->pluck('id')->all();
+        $loans = $loanIds ? collect(app(PlanObligationService::class)->loans($family, $year, $month)['items'])->whereIn('liability_id', $loanIds)
+            : collect();
+
+        return [
+            'income' => $sum('income'),
+            'expense' => $sum('expense'),
+            'saving' => $sum('saving'),
+            'loan' => round((float) $loans->sum('amount'), 2),
+            'has_plan' => $has || $loans->isNotEmpty(),
+        ];
+    }
+
+    /**
+     * Timeline 12 tháng của một thành viên (cùng cấu trúc với timeline cả nhà), chỉ phần của người đó:
+     *  - Thực tế: Thu/Chi theo người thực hiện (Chi = chi không bằng thẻ + thanh toán thẻ của người đó), Vay = khoản vay được giao,
+     *    Còn lại = cộng dồn của thành viên, Tích lũy = giá trị tài sản được giao cuối tháng.
+     *  - Kế hoạch: Còn lại = đầu tháng (thực tế tháng trước; tháng tương lai = KH tháng trước) + Thu − Chi − Vay − Gửi tích lũy KH.
+     */
+    public function memberTimeline(Family $family, int $year, int $memberId): array
+    {
+        [$cy, $cm] = $family->periodOf(now());
+        $current = $cy * 12 + $cm;
+        $months = [];
+        $prevPlannedAcc = $this->accumulationPlanned($family, $year - 1, 12, $memberId)['planned'];
+        $prevActualAcc = $this->memberAssetsValueAt($family, $family->periodRange($year - 1, 12)[1], $memberId);
+        $prevPlannedRemaining = null;
+        for ($m = 1; $m <= 12; $m++) {
+            $key = $year * 12 + $m;
+            $status = $key < $current ? 'past' : ($key === $current ? 'current' : 'future');
+            [$start, $end] = $family->periodRange($year, $m);
+            $plan = $this->memberPlanTotals($family, $year, $m, $memberId);
+            // Đầu tháng KH: tháng trước đã qua / đang diễn ra → thực tế; xa hơn → KH tháng trước (lũy kế).
+            $p = CarbonImmutable::create($year, $m, 1)->subMonth();
+            $opening = match (true) {
+                $key - 1 <= $current => $this->memberRemainingActual($family, $p->year, $p->month, $memberId)['actual'],
+                $prevPlannedRemaining !== null => $prevPlannedRemaining,
+                default => $this->memberTimelinePlannedRemaining($family, $p->year, $p->month, $memberId),
+            };
+            $remainingPlanned = round($opening + $plan['income'] - $plan['expense'] - $plan['loan'] - $plan['saving'], 2);
+            $accPlanned = $this->accumulationPlanned($family, $year, $m, $memberId)['planned'];
+
+            $actual = null;
+            if ($status !== 'future') {
+                $ra = $this->memberRemainingActual($family, $year, $m, $memberId);
+                $acc = $this->memberAssetsValueAt($family, $end, $memberId);
+                $actual = [
+                    'income' => $ra['income'],
+                    'expense' => round($ra['expense'] + $ra['card'], 2),
+                    'loan' => $ra['loan'],
+                    'remaining' => $ra['actual'],
+                    'saving' => round($acc - $prevActualAcc, 2),
+                    'accumulation' => $acc,
+                    'total_assets' => round($ra['actual'] + $acc, 2),
+                ];
+            }
+
+            $months[] = [
+                'year' => $year,
+                'month' => $m,
+                'start' => $start->toDateString(),
+                'end' => $end->toDateString(),
+                'status' => $status,
+                'planned' => [
+                    'income' => $plan['income'],
+                    'expense' => $plan['expense'],
+                    'loan' => $plan['loan'],
+                    'remaining' => $remainingPlanned,
+                    'saving' => round($accPlanned - $prevPlannedAcc, 2),
+                    'accumulation' => $accPlanned,
+                    'total_assets' => round($remainingPlanned + $accPlanned, 2),
+                ],
+                'actual' => $actual,
+            ];
+            $prevPlannedAcc = $accPlanned;
+            $prevActualAcc = $actual['accumulation'] ?? $prevActualAcc;
+            $prevPlannedRemaining = $remainingPlanned;
+        }
+
+        $first = $family->transactions()->where('performed_by', $memberId)->min('report_date');
+
+        return [
+            'year' => $year,
+            'member_id' => $memberId,
+            'current' => ['year' => $cy, 'month' => $cm],
+            'first_year' => $first ? $family->periodOf(CarbonImmutable::parse($first))[0] : $cy,
+            'months' => $months,
+        ];
+    }
+
+    /** Còn lại KH lũy kế của thành viên tại một tháng tương lai (đầu kỳ cho năm sau trong timeline). */
+    private function memberTimelinePlannedRemaining(Family $family, int $year, int $month, int $memberId): float
+    {
+        [$cy, $cm] = $family->periodOf(now());
+        $value = $this->memberRemainingActual($family, $cy, $cm, $memberId)['actual'];
+        // Từ tháng sau tháng hiện tại đến tháng cần tính: cộng dồn kế hoạch.
+        for ($k = $cy * 12 + $cm + 1; $k <= $year * 12 + $month; $k++) {
+            $y = intdiv($k - 1, 12);
+            $m = $k - $y * 12;
+            $p = $this->memberPlanTotals($family, $y, $m, $memberId);
+            $value = round($value + $p['income'] - $p['expense'] - $p['loan'] - $p['saving'], 2);
+        }
+
+        return $value;
     }
 
     /** @var array<string, array{planned: float, opening: float}> */
@@ -1338,16 +1475,17 @@ class ReportService
     }
 
     /** Timeline năm có cache 24h; tự hết hiệu lực khi dữ liệu gia đình thay đổi; $refresh → tính lại ngay. */
-    public function cachedTimeline(Family $family, int $year, bool $refresh = false): array
+    public function cachedTimeline(Family $family, int $year, bool $refresh = false, ?int $memberId = null): array
     {
         $version = Cache::get(EnsureFamilyMember::versionKey($family->id), '0');
-        $key = "finance:timeline:v5:{$family->id}:{$year}:{$version}";
+        $key = "finance:timeline:v5:{$family->id}:{$year}:{$version}".($memberId ? ":m{$memberId}" : '');
         if ($refresh) {
             Cache::forget($key);
         }
 
-        return Cache::remember($key, now()->addDay(), fn () => $this->timeline($family, $year)
-            + ['cached_at' => now()->toIso8601String()]);
+        return Cache::remember($key, now()->addDay(), fn () => ($memberId
+            ? $this->memberTimeline($family, $year, $memberId)
+            : $this->timeline($family, $year)) + ['cached_at' => now()->toIso8601String()]);
     }
 
     /**
