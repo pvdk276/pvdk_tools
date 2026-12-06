@@ -17,6 +17,16 @@ class AppState extends ChangeNotifier {
   final SharedPreferences _prefs;
   final ApiClient api;
 
+  /// Màu theme (màu gốc ARGB) và chế độ sáng/tối — lưu trên máy.
+  int? get themeColor => _prefs.getInt('theme_color');
+  String get themeMode => _prefs.getString('theme_mode') ?? 'system';
+
+  Future<void> setTheme({int? color, String? mode}) async {
+    if (color != null) await _prefs.setInt('theme_color', color);
+    if (mode != null) await _prefs.setString('theme_mode', mode);
+    notifyListeners();
+  }
+
   Map<String, dynamic>? user;
   Map<String, dynamic>? family;
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);

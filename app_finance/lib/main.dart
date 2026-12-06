@@ -22,8 +22,16 @@ class FamilyFinanceApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final color = context.select<AppState, int?>((s) => s.themeColor);
+    final mode = context.select<AppState, String>((s) => s.themeMode);
+    final seed = color != null ? Color(color) : AppColors.seed;
     return MaterialApp(
       title: 'Family Finance',
+      themeMode: switch (mode) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        _ => ThemeMode.system,
+      },
       debugShowCheckedModeBanner: false,
       locale: const Locale('vi', 'VN'),
       supportedLocales: const [Locale('vi', 'VN'), Locale('en')],
@@ -32,8 +40,8 @@ class FamilyFinanceApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: buildTheme(Brightness.light),
-      darkTheme: buildTheme(Brightness.dark),
+      theme: buildTheme(Brightness.light, seed: seed),
+      darkTheme: buildTheme(Brightness.dark, seed: seed),
       home: const _Root(),
     );
   }

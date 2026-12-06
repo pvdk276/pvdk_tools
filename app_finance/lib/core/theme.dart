@@ -8,17 +8,36 @@ class AppColors {
   static const seed = Color(0xFF0D9488);
 }
 
-ThemeData buildTheme(Brightness brightness) {
+/// Màu theme chọn được trong Cài đặt (màu gốc của bảng màu).
+const themeSeeds = <(String, Color)>[
+  ('Xanh ngọc', AppColors.seed),
+  ('Xanh dương', Color(0xFF2563EB)),
+  ('Chàm', Color(0xFF4F46E5)),
+  ('Tím', Color(0xFF7C3AED)),
+  ('Hồng', Color(0xFFDB2777)),
+  ('Cam', Color(0xFFEA580C)),
+  ('Xanh lá', Color(0xFF15803D)),
+  ('Xám', Color(0xFF475569)),
+];
+
+ThemeData buildTheme(Brightness brightness, {Color seed = AppColors.seed}) {
   final dark = brightness == Brightness.dark;
   var cs = ColorScheme.fromSeed(
-    seedColor: AppColors.seed,
+    seedColor: seed,
     brightness: brightness,
     dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
   );
   // Container sáng, dịu để icon/chữ trên nền chọn luôn đủ tương phản.
+  final isDefault = seed.toARGB32() == AppColors.seed.toARGB32();
   cs = dark
-      ? cs.copyWith(primaryContainer: const Color(0xFF134E48), onPrimaryContainer: const Color(0xFFB2F0E6))
-      : cs.copyWith(primaryContainer: const Color(0xFFCDF3EC), onPrimaryContainer: const Color(0xFF00403A));
+      ? cs.copyWith(
+          primaryContainer: isDefault ? const Color(0xFF134E48) : Color.lerp(seed, Colors.black, .6),
+          onPrimaryContainer: isDefault ? const Color(0xFFB2F0E6) : Color.lerp(seed, Colors.white, .75),
+        )
+      : cs.copyWith(
+          primaryContainer: isDefault ? const Color(0xFFCDF3EC) : Color.lerp(seed, Colors.white, .82),
+          onPrimaryContainer: isDefault ? const Color(0xFF00403A) : Color.lerp(seed, Colors.black, .6),
+        );
   final base = ThemeData(colorScheme: cs, useMaterial3: true, brightness: brightness);
   final radius = BorderRadius.circular(20);
 

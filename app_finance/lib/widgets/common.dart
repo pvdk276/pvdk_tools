@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -195,10 +197,13 @@ class MemberFilterButton extends StatelessWidget {
 
 /// Chọn thành viên phụ trách kế hoạch (null = chung). Gia đình chỉ có một người → ẩn.
 class AssigneeField extends StatelessWidget {
-  const AssigneeField({super.key, required this.value, required this.onChanged});
+  const AssigneeField({super.key, required this.value, required this.onChanged, this.label});
 
   final int? value;
   final ValueChanged<int?> onChanged;
+
+  /// Nhãn khác "Giao cho" (vd "Người chuyển").
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -208,7 +213,7 @@ class AssigneeField extends StatelessWidget {
     return DropdownButtonFormField<int?>(
       initialValue: members.any((m) => m['id'] == value) ? value : null,
       isExpanded: true,
-      decoration: const InputDecoration(labelText: 'Giao cho', prefixIcon: Icon(Icons.person_pin_rounded)),
+      decoration: InputDecoration(labelText: label ?? 'Giao cho', prefixIcon: const Icon(Icons.person_pin_rounded)),
       items: [
         const DropdownMenuItem<int?>(
           value: null,
@@ -232,6 +237,111 @@ class AssigneeField extends StatelessWidget {
           ),
       ],
       onChanged: onChanged,
+    );
+  }
+}
+
+/// Avatar thành viên phụ trách (theo id); không giao / không tìm thấy → không hiển thị.
+class AssigneeAvatar extends StatelessWidget {
+  const AssigneeAvatar(this.id, {super.key, this.size = 18, this.border = false});
+
+  final int? id;
+  final double size;
+  final bool border;
+
+  @override
+  Widget build(BuildContext context) {
+    if (id == null) return const SizedBox.shrink();
+    final s = context.read<AppState>();
+    final m = s.members.cast<dynamic>().firstWhere((m) => m['id'] == id, orElse: () => null);
+    if (m == null) return const SizedBox.shrink();
+    return MemberAvatar(m['name'], size: size, border: border);
+  }
+}
+
+/// Gắn avatar thành viên phụ trách ở góc dưới phải của icon.
+class WithAssignee extends StatelessWidget {
+  const WithAssignee(this.id, {super.key, required this.child});
+
+  final int? id;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (id == null || !context.read<AppState>().members.any((m) => m['id'] == id)) return child;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        child,
+        Positioned(right: -4, bottom: -4, child: AssigneeAvatar(id, border: true)),
+      ],
+    );
+  }
+}
+
+/// Tên kèm avatar thành viên phụ trách phía sau (thay cho chữ "Giao: …").
+class NameWithAssignee extends StatelessWidget {
+  const NameWithAssignee(this.text, {super.key, required this.assigneeId, this.style});
+
+  final String text;
+  final int? assigneeId;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Flexible(
+          child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+        ),
+        if (assigneeId != null) ...[const SizedBox(width: 6), AssigneeAvatar(assigneeId, size: 18)],
+      ],
+    );
+  }
+}
+
+/// Popup dùng chung cho toàn app: rộng (tối đa 560, popup xác nhận 400), tiêu đề có icon bên trái.
+class AppDialog extends StatelessWidget {
+  const AppDialog({super.key, this.icon, this.title, this.content, this.actions, this.wide = true});
+
+  final Widget? icon;
+  final Widget? title;
+  final Widget? content;
+  final List<Widget>? actions;
+
+  /// false: popup xác nhận / thông báo ngắn.
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = math.min(MediaQuery.sizeOf(context).width - 32, wide ? 560.0 : 400.0);
+    final i = icon;
+    final lead = switch (i) {
+      Icon(icon: final d?) => IconBubble(d, color: i.color, size: 40),
+      IconBubble() => IconBubble(i.icon, color: i.color, size: 40, filled: i.filled),
+      _ => i,
+    };
+    final hasHeader = title != null || lead != null;
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+      contentPadding: EdgeInsets.fromLTRB(20, hasHeader ? 16 : 20, 20, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      title: hasHeader
+          ? Row(
+              children: [
+                if (lead != null) ...[lead, const SizedBox(width: 12)],
+                Expanded(
+                  child: DefaultTextStyle.merge(
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.25),
+                    child: title ?? const SizedBox.shrink(),
+                  ),
+                ),
+              ],
+            )
+          : null,
+      content: content == null ? null : SizedBox(width: width - 40, child: content),
+      actions: actions,
     );
   }
 }
@@ -374,7 +484,7 @@ Future<void> showMonthNote(BuildContext context, DateTime month) async {
   if (s.isMember) {
     await showDialog<void>(
       context: context,
-      builder: (c) => AlertDialog(
+      builder: (c) => AppDialog(
         icon: const Icon(Icons.sticky_note_2_rounded, color: noteColor),
         title: Text(title),
         content: Text(current),
@@ -386,7 +496,7 @@ Future<void> showMonthNote(BuildContext context, DateTime month) async {
   final ctrl = TextEditingController(text: current);
   final result = await showDialog<String>(
     context: context,
-    builder: (c) => AlertDialog(
+    builder: (c) => AppDialog(
       icon: const Icon(Icons.sticky_note_2_rounded, color: noteColor),
       title: Text(title),
       content: TextField(
@@ -886,7 +996,8 @@ void showOk(BuildContext context, String msg) {
 Future<bool> confirm(BuildContext context, String title, String message, {String ok = 'Đồng ý'}) async {
   final r = await showDialog<bool>(
     context: context,
-    builder: (c) => AlertDialog(
+    builder: (c) => AppDialog(
+      wide: false,
       icon: const Icon(Icons.help_outline_rounded),
       title: Text(title),
       content: Text(message),
@@ -910,7 +1021,8 @@ Future<T?> runAction<T>(BuildContext context, Future<T> Function() action, {Stri
         // Cảnh báo từ máy chủ (VD có thể ghi trùng khoản chi ↔ gửi tích lũy): đã lưu, chỉ nhắc kiểm tra.
         await showDialog<void>(
           context: context,
-          builder: (c) => AlertDialog(
+          builder: (c) => AppDialog(
+            wide: false,
             icon: const Icon(Icons.warning_amber_rounded, color: AppColors.warning),
             title: const Text('Kiểm tra trùng'),
             content: Text(warnings.join('\n\n')),

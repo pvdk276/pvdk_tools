@@ -469,7 +469,7 @@ class _BudgetTab extends StatelessWidget {
     final name = l['category_name'] as String;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
+      builder: (c) => AppDialog(
         icon: IconBubble(categoryIcon(name, type: type), color: colorFor(name), size: 48),
         title: Text(name),
         content: Form(
@@ -562,7 +562,7 @@ Future<void> showPlanItemForm(BuildContext context, String type, {dynamic existi
   final ok = await showDialog<String>(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (c, set) => AlertDialog(
+      builder: (c, set) => AppDialog(
         title: Text(existing == null ? 'Thêm $label' : 'Sửa $label'),
         content: Form(
           key: key,
@@ -691,17 +691,14 @@ Widget planItemRow(BuildContext context, dynamic i, String type) {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                NameWithAssignee(
                   i['name'] ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  assigneeId: i['assignee_id'],
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                 ),
                 const SizedBox(height: 2),
                 planMeta(context, [
                   if (cat != null) (cat, null),
-                  if (context.read<AppState>().memberName(i['assignee_id']) != null)
-                    ('Giao: ${context.read<AppState>().memberName(i['assignee_id'])}', cs.primary),
                   if ((i['details'] as List?)?.isNotEmpty ?? false) ('${(i['details'] as List).length} chi tiết', null),
                   if ((i['note'] ?? '').toString().isNotEmpty) (i['note'], null),
                   if (!paid && i['entered'] == true)
@@ -1014,7 +1011,7 @@ class _ObligationTab extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           title: Text('Lãi suất · ${b['name']}'),
           content: Form(
             key: key,
@@ -1025,7 +1022,6 @@ class _ObligationTab extends StatelessWidget {
                 children: [
                   TextFormField(
                     controller: rate,
-                    autofocus: true,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: const InputDecoration(
                       labelText: 'Lãi suất',
@@ -1255,21 +1251,19 @@ class _ObligationTab extends StatelessWidget {
     final closing = toNum(i['closing_principal']);
     // Người dùng đã chọn không trả hết gốc → số trả thêm phải nhỏ hơn gốc còn lại.
     var partialOnly = false;
-    final ok = await showModalBottomSheet<bool>(
+    final ok = await showDialog<bool>(
       context: context,
-      isScrollControlled: true,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(c).viewInsets.bottom + 16),
-          child: SingleChildScrollView(
+        builder: (c, set) => AppDialog(
+          icon: const Icon(Icons.fast_forward_rounded),
+          title: Text('Trả trước thêm · ${i['name']}'),
+          content: SingleChildScrollView(
             child: Form(
               key: key,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Trả trước thêm · ${i['name']}', style: Theme.of(c).textTheme.titleLarge),
-                  const SizedBox(height: 4),
                   KV('Kỳ ${i['period_no']} · hạn ${dateVn(i['due_date'])}', money(i['amount'])),
                   KV('Gốc + lãi của tháng', '${moneyShort(i['principal'])} + ${moneyShort(i['interest'])}'),
                   KV('Dư nợ sau kỳ', money(i['closing_principal'])),
@@ -1324,37 +1318,40 @@ class _ObligationTab extends StatelessWidget {
                     'Kỳ này sẽ trả: gốc + lãi của tháng + gốc trả thêm (+ phí). Xem trước lịch mới rồi áp dụng; '
                     'tiền chỉ bị trừ khi tích "Đã thanh toán" ở kế hoạch.',
                   ),
-                  FilledButton(
-                    onPressed: () async {
-                      if (!key.currentState!.validate()) return;
-                      final v = parseMoney(extra.text) ?? 0;
-                      if (v >= closing - 0.5) {
-                        // Trả thêm ≥ gốc còn lại: hỏi có trả hết gốc (tất toán) không.
-                        final settle = await confirm(
-                          c,
-                          'Trả hết gốc còn lại?',
-                          'Số trả thêm ${money(v)} ≥ gốc còn lại sau kỳ ${money(closing)}. '
-                              'Đồng ý: trả ${money(closing)} và tất toán "${i['name']}" ở kỳ này — '
-                              'các tháng sau không còn kế hoạch trả khoản vay này. '
-                              'Không: nhập số nhỏ hơn gốc còn lại.',
-                          ok: 'Tất toán',
-                        );
-                        if (!c.mounted) return;
-                        if (!settle) {
-                          set(() => partialOnly = true);
-                          key.currentState!.validate();
-                          return;
-                        }
-                        extra.text = moneyInput(closing);
-                      }
-                      Navigator.pop(c, true);
-                    },
-                    child: const Padding(padding: EdgeInsets.all(12), child: Text('Xem lịch trả dự kiến')),
-                  ),
                 ],
               ),
             ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+            FilledButton(
+              onPressed: () async {
+                if (!key.currentState!.validate()) return;
+                final v = parseMoney(extra.text) ?? 0;
+                if (v >= closing - 0.5) {
+                  // Trả thêm ≥ gốc còn lại: hỏi có trả hết gốc (tất toán) không.
+                  final settle = await confirm(
+                    c,
+                    'Trả hết gốc còn lại?',
+                    'Số trả thêm ${money(v)} ≥ gốc còn lại sau kỳ ${money(closing)}. '
+                        'Đồng ý: trả ${money(closing)} và tất toán "${i['name']}" ở kỳ này — '
+                        'các tháng sau không còn kế hoạch trả khoản vay này. '
+                        'Không: nhập số nhỏ hơn gốc còn lại.',
+                    ok: 'Tất toán',
+                  );
+                  if (!c.mounted) return;
+                  if (!settle) {
+                    set(() => partialOnly = true);
+                    key.currentState!.validate();
+                    return;
+                  }
+                  extra.text = moneyInput(closing);
+                }
+                Navigator.pop(c, true);
+              },
+              child: const Text('Xem lịch trả dự kiến'),
+            ),
+          ],
         ),
       ),
     );
@@ -1505,7 +1502,7 @@ class _ObligationTab extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           icon: Icon(kindIcon(kind)),
           title: Text('Đã thanh toán ${i['name']}?'),
           content: Form(
@@ -1762,24 +1759,19 @@ class _SavingPlanItems extends StatelessWidget {
     int? assetId = i?['asset_id'];
     if (assetId != null && !assets.any((a) => a['id'] == assetId)) assetId = null;
     final key = GlobalKey<FormState>();
-    final res = await showModalBottomSheet<String>(
+    final res = await showDialog<String>(
       context: context,
-      isScrollControlled: true,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(c).viewInsets.bottom + 16),
-          child: SingleChildScrollView(
+        builder: (c, set) => AppDialog(
+          icon: const Icon(Icons.diamond_rounded, color: Color(0xFFF59E0B)),
+          title: Text(i == null ? 'Thêm kế hoạch tích lũy' : 'Sửa kế hoạch tích lũy'),
+          content: SingleChildScrollView(
             child: Form(
               key: key,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    i == null ? 'Thêm kế hoạch tích lũy' : 'Sửa kế hoạch tích lũy',
-                    style: Theme.of(c).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 12),
                   SegmentedButton<bool>(
                     segments: const [
                       ButtonSegment(value: true, icon: Icon(Icons.add_rounded), label: Text('Gửi thêm')),
@@ -1821,27 +1813,23 @@ class _SavingPlanItems extends StatelessWidget {
                         ? 'Tăng kế hoạch Tích lũy cuối tháng và giảm Còn lại kế hoạch.'
                         : 'Giảm kế hoạch Tích lũy cuối tháng và tăng Còn lại kế hoạch (tiền rút về).',
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      if (i != null)
-                        TextButton.icon(
-                          icon: const Icon(Icons.delete_outline_rounded),
-                          label: const Text('Xóa'),
-                          style: TextButton.styleFrom(foregroundColor: AppColors.expense),
-                          onPressed: () => Navigator.pop(c, 'delete'),
-                        ),
-                      const Spacer(),
-                      FilledButton(
-                        onPressed: () => key.currentState!.validate() ? Navigator.pop(c, 'save') : null,
-                        child: const Text('Lưu'),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),
           ),
+          actions: [
+            if (i != null)
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+                onPressed: () => Navigator.pop(c, 'delete'),
+                child: const Text('Xóa'),
+              ),
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+            FilledButton(
+              onPressed: () => key.currentState!.validate() ? Navigator.pop(c, 'save') : null,
+              child: const Text('Lưu'),
+            ),
+          ],
         ),
       ),
     );

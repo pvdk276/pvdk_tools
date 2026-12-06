@@ -60,6 +60,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   int? _categoryId;
   int? _accountId;
   int? _toAccountId;
+
+  /// Chuyển tiền vào thẻ tín dụng (trả thẻ).
+  int? _toCardId;
   int? _cardId;
   bool _recurring = false;
   int? _groupId;
@@ -75,6 +78,12 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
 
   /// Thành viên thực hiện giao dịch.
   int? _performerId;
+
+  /// Chuyển tiền: thành viên nhận (null = chính người chuyển).
+  int? _receiverId;
+
+  /// Giao dịch là một bên của cặp chuyển tiền (chi ↔ thu): sửa/hủy áp dụng cả hai.
+  bool get _isPair => widget.existing?['transfer_pair_id'] != null;
   List _members = [];
   bool _busy = false;
 
@@ -92,6 +101,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   /// chi bằng thẻ (tự đã thanh toán, chưa trừ tiền) cũng sửa được.
   bool get _locked =>
       _isEdit &&
+      !_isPair &&
       widget.existing['status'] == 'confirmed' &&
       (widget.existing['kind'] != 'expense' ||
           (widget.existing['paid_at'] != null && widget.existing['payment_method'] != 'credit_card'));
@@ -126,6 +136,21 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _planItemId = e['plan_item_id'];
       for (final d in List.from(e['details'] ?? [])) {
         _addDetail(d['name']?.toString() ?? '', d['amount']);
+      }
+      if (_isPair) {
+        // Cặp chuyển tiền: bên chi = người chuyển + tài khoản nguồn; bên thu = người nhận + tài khoản/thẻ nhận.
+        final pair = e['pair'] ?? {};
+        final out = e['kind'] == 'expense' ? e : pair;
+        final inn = e['kind'] == 'expense' ? pair : e;
+        _kind = 'transfer';
+        _categoryId = null;
+        _accountId = out['financial_account_id'];
+        _performerId = out['performed_by'];
+        _toAccountId = inn['financial_account_id'];
+        _toCardId = inn['credit_card_id'];
+        _receiverId = inn['performed_by'];
+        // Mô tả tự sinh → để trống để tự sinh lại theo người / nơi nhận mới.
+        if (RegExp(r'^(Chuyển cho|Chuyển sang|Nhận từ) ').hasMatch(_desc.text)) _desc.clear();
       }
     }
     if (e == null && widget.initialDate != null) _date = widget.initialDate!;
@@ -269,12 +294,25 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         {'name': name.text.trim().isEmpty ? null : name.text.trim(), 'amount': parseMoney(amount.text) ?? 0},
   ];
 
-  List get _catsForKind => _categories.where((c) => c['type'] == _kind).toList();
+  /// "Chuyển tiền" là loại cố định trong mục Chi (không hiện như danh mục thường).
+  static const transferCategory = 'Chuyển tiền';
+
+  List get _catsForKind => _categories
+      .where((c) => c['type'] == (_kind == 'transfer' ? 'expense' : _kind) && c['name'] != transferCategory)
+      .toList();
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
     if (_kind != 'transfer' && _categoryId == null) {
       showError(context, 'Chọn danh mục');
+      return;
+    }
+    if (_kind == 'transfer' && _toAccountId == null && _toCardId == null) {
+      showError(context, 'Chọn tài khoản hoặc thẻ nhận');
+      return;
+    }
+    if (_kind == 'transfer' && _toCardId == null && _accountId == _toAccountId && (_receiverId ?? _performerId) == _performerId) {
+      showError(context, 'Tài khoản chuyển và nhận phải khác nhau');
       return;
     }
     final s = context.read<AppState>();
@@ -291,7 +329,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       if (_kind == 'expense') 'expense_nature': _nature,
       if (_kind == 'expense') 'payment_method': _method,
       'financial_account_id': card || (_kind == 'expense' && _method == 'other') ? null : _accountId,
-      if (_kind == 'transfer') 'to_account_id': _toAccountId,
+      if (_kind == 'transfer') 'to_account_id': _toCardId != null ? null : _toAccountId,
+      if (_kind == 'transfer') 'to_credit_card_id': _toCardId,
+      if (_kind == 'transfer') 'receiver_id': _receiverId ?? _performerId,
       if (card) 'credit_card_id': _cardId,
       if (!_isEdit) 'status': 'confirmed',
       if (_kind == 'expense') 'expense_group_id': _groupId,
@@ -310,7 +350,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         if (warnings.isNotEmpty && mounted) {
           await showDialog(
             context: context,
-            builder: (c) => AlertDialog(
+            builder: (c) => AppDialog(
+              wide: false,
               icon: const Icon(Icons.content_copy_rounded, color: AppColors.warning),
               title: const Text('Có thể trùng'),
               content: Text('${warnings.join('\n')}\n\nĐã lưu. Nếu trùng, hãy hủy giao dịch.'),
@@ -366,14 +407,14 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                           visualDensity: VisualDensity.compact,
                         ),
                         segments: [
-                          for (final k in ['expense', 'income', 'transfer'])
+                          for (final k in ['expense', 'income'])
                             ButtonSegment(
                               value: k,
                               icon: Icon(kindIcons[k]),
-                              label: Text(const {'expense': 'Chi', 'income': 'Thu', 'transfer': 'Chuyển'}[k]!),
+                              label: Text(const {'expense': 'Chi', 'income': 'Thu'}[k]!),
                             ),
                         ],
-                        selected: {_kind},
+                        selected: {_kind == 'transfer' ? 'expense' : _kind},
                         showSelectedIcon: false,
                         onSelectionChanged: (v) {
                           setState(() {
@@ -422,7 +463,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       decoration: const InputDecoration(labelText: 'Nội dung', prefixIcon: Icon(Icons.notes_rounded)),
                     ),
                   ]),
-                  if (_kind != 'transfer') _categoryGrid(),
+                  if (_kind != 'transfer' || !_isEdit) _categoryGrid(),
                   if (_kind != 'transfer') _linkSection(),
                   _moreSection(),
                 ],
@@ -485,6 +526,61 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     ];
     if (rows.isEmpty) return const SizedBox.shrink();
     return _section(rows);
+  }
+
+  /// Hàng chip chọn thành viên (người chuyển / người nhận). [noneLabel]: thêm lựa chọn "không ai" (null).
+  Widget _memberChips({
+    required String label,
+    required IconData icon,
+    required int? selected,
+    required ValueChanged<int?> onSelected,
+    String? noneLabel,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final me = context.read<AppState>().myId;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SizedBox(
+        height: 40,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Tooltip(
+                message: label,
+                child: Icon(icon, size: 20, color: cs.onSurfaceVariant),
+              ),
+            ),
+            if (noneLabel != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  avatar: Icon(Icons.swap_horiz_rounded, size: 18, color: cs.primary),
+                  label: Text(noneLabel),
+                  visualDensity: VisualDensity.compact,
+                  selected: selected == null,
+                  showCheckmark: false,
+                  onSelected: (_) => onSelected(null),
+                ),
+              ),
+            for (final m in _members)
+              if (noneLabel == null || m['id'] != (_performerId ?? me))
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    avatar: MemberAvatar(m['name'], size: 20),
+                    label: Text(m['name']),
+                    visualDensity: VisualDensity.compact,
+                    selected: selected == m['id'],
+                    showCheckmark: false,
+                    onSelected: (_) => onSelected(m['id'] as int),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// Chi tiết ghi chú: các dòng tên + số tiền (được nhập số âm), tự tính tổng. Không ảnh hưởng số tiền giao dịch.
@@ -789,7 +885,6 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         ignoring: _locked,
         child: TextFormField(
           controller: _amount,
-          autofocus: !_isEdit,
           textAlign: TextAlign.center,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly, ThousandsFormatter()],
@@ -824,7 +919,11 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       // Mục đang chọn nằm ngoài 3 hàng đầu → vẫn hiện ở ô cuối.
       if (sel != null && !shown.contains(sel)) shown = [...shown.take(cols * rows - 2), sel];
     }
-    final selected = cats.firstWhere((c) => c['id'] == _categoryId, orElse: () => null);
+    final selected = _kind == 'transfer'
+        ? {'name': transferCategory}
+        : cats.firstWhere((c) => c['id'] == _categoryId, orElse: () => null);
+    // Chi (thêm mới): ô cố định "Chuyển tiền" đứng đầu.
+    final transferTile = !_isEdit && _kind != 'income';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Card(
@@ -862,14 +961,32 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     alignment: Alignment.topCenter,
                     child: Wrap(
                       children: [
+                        if (transferTile)
+                          SizedBox(
+                            width: w,
+                            child: _CategoryChoice(
+                              name: transferCategory,
+                              type: 'expense',
+                              selected: _kind == 'transfer',
+                              onTap: () {
+                                setState(() {
+                                  _kind = 'transfer';
+                                  _categoryId = null;
+                                  _parentId = null;
+                                });
+                                _periodChanged();
+                              },
+                            ),
+                          ),
                         for (final cat in shown)
                           SizedBox(
                             width: w,
                             child: _CategoryChoice(
                               name: cat['name'],
-                              type: _kind,
-                              selected: _categoryId == cat['id'],
+                              type: _kind == 'transfer' ? 'expense' : _kind,
+                              selected: _kind != 'transfer' && _categoryId == cat['id'],
                               onTap: () => setState(() {
+                                if (_kind == 'transfer') _kind = 'expense';
                                 _categoryId = cat['id'];
                                 if (_kind == 'expense' && cat['name'].toString().contains('Phí & lãi')) {
                                   _nature = 'financial';
@@ -900,6 +1017,48 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  /// Nơi nhận chuyển tiền: tài khoản tiền hoặc thẻ tín dụng (trả thẻ).
+  Widget _destinationDropdown() {
+    final value = _toCardId != null ? 'c$_toCardId' : (_toAccountId != null ? 'a$_toAccountId' : null);
+    final items = [
+      for (final a in _accounts)
+        DropdownMenuItem(
+          value: 'a${a['id']}',
+          child: Row(
+            children: [
+              markBubbleFor(a, accountTypeIcons[a['type']] ?? Icons.wallet, fallbackKey: a['name'], size: 24),
+              const SizedBox(width: 8),
+              Expanded(child: Text(a['name'], overflow: TextOverflow.ellipsis)),
+              Text(moneyShort(a['current_balance']), style: const TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+      for (final c in _cards)
+        DropdownMenuItem(
+          value: 'c${c['id']}',
+          child: Row(
+            children: [
+              const Icon(Icons.credit_card_rounded, size: 22),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Trả thẻ ${c['card_name']}', overflow: TextOverflow.ellipsis)),
+            ],
+          ),
+        ),
+    ];
+    return DropdownButtonFormField<String>(
+      initialValue: items.any((i) => i.value == value) ? value : null,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: 'Đến', prefixIcon: Icon(Icons.login_rounded)),
+      items: items,
+      onChanged: (v) => setState(() {
+        final id = v == null ? null : int.parse(v.substring(1));
+        _toAccountId = v != null && v.startsWith('a') ? id : null;
+        _toCardId = v != null && v.startsWith('c') ? id : null;
+      }),
+      validator: (v) => v == null ? 'Chọn tài khoản hoặc thẻ nhận' : null,
     );
   }
 
@@ -960,9 +1119,37 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       ];
     }
     if (_kind == 'transfer') {
+      final legacy = _isEdit && !_isPair; // chuyển khoản kiểu cũ: chỉ đổi tài khoản
+      final other = (_receiverId ?? _performerId) != _performerId;
       return [
         _accountDropdown('Từ', _accountId, (v) => setState(() => _accountId = v), icon: Icons.logout_rounded),
-        _accountDropdown('Đến', _toAccountId, (v) => setState(() => _toAccountId = v), icon: Icons.login_rounded),
+        if (_members.length > 1)
+          _memberChips(
+            label: 'Người chuyển',
+            icon: Icons.person_pin_rounded,
+            selected: _performerId,
+            onSelected: (id) => setState(() {
+              _performerId = id;
+              if (_receiverId == id) _receiverId = null;
+            }),
+          ),
+        if (!legacy && _members.length > 1)
+          _memberChips(
+            label: 'Người nhận',
+            icon: Icons.call_received_rounded,
+            selected: _receiverId ?? _performerId,
+            onSelected: (id) => setState(() => _receiverId = id),
+          ),
+        if (legacy)
+          _accountDropdown('Đến', _toAccountId, (v) => setState(() => _toAccountId = v), icon: Icons.login_rounded)
+        else
+          _destinationDropdown(),
+        if (!legacy)
+          InfoNote(
+            other
+                ? 'Ghi nhận 2 mục: chi "Chuyển tiền" của người chuyển và thu "Chuyển tiền" của người nhận. Sửa/xóa một mục sẽ cập nhật cả hai.'
+                : 'Ghi nhận 2 mục chi và thu "Chuyển tiền" của cùng một người (Thu − Chi không đổi). Sửa/xóa một mục sẽ cập nhật cả hai.',
+          ),
       ];
     }
     final cs = Theme.of(context).colorScheme;

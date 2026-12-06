@@ -81,7 +81,7 @@ class RecurringExpenseController extends Controller
     /** Sửa riêng một tháng (kể cả tháng đã qua), có thể bỏ khoản này trong tháng. */
     public function updateMonth(Request $request, Family $family, RecurringExpense $recurringExpense)
     {
-        $rules = collect($this->rules())->except(['kind', 'start_year', 'start_month', 'end_year', 'end_month', 'assignee_id', 'details', 'details.*.name', 'details.*.amount'])
+        $rules = collect($this->rules())->except(['kind', 'start_year', 'start_month', 'end_year', 'end_month', 'assignee_id', 'details', 'details.*.name', 'details.*.amount', 'to_account_id', 'to_credit_card_id', 'receiver_id'])
             ->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
         $data = $request->validate($rules + [
             'year' => 'required|integer|min:2000|max:2100',
@@ -177,6 +177,10 @@ class RecurringExpenseController extends Controller
             'end_month' => 'nullable|integer|min:1|max:12',
             'note' => 'nullable|string|max:500',
             'assignee_id' => 'nullable|integer', // thành viên phụ trách (thu/chi)
+            // Chi cố định là chuyển tiền: tài khoản hoặc thẻ nhận + người nhận (trống = người phụ trách).
+            'to_account_id' => 'nullable|integer',
+            'to_credit_card_id' => 'nullable|integer',
+            'receiver_id' => 'nullable|integer',
             // Chi tiết ghi chú {name, amount}: không ảnh hưởng số tiền kế hoạch.
             'details' => 'nullable|array|max:200',
             'details.*.name' => 'nullable|string|max:255',

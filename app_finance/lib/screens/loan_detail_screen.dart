@@ -308,7 +308,7 @@ class LoanDetailScreen extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           title: Text('Sửa kỳ ${r['period_no']}'),
           content: SingleChildScrollView(
             child: Column(
@@ -369,11 +369,12 @@ class LoanDetailScreen extends StatelessWidget {
     var method = l['repayment_method'] as String;
     var interestMethod = (l['interest_method'] ?? 'reducing_balance') as String;
     var dayCount = (l['day_count'] ?? 'actual_365') as String;
+    int? assigneeId = l['assignee_id'];
     double? dec(TextEditingController c) => double.tryParse(c.text.trim().replaceAll(',', '.'));
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           title: const Text('Chỉnh sửa thông tin'),
           content: SingleChildScrollView(
             child: Column(
@@ -475,6 +476,7 @@ class LoanDetailScreen extends StatelessWidget {
                   ],
                   onChanged: (v) => set(() => status = v!),
                 ),
+                AssigneeField(value: assigneeId, onChanged: (v) => set(() => assigneeId = v)),
                 TextField(
                   controller: note,
                   maxLines: 2,
@@ -516,6 +518,7 @@ class LoanDetailScreen extends StatelessWidget {
         'prepayment_fee_rate': feeRate.text.trim().isEmpty ? null : dec(feeRate),
         'status': status,
         'note': note.text.trim().isEmpty ? null : note.text.trim(),
+        'assignee_id': assigneeId,
       }),
       success: 'Đã lưu',
     );
@@ -539,7 +542,7 @@ class LoanDetailScreen extends StatelessWidget {
       builder: (c) => StatefulBuilder(
         builder: (c, set) {
           final n = (maturity.year * 12 + maturity.month) - (due.year * 12 + due.month) + 1;
-          return AlertDialog(
+          return AppDialog(
             icon: const Icon(Icons.sync_rounded),
             title: const Text('Khớp với ngân hàng'),
             content: SingleChildScrollView(
@@ -636,21 +639,17 @@ class LoanDetailScreen extends StatelessWidget {
         ? accounts.firstWhere((a) => a['type'] == 'bank', orElse: () => accounts.first)['id']
         : null;
     var date = DateTime.now();
-    final ok = await showModalBottomSheet<bool>(
+    final ok = await showDialog<bool>(
       context: context,
-      isScrollControlled: true,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(c).viewInsets.bottom + 16),
-          child: SingleChildScrollView(
+        builder: (c, set) => AppDialog(
+          icon: const Icon(Icons.payments_rounded),
+          title: Text('Ghi nhận thanh toán${next != null ? ' kỳ ${next['period_no']}' : ''}'),
+          content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Ghi nhận thanh toán${next != null ? ' kỳ ${next['period_no']}' : ''}',
-                  style: Theme.of(c).textTheme.titleLarge,
-                ),
                 const InfoNote(
                   'Phần gốc làm giảm dư nợ (không phải chi tiêu). Phần lãi/phí là chi phí tài chính. '
                   'Nhập theo số ngân hàng thực thu.',
@@ -665,14 +664,13 @@ class LoanDetailScreen extends StatelessWidget {
                 MoneyField(controller: principal, label: 'Gốc', allowZero: true, required: false),
                 MoneyField(controller: interest, label: 'Lãi', allowZero: true, required: false),
                 MoneyField(controller: fee, label: 'Phí', allowZero: true, required: false),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: () => Navigator.pop(c, true),
-                  child: const Padding(padding: EdgeInsets.all(12), child: Text('Ghi nhận')),
-                ),
               ],
             ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Ghi nhận')),
+          ],
         ),
       ),
     );
@@ -704,20 +702,19 @@ class LoanDetailScreen extends StatelessWidget {
     var date = DateTime.now();
     var mode = 'reduce_payment';
     final key = GlobalKey<FormState>();
-    final ok = await showModalBottomSheet<bool>(
+    final ok = await showDialog<bool>(
       context: context,
-      isScrollControlled: true,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(c).viewInsets.bottom + 16),
-          child: SingleChildScrollView(
+        builder: (c, set) => AppDialog(
+          icon: const Icon(Icons.fast_forward_rounded),
+          title: const Text('Tất toán trước hạn'),
+          content: SingleChildScrollView(
             child: Form(
               key: key,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Tất toán trước hạn', style: Theme.of(c).textTheme.titleLarge),
                   KV('Dư nợ gốc hiện tại', money(l['outstanding_principal']), bold: true),
                   DateField(label: 'Ngày trả trước', value: date, onChanged: (d) => set(() => date = d)),
                   Row(
@@ -766,14 +763,17 @@ class LoanDetailScreen extends StatelessWidget {
                     ),
                   ),
                   const InfoNote('Hệ thống tạo lịch xem trước để so sánh. Tiền chỉ bị trừ khi bạn xác nhận áp dụng.'),
-                  FilledButton(
-                    onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
-                    child: const Padding(padding: EdgeInsets.all(12), child: Text('Xem trước lịch mới')),
-                  ),
                 ],
               ),
             ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+            FilledButton(
+              onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+              child: const Text('Xem trước lịch mới'),
+            ),
+          ],
         ),
       ),
     );
@@ -816,7 +816,7 @@ class LoanDetailScreen extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           title: const Text('Tính toán lại'),
           content: SingleChildScrollView(
             child: Column(

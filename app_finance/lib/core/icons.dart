@@ -25,6 +25,7 @@ Color colorFor(String? key) {
 
 /// Thứ tự quan trọng: quy tắc cụ thể đứng trước.
 const _categoryRules = <(String, IconData)>[
+  ('chuyển tiền', Icons.swap_horiz_rounded),
   ('xăng', Icons.local_gas_station_rounded),
   ('ăn uống', Icons.restaurant_rounded),
   ('ăn', Icons.restaurant_rounded),

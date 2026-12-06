@@ -80,6 +80,7 @@ class RecurringExpenseService
     public function create(Family $family, array $data): RecurringExpense
     {
         $kind = in_array($data['kind'] ?? 'expense', self::KINDS, true) ? ($data['kind'] ?? 'expense') : 'expense';
+        $data = $this->transferRefs($family, $kind, $data);
         $data = $this->normalizeRefs($kind, $data + ['payment_method' => 'bank']);
         $this->assertRefs($family, $data, $kind);
         $assignee = $this->assertAssignee($family, $kind, $data['assignee_id'] ?? null);
@@ -108,6 +109,56 @@ class RecurringExpenseService
             'note' => $data['note'] ?? null,
             'assignee_id' => $assignee,
             'details' => $data['details'] ?? null,
+            'to_account_id' => $data['to_account_id'] ?? null,
+            'to_credit_card_id' => $data['to_credit_card_id'] ?? null,
+            'receiver_id' => $data['receiver_id'] ?? null,
+        ]);
+    }
+
+    /**
+     * Chi cố định là chuyển tiền (có tài khoản / thẻ nhận): danh mục "Chuyển tiền", nguồn là tài khoản tiền.
+     * Gửi to_account_id / to_credit_card_id rỗng cả hai → khoản chi thường.
+     */
+    private function transferRefs(Family|int $family, string $kind, array $data, ?RecurringExpense $item = null): array
+    {
+        $keys = ['to_account_id', 'to_credit_card_id', 'receiver_id'];
+        if (! collect($keys)->contains(fn ($k) => array_key_exists($k, $data)) && ! $item?->isTransfer()) {
+            return $data;
+        }
+        $f = $family instanceof Family ? $family : Family::findOrFail($family);
+        $toAccount = array_key_exists('to_account_id', $data) ? $data['to_account_id'] : $item?->to_account_id;
+        $toCard = array_key_exists('to_credit_card_id', $data) ? $data['to_credit_card_id'] : $item?->to_credit_card_id;
+        if ($kind !== 'expense' || (empty($toAccount) && empty($toCard))) {
+            return array_merge($data, ['to_account_id' => null, 'to_credit_card_id' => null, 'receiver_id' => null]);
+        }
+        if (! empty($toCard)) {
+            $toAccount = null;
+            if (! CreditCard::where('family_id', $f->id)->whereKey($toCard)->exists()) {
+                throw ValidationException::withMessages(['to_credit_card_id' => 'Thẻ nhận không hợp lệ.']);
+            }
+        } elseif (! FinancialAccount::where('family_id', $f->id)->whereKey($toAccount)->exists()) {
+            throw ValidationException::withMessages(['to_account_id' => 'Tài khoản nhận không hợp lệ.']);
+        }
+        $source = $data['financial_account_id'] ?? $item?->financial_account_id;
+        $account = FinancialAccount::where('family_id', $f->id)->find($source);
+        if (! $account) {
+            throw ValidationException::withMessages(['financial_account_id' => 'Chọn tài khoản chuyển đi.']);
+        }
+        $receiver = array_key_exists('receiver_id', $data) ? $data['receiver_id'] : $item?->receiver_id;
+        $receiver = $this->transactions->assertMember($f, $receiver);
+        $sender = array_key_exists('assignee_id', $data) ? $data['assignee_id'] : $item?->assignee_id;
+        if ($toAccount && (int) $toAccount === (int) $account->id && (int) ($receiver ?? $sender) === (int) $sender) {
+            throw ValidationException::withMessages(['to_account_id' => 'Tài khoản chuyển và nhận phải khác nhau.']);
+        }
+
+        return array_merge($data, [
+            'to_account_id' => $toAccount ?: null,
+            'to_credit_card_id' => $toCard ?: null,
+            'receiver_id' => $receiver,
+            'financial_account_id' => $account->id,
+            'payment_method' => in_array($account->type, ['cash', 'bank', 'ewallet'], true) ? $account->type : 'bank',
+            'credit_card_id' => null,
+            'category_id' => $this->transactions->transferCategory($f, 'expense'),
         ]);
     }
 
@@ -129,12 +180,13 @@ class RecurringExpenseService
     public function update(RecurringExpense $item, array $data): RecurringExpense
     {
         $fields = ['category_id', 'payment_method', 'financial_account_id', 'credit_card_id', 'liability_id', 'asset_id'];
+        $data = $this->transferRefs($item->family_id, $item->kind, $data, $item);
         $merged = $this->normalizeRefs($item->kind, $data + $item->only($fields));
         $this->assertRefs($item->family_id, $merged, $item->kind);
         $this->freezePast($item);
         $values = collect($data)->only([
             'name', 'category_id', 'amount', 'payment_method', 'financial_account_id', 'credit_card_id', 'day_of_month', 'note',
-            'liability_id', 'asset_id', 'details',
+            'liability_id', 'asset_id', 'details', 'to_account_id', 'to_credit_card_id', 'receiver_id',
         ])->all();
         if (array_key_exists('assignee_id', $data)) {
             $values['assignee_id'] = $this->assertAssignee($item->family_id, $item->kind, $data['assignee_id']);
@@ -295,6 +347,10 @@ class RecurringExpenseService
                 'asset_id' => $t->asset_id,
                 'assignee_id' => $t->assignee_id,
                 'details' => $t->details,
+                'to_account_id' => $t->to_account_id,
+                'to_credit_card_id' => $t->to_credit_card_id,
+                'receiver_id' => $t->receiver_id,
+                'is_transfer' => $t->isTransfer(),
                 'amount' => round((float) $src->amount, 2),
                 'start_period' => $t->start_period?->toDateString(),
                 'end_period' => $t->end_period?->toDateString(),
@@ -306,8 +362,10 @@ class RecurringExpenseService
         })->filter(fn ($i) => $withSkipped || ! $i['is_skipped']);
 
         $cats = Category::whereIn('id', $items->pluck('category_id'))->get(['id', 'name'])->keyBy('id');
-        $accs = FinancialAccount::whereIn('id', $items->pluck('financial_account_id')->filter())->get(['id', 'name', 'type'])->keyBy('id');
-        $cards = CreditCard::whereIn('id', $items->pluck('credit_card_id')->filter())->get(['id', 'card_name'])->keyBy('id');
+        $accs = FinancialAccount::whereIn('id', $items->pluck('financial_account_id')->merge($items->pluck('to_account_id'))->filter())
+            ->get(['id', 'name', 'type'])->keyBy('id');
+        $cards = CreditCard::whereIn('id', $items->pluck('credit_card_id')->merge($items->pluck('to_credit_card_id'))->filter())
+            ->get(['id', 'card_name'])->keyBy('id');
 
         $loans = Liability::whereIn('id', $items->pluck('liability_id')->filter())->get(['id', 'name'])->keyBy('id');
         $assets = Asset::withTrashed()->whereIn('id', $items->pluck('asset_id')->filter())->get(['id', 'name', 'asset_type'])->keyBy('id');
@@ -316,6 +374,8 @@ class RecurringExpenseService
             'category' => $cats[$i['category_id']] ?? null,
             'account' => $accs[$i['financial_account_id']] ?? null,
             'credit_card' => $cards[$i['credit_card_id']] ?? null,
+            'to_account' => $accs[$i['to_account_id']] ?? null,
+            'to_credit_card' => $cards[$i['to_credit_card_id']] ?? null,
             'liability' => $loans[$i['liability_id']] ?? null,
             'asset' => $assets[$i['asset_id']] ?? null,
         ])->sortBy([['day_of_month', 'asc'], ['id', 'asc']])->values();
@@ -482,6 +542,9 @@ class RecurringExpenseService
         if (in_array($item->kind, self::TARGET_KINDS, true)) {
             return $this->payTarget($family, $item, $eff, $key, $year, $month, $data);
         }
+        if ($item->isTransfer()) {
+            return $this->payTransfer($family, $item, $eff, $key, $year, $month, $data);
+        }
         $deductAccount = true; // tích "Đã thanh toán" luôn trừ ví
         $deductRemaining = (bool) ($data['deduct_remaining'] ?? true);
         // "Chỉ ghi nhận số thực tế" (record_only, hoặc deduct_account = false ở bản app cũ): lưu số thực tế,
@@ -532,6 +595,34 @@ class RecurringExpenseService
             $this->check($item, $key, $paid);
 
             return end($paid) ?: $all->last();
+        });
+    }
+
+    /** Tích "Đã chuyển" khoản chuyển tiền cố định: tạo cặp chi (người chuyển) + thu (người nhận). */
+    private function payTransfer(Family $family, RecurringExpense $item, array $eff, string $key, int $year, int $month, array $data): Transaction
+    {
+        $this->assertNotChecked($item, $key, 'Tháng này đã tích chuyển khoản này.');
+        if ($item->transactions()->whereDate('recurring_period', $key)->where('status', '!=', 'cancelled')->exists()) {
+            throw ValidationException::withMessages(['period' => 'Tháng này đã chuyển khoản này.']);
+        }
+
+        return DB::transaction(function () use ($family, $item, $eff, $key, $year, $month, $data) {
+            $out = app(TransferService::class)->create($family, [
+                'transaction_date' => $data['transaction_date'] ?? $this->dueDate($family, $eff['day_of_month'], $year, $month)->toDateString(),
+                'amount' => $data['amount'] ?? $eff['amount'],
+                'financial_account_id' => $data['financial_account_id'] ?? $eff['financial_account_id'],
+                'to_account_id' => $item->to_account_id,
+                'to_credit_card_id' => $item->to_credit_card_id,
+                'performed_by' => $item->assignee_id,
+                'receiver_id' => $item->receiver_id,
+                'description' => $eff['name'],
+                'note' => $data['note'] ?? null,
+                'recurring_expense_id' => $item->id,
+                'recurring_period' => $key,
+            ]);
+            $this->check($item, $key, [$out]);
+
+            return $out;
         });
     }
 
@@ -654,7 +745,9 @@ class RecurringExpenseService
         }
         DB::transaction(function () use ($check, $item) {
             foreach (Transaction::whereIn('id', $check->transaction_ids ?? [])->where('status', 'confirmed')->get() as $tx) {
-                if ($item->kind === 'income') {
+                if ($tx->transfer_pair_id) {
+                    app(TransferService::class)->cancel($tx); // chuyển tiền: hủy cả hai bên
+                } elseif ($item->kind === 'income') {
                     $this->transactions->unconfirm($tx); // giữ số đã ghi nhận, chỉ bỏ xác nhận
                 } elseif ($tx->paid_at) {
                     $this->transactions->unpay($tx);

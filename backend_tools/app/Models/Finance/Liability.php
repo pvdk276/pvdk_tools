@@ -2,13 +2,14 @@
 
 namespace App\Models\Finance;
 
+use App\Models\Concerns\HasAssignee;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Liability extends FinanceModel
 {
-    use SoftDeletes;
+    use HasAssignee, SoftDeletes;
 
     protected $casts = [
         'disbursed_at' => 'date:Y-m-d',

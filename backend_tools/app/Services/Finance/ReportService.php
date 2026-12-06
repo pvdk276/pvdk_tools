@@ -104,7 +104,8 @@ class ReportService
             'net_worth' => $netWorth,
             'due_soon' => $this->dueSoon($family),
             'over_budget' => $this->overBudget($family, $year, $month),
-            'trend' => $this->trend($family, $year, $month, 6),
+            // 6 tháng: bắt đầu từ 2 tháng trước tháng đang xem (đến 3 tháng sau).
+            'trend' => $this->trend($family, $this->trendEnd($year, $month)[0], $this->trendEnd($year, $month)[1], 6),
             // 10 giao dịch nhập gần nhất (theo thời điểm tạo), không phụ thuộc tháng đang xem.
             'recent_transactions' => $family->transactions()->with([
                 'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name',
@@ -180,10 +181,10 @@ class ReportService
         // Ví / thẻ / vay / tài sản do thành viên tạo.
         $accounts = $family->accounts()->where('status', 'active')->where('user_id', $memberId)->get()
             ->sum(fn ($a) => (float) $a->currentBalance());
-        $holding = $family->assets()->where('status', 'holding')->where('user_id', $memberId)->get();
+        $holding = $family->assets()->where('status', 'holding')->assignedTo($memberId)->get();
         $assets = $holding->where('include_in_net_worth', true)->sum(fn ($a) => $a->current_value);
         $cards = $family->creditCards()->where('user_id', $memberId)->get();
-        $loans = $family->liabilities()->where('user_id', $memberId)->get();
+        $loans = $family->liabilities()->assignedTo($memberId)->get();
         $cardDebt = $cards->sum(fn ($c) => max(0, $c->currentDebt()));
         $loanDebt = $loans->whereIn('status', ['active', 'paused'])->sum(fn ($l) => $l->outstandingPrincipal());
         $accumulationActual = round((float) $holding->sum(fn ($a) => $a->current_value), 2);
@@ -196,8 +197,9 @@ class ReportService
         $dueSoon['total'] = round(array_sum(array_column($dueSoon['items'], 'amount')), 2);
 
         $trend = [];
+        [$ey, $em] = $this->trendEnd($year, $month);
         for ($i = 5; $i >= 0; $i--) {
-            $m = CarbonImmutable::create($year, $month, 1)->subMonths($i);
+            $m = CarbonImmutable::create($ey, $em, 1)->subMonths($i);
             [$s, $e] = $family->periodRange($m->year, $m->month);
             $rows = $family->transactions()->spent()->where($mine)->whereIn('kind', ['income', 'expense'])
                 ->whereBetween('report_date', [$s->toDateString(), $e->toDateString()])
@@ -254,7 +256,7 @@ class ReportService
             'over_budget' => [],
             'trend' => $trend,
             'recent_transactions' => $family->transactions()
-                ->where(fn ($q) => $q->where('user_id', $memberId)->orWhere('performed_by', $memberId))
+                ->where('performed_by', $memberId) // giao dịch của thành viên = người thực hiện
                 ->with([
                     'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name',
                     'group:id,name', 'performer:id,name', 'recurringExpense:id,name',
@@ -1188,10 +1190,10 @@ class ReportService
             ->where('kind', $kind)->whereBetween('report_date', $range)->sum('amount'), 2);
         $income = $spent('income');
         $expense = $spent('expense');
-        $loanIds = $family->liabilities()->where('user_id', $memberId)->pluck('id');
+        $loanIds = $family->liabilities()->assignedTo($memberId)->pluck('id');
         $loan = round((float) $family->liabilityPayments()->where('status', 'confirmed')->whereIn('liability_id', $loanIds)
             ->whereBetween('payment_date', $range)->sum('total_paid'), 2);
-        $assets = $family->assets()->where('user_id', $memberId);
+        $assets = $family->assets()->assignedTo($memberId);
         $saving = round((float) AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
             ->whereIn('asset_id', (clone $assets)->pluck('id'))->whereBetween('contribution_date', $range)->sum('amount'), 2);
         $accumulation = round((float) $assets->where('status', 'holding')->get()->sum(fn ($a) => $a->current_value), 2);
@@ -1206,6 +1208,14 @@ class ReportService
             'accumulation' => $accumulation,
             'total_assets' => round($remaining + $accumulation, 2),
         ], 'through' => $through];
+    }
+
+    /** Tháng cuối của biểu đồ 6 tháng trên dashboard: bắt đầu từ tháng đang xem − 2 → kết thúc ở tháng + 3. */
+    private function trendEnd(int $year, int $month): array
+    {
+        $end = CarbonImmutable::create($year, $month, 1)->addMonths(3);
+
+        return [$end->year, $end->month];
     }
 
     /** Thu chi $count tháng tài chính, kết thúc ở tháng (năm, tháng) cho trước. */

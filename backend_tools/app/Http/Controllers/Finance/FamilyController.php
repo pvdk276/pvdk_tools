@@ -122,6 +122,8 @@ class FamilyController extends Controller
         // Kế hoạch đang giao cho người này trở thành kế hoạch chung.
         $family->recurringExpenses()->withTrashed()->where('assignee_id', $user->id)->update(['assignee_id' => null]);
         $family->planItems()->where('assignee_id', $user->id)->update(['assignee_id' => null]);
+        $family->liabilities()->withTrashed()->where('assignee_id', $user->id)->update(['assignee_id' => null]);
+        $family->assets()->withTrashed()->where('assignee_id', $user->id)->update(['assignee_id' => null]);
 
         return response()->noContent();
     }

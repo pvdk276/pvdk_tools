@@ -162,7 +162,7 @@ class _RemainingHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    const white70 = Color(0xB3FFFFFF);
+    const white70 = Color(0xE6FFFFFF);
     final diff = toNum(r['difference']);
     // Lọc theo thành viên mà người đó không có kế hoạch nào → chỉ hiện số thực tế.
     final hasPlan = r['planned'] != null;
@@ -176,7 +176,11 @@ class _RemainingHero extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [cs.primary, Color.lerp(cs.primary, const Color(0xFF1E3A8A), .55)!],
+              // Nền đậm (pha tối từ màu theme) để chữ trắng luôn rõ ở mọi màu theme / chế độ.
+              colors: [
+                Color.lerp(cs.primary, const Color(0xFF0F172A), .35)!,
+                Color.lerp(cs.primary, const Color(0xFF0F172A), .7)!,
+              ],
             ),
           ),
           child: InkWell(
@@ -260,7 +264,7 @@ class _RemainingHero extends StatelessWidget {
 
   Widget _pill(IconData icon, String label, String value) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-    decoration: BoxDecoration(color: Colors.white.withValues(alpha: .15), borderRadius: BorderRadius.circular(14)),
+    decoration: BoxDecoration(color: Colors.white.withValues(alpha: .18), borderRadius: BorderRadius.circular(14)),
     child: Row(
       children: [
         Icon(icon, color: Colors.white, size: 18),
@@ -269,7 +273,7 @@ class _RemainingHero extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label, style: const TextStyle(color: Color(0xB3FFFFFF), fontSize: 11)),
+              Text(label, style: const TextStyle(color: Color(0xE6FFFFFF), fontSize: 11)),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,

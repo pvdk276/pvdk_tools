@@ -21,7 +21,7 @@ class AssetController extends Controller
     public function index(Request $request, Family $family)
     {
         $assets = $family->assets()
-            ->when(EnsureFamilyMember::ownOnly(request()), fn ($q) => $q->where('user_id', request()->user()->id))
+            ->when(EnsureFamilyMember::ownOnly(request()), fn ($q) => $q->assignedTo(request()->user()->id))
             ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))
             ->orderBy('asset_type')->orderBy('name')->get();
 
@@ -39,6 +39,9 @@ class AssetController extends Controller
     public function store(Request $request, Family $family)
     {
         $data = $request->validate($this->rules() + ['cash_balance' => 'nullable|numeric|min:0']);
+        if (array_key_exists('assignee_id', $data)) {
+            $data['assignee_id'] = Asset::validAssignee($family->id, $data['assignee_id']);
+        }
         if ($data['asset_type'] === 'stock') {
             // Tài khoản chứng khoán: bắt đầu bằng tiền mặt; thêm mã cổ phiếu ở màn chi tiết.
             $data['cash_balance'] = round((float) ($data['cash_balance'] ?? 0), 2);
@@ -125,6 +128,9 @@ class AssetController extends Controller
         $rules = collect($this->rules())->except(['quantity', 'current_unit_price'])
             ->map(fn ($r) => preg_replace('/required(_unless:[^|]+)?/', 'sometimes', $r))->all();
         $data = $request->validate($rules + ['status' => 'sometimes|in:holding,sold', 'sold_at' => 'nullable|date']);
+        if (array_key_exists('assignee_id', $data)) {
+            $data['assignee_id'] = Asset::validAssignee($family->id, $data['assignee_id']);
+        }
         if (isset($data['asset_type']) && ($data['asset_type'] === 'stock') !== $asset->isPortfolio()) {
             throw ValidationException::withMessages(['asset_type' => 'Không đổi được loại tài sản sang/từ cổ phiếu. Hãy tạo tài sản mới.']);
         }
@@ -277,6 +283,7 @@ class AssetController extends Controller
             'acquired_at' => 'nullable|date',
             'include_in_net_worth' => 'nullable|boolean',
             'note' => 'nullable|string|max:500',
+            'assignee_id' => 'nullable|integer',
         ];
     }
 }

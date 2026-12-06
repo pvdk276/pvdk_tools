@@ -95,6 +95,16 @@ class SettingsScreen extends StatelessWidget {
               ),
             ]),
           _group(context, [
+            _tile(
+              Icons.palette_rounded,
+              cs.primary,
+              'Giao diện',
+              '${themeSeeds.firstWhere((t) => t.$2.toARGB32() == (s.themeColor ?? AppColors.seed.toARGB32()), orElse: () => themeSeeds.first).$1} · '
+                  '${const {'light': 'Sáng', 'dark': 'Tối'}[s.themeMode] ?? 'Theo máy'}',
+              () => showThemePicker(context),
+            ),
+          ]),
+          _group(context, [
             _tile(Icons.dns_rounded, cs.outline, 'Máy chủ', s.api.baseUrl, null),
             _tile(Icons.logout_rounded, AppColors.expense, 'Đăng xuất', null, () async {
               if (await confirm(context, 'Đăng xuất?', 'Bạn sẽ cần đăng nhập lại.')) s.logout();
@@ -142,7 +152,7 @@ Future<void> _deleteFamily(BuildContext context, AppState s) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (c, set) => AlertDialog(
+      builder: (c, set) => AppDialog(
         icon: const Icon(Icons.warning_amber_rounded, color: AppColors.expense),
         title: const Text('Xóa gia đình?'),
         content: Column(
@@ -204,7 +214,7 @@ Future<void> _editStartDay(BuildContext context, AppState s) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (c, set) => AlertDialog(
+      builder: (c, set) => AppDialog(
         title: const Text('Ngày bắt đầu tháng tài chính'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -285,7 +295,7 @@ class CategoriesScreen extends StatelessWidget {
     final ctrl = TextEditingController(text: initial);
     return showDialog<String>(
       context: context,
-      builder: (c) => AlertDialog(
+      builder: (c) => AppDialog(
         title: Text(title),
         content: TextField(
           controller: ctrl,
@@ -487,7 +497,7 @@ class MembersScreen extends StatelessWidget {
                       final ctrl = TextEditingController();
                       final email = await showDialog<String>(
                         context: context,
-                        builder: (c) => AlertDialog(
+                        builder: (c) => AppDialog(
                           title: const Text('Thêm thành viên'),
                           content: TextField(
                             controller: ctrl,
@@ -608,3 +618,68 @@ class _ReportScreenState extends State<ReportScreen> {
     );
   }
 }
+
+/// Chọn màu theme và chế độ sáng/tối (lưu trên máy, áp dụng ngay).
+Future<void> showThemePicker(BuildContext context) => showDialog<void>(
+  context: context,
+  builder: (c) {
+    final s = c.watch<AppState>();
+    final current = s.themeColor ?? AppColors.seed.toARGB32();
+    return AppDialog(
+      icon: const Icon(Icons.palette_rounded),
+      title: const Text('Giao diện'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Màu chủ đạo', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              for (final (name, color) in themeSeeds)
+                Tooltip(
+                  message: name,
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => s.setTheme(color: color.toARGB32()),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: color.toARGB32() == current ? Theme.of(c).colorScheme.onSurface : Colors.transparent,
+                          width: 3,
+                        ),
+                      ),
+                      child: color.toARGB32() == current ? const Icon(Icons.check_rounded, color: Colors.white) : null,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          const Text('Chế độ', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'system', icon: Icon(Icons.brightness_auto_rounded), label: Text('Theo máy')),
+                ButtonSegment(value: 'light', icon: Icon(Icons.light_mode_rounded), label: Text('Sáng')),
+                ButtonSegment(value: 'dark', icon: Icon(Icons.dark_mode_rounded), label: Text('Tối')),
+              ],
+              selected: {s.themeMode},
+              showSelectedIcon: false,
+              onSelectionChanged: (v) => s.setTheme(mode: v.first),
+            ),
+          ),
+        ],
+      ),
+      actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Xong'))],
+    );
+  },
+);

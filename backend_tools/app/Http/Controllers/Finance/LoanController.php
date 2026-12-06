@@ -19,7 +19,7 @@ class LoanController extends Controller
 
     public function index(Family $family)
     {
-        return $family->liabilities()->when(EnsureFamilyMember::ownOnly(request()), fn ($q) => $q->where('user_id', request()->user()->id))->orderBy('status')->orderBy('name')->get()->map(fn ($l) => $this->summary($l));
+        return $family->liabilities()->when(EnsureFamilyMember::ownOnly(request()), fn ($q) => $q->assignedTo(request()->user()->id))->orderBy('status')->orderBy('name')->get()->map(fn ($l) => $this->summary($l));
     }
 
     public function store(Request $request, Family $family)
@@ -53,7 +53,11 @@ class LoanController extends Controller
             'custom_rows.*.planned_principal' => 'required|numeric|min:0',
             'custom_rows.*.planned_interest' => 'nullable|numeric|min:0',
             'custom_rows.*.planned_fee' => 'nullable|numeric|min:0',
+            'assignee_id' => 'nullable|integer',
         ]);
+        if (array_key_exists('assignee_id', $data)) {
+            $data['assignee_id'] = Liability::validAssignee($family->id, $data['assignee_id']);
+        }
 
         return response()->json($this->summary($this->service->create($family, $data)), 201);
     }
@@ -95,7 +99,11 @@ class LoanController extends Controller
             'prepayment_fee_rate' => 'nullable|numeric|min:0|max:100',
             'status' => 'sometimes|in:active,settled,paused,closed',
             'note' => 'nullable|string|max:1000',
+            'assignee_id' => 'nullable|integer',
         ]);
+        if (array_key_exists('assignee_id', $data)) {
+            $data['assignee_id'] = Liability::validAssignee($family->id, $data['assignee_id']);
+        }
         // Ngày trả hàng tháng luôn theo ngày của kỳ trả đầu tiên.
         if (isset($data['first_payment_date'])) {
             $data['payment_day'] = CarbonImmutable::parse($data['first_payment_date'])->day;

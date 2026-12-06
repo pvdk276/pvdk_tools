@@ -399,7 +399,7 @@ class _LoansTab extends StatelessWidget {
       load: () => s.api.get(s.api.f('loans')),
       builder: (context, data, reload) {
         context.select<AppState, int?>((s) => s.memberFilter);
-        final list = List.from(data).where(s.matchesMember).toList();
+        final list = List.from(data).where((l) => s.matchesMember(l, field: 'assignee_id')).toList();
         final total = list.fold<double>(0, (t, l) => t + toNum(l['outstanding_principal']));
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
@@ -443,7 +443,10 @@ class _LoansTab extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    IconBubble(active ? loanIcon(l['name']) : Icons.check_circle_rounded, color: color, size: 42),
+                    WithAssignee(
+                      l['assignee_id'],
+                      child: IconBubble(active ? loanIcon(l['name']) : Icons.check_circle_rounded, color: color, size: 42),
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(

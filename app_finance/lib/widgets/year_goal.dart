@@ -84,7 +84,7 @@ Future<bool> editYearGoal(BuildContext context, int year, Map? goal) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (c, set) => AlertDialog(
+      builder: (c, set) => AppDialog(
         icon: const Icon(Icons.emoji_events_rounded, color: AppColors.warning),
         title: Text('Mục tiêu năm $year${goalOwnerLabel(s, memberId)}'),
         content: Form(

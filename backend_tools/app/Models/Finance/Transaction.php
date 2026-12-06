@@ -55,6 +55,9 @@ class Transaction extends FinanceModel
     public function group(): BelongsTo { return $this->belongsTo(ExpenseGroup::class, 'expense_group_id'); }
     public function planItem(): BelongsTo { return $this->belongsTo(PlanItem::class); }
     public function performer(): BelongsTo { return $this->belongsTo(User::class, 'performed_by'); }
+    /** Chuyển tiền: giao dịch còn lại của cặp (chi ↔ thu). */
+    public function pair(): BelongsTo { return $this->belongsTo(Transaction::class, 'transfer_pair_id'); }
+    public function cardPayment(): BelongsTo { return $this->belongsTo(CreditCardPayment::class, 'credit_card_payment_id'); }
     public function accountEntries(): MorphMany { return $this->morphMany(AccountEntry::class, 'source'); }
     public function cardEntries(): HasMany { return $this->hasMany(CreditCardEntry::class); }
 }

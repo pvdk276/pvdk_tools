@@ -256,7 +256,7 @@ class CardDetailScreen extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c2) => StatefulBuilder(
-        builder: (c2, set) => AlertDialog(
+        builder: (c2, set) => AppDialog(
           title: const Text('Chốt sao kê'),
           content: SingleChildScrollView(
             child: Column(
@@ -311,19 +311,19 @@ class CardDetailScreen extends StatelessWidget {
     var date = DateTime.now();
     final amount = TextEditingController(text: statement != null ? moneyInput(statement['remaining_amount']) : '');
     final key = GlobalKey<FormState>();
-    final ok = await showModalBottomSheet<bool>(
+    final ok = await showDialog<bool>(
       context: context,
-      isScrollControlled: true,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(c).viewInsets.bottom + 16),
-          child: Form(
+        builder: (c, set) => AppDialog(
+          icon: const Icon(Icons.credit_score_rounded),
+          title: const Text('Thanh toán thẻ'),
+          content: SingleChildScrollView(
+            child: Form(
             key: key,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('Thanh toán thẻ', style: Theme.of(c).textTheme.titleLarge),
                 const InfoNote(
                   'Đây là thanh toán nợ thẻ, KHÔNG phải chi tiêu mới. '
                   'Tài khoản tiền giảm và dư nợ thẻ giảm tương ứng.',
@@ -346,14 +346,17 @@ class CardDetailScreen extends StatelessWidget {
                 ),
                 DateField(label: 'Ngày thanh toán', value: date, onChanged: (d) => set(() => date = d)),
                 MoneyField(controller: amount, label: 'Số tiền', helper: 'Có thể thanh toán một phần'),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
-                  child: const Padding(padding: EdgeInsets.all(12), child: Text('Ghi nhận thanh toán')),
-                ),
               ],
             ),
           ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+            FilledButton(
+              onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+              child: const Text('Ghi nhận thanh toán'),
+            ),
+          ],
         ),
       ),
     );

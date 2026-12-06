@@ -2,12 +2,13 @@
 
 namespace App\Models\Finance;
 
+use App\Models\Concerns\HasAssignee;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Asset extends FinanceModel
 {
-    use SoftDeletes;
+    use HasAssignee, SoftDeletes;
 
     protected $casts = [
         'quantity' => 'decimal:6',

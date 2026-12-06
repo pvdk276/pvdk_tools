@@ -8,22 +8,32 @@ use App\Models\Finance\Family;
 use App\Models\Finance\Transaction;
 use App\Services\Finance\RecurringExpenseService;
 use App\Services\Finance\TransactionService;
+use App\Services\Finance\TransferService;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Http\Request;
 
 class TransactionController extends Controller
 {
-    public function __construct(private TransactionService $service) {}
+    public function __construct(private TransactionService $service, private TransferService $transfers) {}
 
     public function index(Request $request, Family $family)
     {
         $q = $family->transactions()->with([
             'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name', 'group:id,name', 'performer:id,name', 'recurringExpense:id,name', 'planItem:id,name',
+            'pair:id,kind,financial_account_id,credit_card_id,performed_by',
         ]);
 
-        if ($request->boolean('mine') || EnsureFamilyMember::ownOnly($request)) {
-            // Chỉ giao dịch của tôi: do tôi nhập hoặc tôi là người thực hiện.
-            $me = $request->user()->id;
-            $q->where(fn ($q) => $q->where('user_id', $me)->orWhere('performed_by', $me));
+        // Lọc theo thành viên: do người đó nhập hoặc người đó thực hiện. Chỉ xem của mình → luôn là mình.
+        $member = EnsureFamilyMember::ownOnly($request) || $request->boolean('mine')
+            ? $request->user()->id
+            : ($request->integer('member_id') ?: null);
+        if ($member) {
+            $q->where(fn ($q) => $q->where('user_id', $member)->orWhere('performed_by', $member));
+        }
+        // Chuyển tiền nằm trong mục Chi.
+        if ($request->query('kind') === 'expense' && $request->boolean('include_transfer')) {
+            $q->whereIn('kind', ['expense', 'transfer']);
+            $request->query->remove('kind');
         }
         foreach (['kind', 'status', 'category_id', 'financial_account_id', 'credit_card_id', 'payment_method', 'expense_group_id', 'performed_by', 'recurring_expense_id', 'plan_item_id'] as $f) {
             $q->when($request->query($f), fn ($q, $v) => $q->where($f, $v));
@@ -58,6 +68,11 @@ class TransactionController extends Controller
     public function store(Request $request, Family $family, RecurringExpenseService $recurring)
     {
         $data = $this->validated($request);
+        // Chuyển tiền: cặp chi (người chuyển) + thu (người nhận), sửa/hủy cùng nhau.
+        if ($data['kind'] === 'transfer') {
+            return response()->json(['data' => $this->transfers->create($family, $data), 'warnings' => []], 201);
+        }
+        unset($data['receiver_id'], $data['to_credit_card_id']);
         $makeRecurring = (bool) ($data['make_recurring'] ?? false) && in_array($data['kind'], ['expense', 'income'], true);
         unset($data['make_recurring']);
         // Nhập thu thuộc khoản cố định (kế hoạch): chỉ ghi nhận số thực tế; tích "Đã nhận" mới xác nhận vào tài khoản.
@@ -81,7 +96,9 @@ class TransactionController extends Controller
         $results = [];
         foreach ($request->input('items') as $i => $item) {
             $data = validator($item, $this->rules())->validate();
-            [$tx, $warnings] = $this->service->create($family, $data);
+            [$tx, $warnings] = $data['kind'] === 'transfer'
+                ? [$this->transfers->create($family, $data), []]
+                : $this->service->create($family, collect($data)->except(['receiver_id', 'to_credit_card_id'])->all());
             $results[] = ['index' => $i, 'data' => $tx, 'warnings' => $warnings];
         }
 
@@ -93,26 +110,37 @@ class TransactionController extends Controller
         return $transaction->load([
             'category', 'account', 'toAccount', 'creditCard', 'performer:id,name', 'creator:id,name', 'accountEntries',
             'cardEntries', 'group:id,name', 'recurringExpense:id,name', 'planItem:id,name',
+            'pair:id,kind,financial_account_id,credit_card_id,performed_by', 'pair.account:id,name', 'pair.creditCard:id,card_name',
+            'pair.performer:id,name',
         ]);
     }
 
     public function update(Request $request, Family $family, Transaction $transaction)
     {
         $rules = collect($this->rules())->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
+        $data = $request->validate($rules);
+        if ($transaction->transfer_pair_id) {
+            return $this->transfers->update($transaction, $data);
+        }
 
-        return $this->service->update($transaction, $request->validate($rules));
+        return $this->service->update($transaction, collect($data)->except(['receiver_id', 'to_credit_card_id'])->all());
     }
 
     /** Sửa số tiền thực tế (kể cả giao dịch đã thanh toán / đã nhận: hoàn lại rồi ghi lại theo số mới). */
     public function changeAmount(Request $request, Family $family, Transaction $transaction)
     {
         $data = $request->validate(['amount' => 'required|numeric|gt:0|max:9999999999999999']);
+        if ($transaction->transfer_pair_id) {
+            return $this->transfers->update($transaction, ['amount' => (float) $data['amount']]);
+        }
 
         return $this->service->changeAmount($transaction, (float) $data['amount']);
     }
 
     public function confirm(Family $family, Transaction $transaction)
     {
+        $this->notTransfer($transaction);
+
         return $this->service->confirm($transaction);
     }
 
@@ -123,24 +151,39 @@ class TransactionController extends Controller
             'deduct_account' => 'nullable|boolean',
             'deduct_remaining' => 'nullable|boolean',
         ]);
+        $this->notTransfer($transaction);
 
         return $this->service->pay($transaction, (bool) ($data['deduct_account'] ?? true), (bool) ($data['deduct_remaining'] ?? true));
     }
 
     public function unpay(Family $family, Transaction $transaction)
     {
+        $this->notTransfer($transaction);
+
         return $this->service->unpay($transaction);
     }
 
     /** Bỏ tích "Đã nhận" khoản thu: về trạng thái chờ, giữ số đã ghi nhận. */
     public function unconfirm(Family $family, Transaction $transaction)
     {
+        $this->notTransfer($transaction);
+
         return $this->service->unconfirm($transaction);
     }
 
     public function cancel(Request $request, Family $family, Transaction $transaction)
     {
-        return $this->service->cancel($transaction, $request->input('reason'));
+        return $transaction->transfer_pair_id
+            ? $this->transfers->cancel($transaction, $request->input('reason'))
+            : $this->service->cancel($transaction, $request->input('reason'));
+    }
+
+    /** Chuyển tiền luôn đã thực hiện: không tích / bỏ tích riêng từng bên. */
+    private function notTransfer(Transaction $tx): void
+    {
+        if ($tx->transfer_pair_id) {
+            throw ValidationException::withMessages(['status' => 'Chuyển tiền: sửa hoặc hủy ở giao dịch (áp dụng cho cả hai bên).']);
+        }
     }
 
     private function validated(Request $request): array
@@ -175,6 +218,8 @@ class TransactionController extends Controller
             'recurring_expense_id' => 'nullable|integer',
             'recurring_period' => 'nullable|date',
             'performed_by' => 'nullable|integer',
+            'receiver_id' => 'nullable|integer', // chuyển tiền: người nhận (trống = chính người chuyển)
+            'to_credit_card_id' => 'nullable|integer', // chuyển tiền vào thẻ tín dụng (trả thẻ)
             'paid' => 'nullable|boolean',
             'deduct_account' => 'nullable|boolean',
             'deduct_remaining' => 'nullable|boolean',

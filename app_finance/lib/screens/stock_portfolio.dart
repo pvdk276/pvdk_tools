@@ -231,7 +231,7 @@ class StockPortfolioView extends StatelessWidget {
       builder: (c) => StatefulBuilder(
         builder: (c, set) {
           final total = _num(qty) * (parseMoney(price.text) ?? 0) + (parseMoney(fee.text) ?? 0);
-          return AlertDialog(
+          return AppDialog(
             icon: const Icon(Icons.add_shopping_cart_rounded),
             title: Text(symbol != null ? 'Mua thêm $symbol' : 'Mua / thêm mã'),
             content: Form(
@@ -320,7 +320,7 @@ class StockPortfolioView extends StatelessWidget {
         builder: (c, set) {
           final proceeds = _num(qty) * (parseMoney(price.text) ?? 0) - (parseMoney(fee.text) ?? 0);
           final profit = proceeds - _num(qty) * toNum(h['avg_price']);
-          return AlertDialog(
+          return AppDialog(
             icon: const Icon(Icons.sell_rounded),
             title: Text('Bán ${h['symbol']}'),
             content: Form(
@@ -385,7 +385,7 @@ class StockPortfolioView extends StatelessWidget {
     final key = GlobalKey<FormState>();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
+      builder: (c) => AppDialog(
         title: Text('Sửa ${h['symbol']}'),
         content: Form(
           key: key,
@@ -444,7 +444,7 @@ class StockPortfolioView extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           title: const Text('Cập nhật giá'),
           content: SingleChildScrollView(
             child: Column(
@@ -498,7 +498,7 @@ class StockPortfolioView extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           icon: Icon(deposit ? Icons.add_card_rounded : Icons.output_rounded),
           title: Text(deposit ? 'Nạp tiền vào tiền mặt' : 'Rút tiền mặt'),
           content: Form(
@@ -559,7 +559,7 @@ class StockPortfolioView extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           icon: const Icon(Icons.redeem_rounded),
           title: const Text('Cổ tức tiền mặt'),
           content: Form(
@@ -611,7 +611,7 @@ class StockPortfolioView extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           title: const Text('Điều chỉnh tiền mặt'),
           content: Column(
             mainAxisSize: MainAxisSize.min,

@@ -36,6 +36,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
   bool _existingLoan = false;
   bool _recordDisbursement = false;
   int? _receiveAccount;
+  late int? _assigneeId = context.read<AppState>().memberFilter ?? context.read<AppState>().myId;
   List _accounts = [];
   bool _busy = false;
 
@@ -73,6 +74,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
       'maturity_date': dateIso(_maturity),
       'prepayment_fee_rate': _feeRate.text.trim().isEmpty ? null : double.tryParse(_feeRate.text.replaceAll(',', '.')),
       if (_recordDisbursement && !_existingLoan) 'receive_account_id': _receiveAccount,
+      'assignee_id': _assigneeId,
     };
     setState(() => _busy = true);
     final r = await runAction(
@@ -223,6 +225,7 @@ class _LoanFormScreenState extends State<LoanFormScreen> {
                   validator: (v) => v == null ? 'Chọn tài khoản' : null,
                 ),
             ],
+            AssigneeField(value: _assigneeId, onChanged: (v) => setState(() => _assigneeId = v)),
             const InfoNote(
               'Lịch trả nợ hệ thống tạo là số dự kiến. Nếu ngân hàng có lịch chính thức khác, '
               'bạn có thể chỉnh từng kỳ hoặc nhập lại lịch.',

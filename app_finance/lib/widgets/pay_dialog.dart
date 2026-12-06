@@ -59,7 +59,7 @@ Future<bool?> askPaid(
             onTap: () => set(() => pay = value),
           ),
         );
-        return AlertDialog(
+        return AppDialog(
           icon: IconBubble(categoryIcon(category), color: colorFor(category), size: 48),
           title: Text(canRecord ? title : '$doneLabel: $title'),
           content: Form(
@@ -105,9 +105,11 @@ Future<bool?> askPaid(
 }
 
 /// Tích được: khoản chi đã lưu (không nháp, không hủy); khoản thu thuộc khoản cố định (ghi nhận → tích "Đã nhận").
+/// Chuyển tiền (cặp chi ↔ thu) luôn đã thực hiện: không có ô tích.
 bool canMarkPaid(dynamic tx) =>
-    (tx['kind'] == 'expense' && tx['status'] == 'confirmed') ||
-    (tx['kind'] == 'income' && tx['recurring_expense_id'] != null && tx['status'] != 'cancelled');
+    tx['transfer_pair_id'] == null &&
+    ((tx['kind'] == 'expense' && tx['status'] == 'confirmed') ||
+        (tx['kind'] == 'income' && tx['recurring_expense_id'] != null && tx['status'] != 'cancelled'));
 
 /// Chi bằng thẻ tín dụng: tự động là đã thanh toán (nợ thẻ ghi khi lưu, trả thẻ ở Kế hoạch → Thẻ), không tích tay.
 bool isCardExpense(dynamic tx) => tx['kind'] == 'expense' && tx['payment_method'] == 'credit_card';

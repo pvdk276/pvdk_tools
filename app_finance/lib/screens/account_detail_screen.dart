@@ -30,7 +30,7 @@ Future<void> showAccountForm(BuildContext context, {dynamic existing}) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (c, set) => AlertDialog(
+      builder: (c, set) => AppDialog(
         title: Text(existing == null ? 'Tài khoản tiền mới' : 'Sửa tài khoản'),
         content: Form(
           key: key,

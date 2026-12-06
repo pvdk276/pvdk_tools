@@ -20,7 +20,7 @@ class AssetsTab extends StatelessWidget {
       builder: (context, d, reload) {
         // Lọc theo thành viên (người tạo): tính lại tổng trên danh sách đã lọc.
         final scoped = context.select<AppState, int?>((s) => s.memberFilter) != null;
-        final list = List.from(d['data']).where(s.matchesMember).toList();
+        final list = List.from(d['data']).where((a) => s.matchesMember(a, field: 'assignee_id')).toList();
         double sum(String k) => list.fold<double>(0, (a, x) => a + toNum(x[k]));
         final t = scoped
             ? {
@@ -118,10 +118,13 @@ class AssetsTab extends StatelessWidget {
     final rate = a['profit_rate'];
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      leading: IconBubble(
-        assetTypeIcons[a['asset_type']] ?? Icons.category_rounded,
-        color: sold ? cs.outline : colorFor(a['asset_type']),
-        size: 42,
+      leading: WithAssignee(
+        a['assignee_id'],
+        child: IconBubble(
+          assetTypeIcons[a['asset_type']] ?? Icons.category_rounded,
+          color: sold ? cs.outline : colorFor(a['asset_type']),
+          size: 42,
+        ),
       ),
       title: Text(
         a['name'],
@@ -188,6 +191,9 @@ class _AssetFormScreenState extends State<AssetFormScreen> {
   late String _type = widget.existing?['asset_type'] ?? 'gold';
   late DateTime _acquired = DateTime.tryParse(widget.existing?['acquired_at'] ?? '') ?? DateTime.now();
   late bool _include = widget.existing?['include_in_net_worth'] ?? true;
+  late int? _assigneeId = widget.existing != null
+      ? widget.existing['assignee_id']
+      : (context.read<AppState>().memberFilter ?? context.read<AppState>().myId);
   late bool _sold = widget.existing?['status'] == 'sold';
   late DateTime _soldAt = DateTime.tryParse(widget.existing?['sold_at'] ?? '') ?? DateTime.now();
   bool get _hasSales => toNum(widget.existing?['sold_quantity']) > 0;
@@ -207,6 +213,7 @@ class _AssetFormScreenState extends State<AssetFormScreen> {
       if (!_isEdit && _stock) 'cash_balance': parseMoney(_cash.text) ?? 0,
       'acquired_at': dateIso(_acquired),
       'include_in_net_worth': _include,
+      'assignee_id': _assigneeId,
       'note': _note.text.trim().isEmpty ? null : _note.text.trim(),
       if (_isEdit && !_hasSales && !_stock) 'status': _sold ? 'sold' : 'holding',
       if (_isEdit && !_hasSales && !_stock && _sold) 'sold_at': dateIso(_soldAt),
@@ -292,6 +299,7 @@ class _AssetFormScreenState extends State<AssetFormScreen> {
               ),
               if (_sold) DateField(label: 'Ngày bán', value: _soldAt, onChanged: (d) => setState(() => _soldAt = d)),
             ],
+            AssigneeField(value: _assigneeId, onChanged: (v) => setState(() => _assigneeId = v)),
             TextFormField(
               controller: _note,
               decoration: const InputDecoration(labelText: 'Ghi chú'),
@@ -467,7 +475,7 @@ class AssetDetailScreen extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           icon: Icon(Icons.delete_outline_rounded, color: Theme.of(c).colorScheme.error),
           title: const Text('Xoá tài sản?'),
           content: Column(
@@ -572,7 +580,7 @@ class AssetDetailScreen extends StatelessWidget {
         builder: (c, set) {
           final total = q() * (parseMoney(price.text) ?? 0);
           final profit = total - q() * toNum(a['original_unit_price']);
-          return AlertDialog(
+          return AppDialog(
             icon: const Icon(Icons.sell_rounded),
             title: Text('Bán ${a['name']}'),
             content: Form(
@@ -654,7 +662,7 @@ class AssetDetailScreen extends StatelessWidget {
     final ok = await showDialog<String>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
+        builder: (c, set) => AppDialog(
           title: Text(edit ? 'Sửa lần định giá' : 'Cập nhật định giá'),
           content: Column(
             mainAxisSize: MainAxisSize.min,

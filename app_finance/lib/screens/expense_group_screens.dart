@@ -339,7 +339,7 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => StatefulBuilder(
-      builder: (c, set) => AlertDialog(
+      builder: (c, set) => AppDialog(
         icon: const IconBubble(Icons.folder_open_rounded, color: groupColor, size: 48),
         title: Text(existing == null ? 'Khoản chi mới' : 'Sửa khoản chi'),
         content: Form(
@@ -350,7 +350,6 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
               children: [
                 TextFormField(
                   controller: name,
-                  autofocus: existing == null,
                   decoration: const InputDecoration(
                     labelText: 'Tên (vd: Đi về Tết)',
                     prefixIcon: Icon(Icons.label_rounded),

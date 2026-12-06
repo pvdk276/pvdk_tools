@@ -31,15 +31,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   String? _status;
   String? _method;
 
-  /// Chỉ giao dịch của tôi (tôi nhập hoặc tôi thực hiện). Chưa chọn: thành viên mặc định bật.
-  bool? _mine;
-
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
-    // Thành viên chỉ được xem của mình: luôn "Của tôi", không bỏ được.
-    final ownOnly = !context.select<AppState, bool>((s) => s.canViewFamily);
-    final mine = ownOnly || (_mine ?? context.select<AppState, bool>((s) => s.isMember));
+    // Lọc thành viên dùng chung với các màn khác (nút góc phải): giao dịch người đó nhập hoặc thực hiện.
+    final member = context.select<AppState, int?>((s) => s.memberFilter);
     final filtered = _status != null || _method != null;
     return Scaffold(
       appBar: AppBar(
@@ -92,7 +88,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               ),
             ],
           ),
-          const SizedBox(width: 4),
+          const MemberFilterButton(),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(104),
@@ -108,19 +104,6 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     _kindChip(null, Icons.all_inclusive_rounded, 'Tất cả'),
                     _kindChip('expense', kindIcons['expense']!, 'Chi'),
                     _kindChip('income', kindIcons['income']!, 'Thu'),
-                    _kindChip('transfer', kindIcons['transfer']!, 'Chuyển'),
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8, bottom: 6),
-                      child: FilterChip(
-                        avatar: Icon(Icons.person_rounded, size: 18, color: mine ? Colors.white : null),
-                        showCheckmark: false,
-                        label: const Text('Của tôi'),
-                        selected: mine,
-                        selectedColor: Theme.of(context).colorScheme.primary,
-                        labelStyle: TextStyle(color: mine ? Colors.white : null, fontWeight: FontWeight.w600),
-                        onSelected: ownOnly ? null : (v) => setState(() => _mine = v),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -129,7 +112,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         ),
       ),
       body: AsyncView(
-        key: ValueKey('$_kind$_status$_method$mine'),
+        key: ValueKey('$_kind$_status$_method$member'),
         load: () {
           final period = {'year': s.year, 'month': s.monthNo};
           return Future.wait([
@@ -140,7 +123,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 'kind': _kind,
                 'status': _status,
                 'payment_method': _method,
-                if (mine) 'mine': 1,
+                // Chuyển tiền nằm trong mục Chi.
+                if (_kind == 'expense') 'include_transfer': 1,
+                'member_id': ?member,
                 'per_page': 500,
               },
             ),
@@ -155,20 +140,19 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         },
         builder: (context, data, reload) {
           final list = List.from(data[0]['data']);
-          final plan = _kind == 'transfer'
-              ? null
-              : _MonthPlan(
-                  kind: _kind,
-                  recurring: {'expense': data[1], 'income': data[4]},
-                  budgets: {'expense': List.from(data[2]), 'income': List.from(data[5])},
-                  items: {'expense': List.from(data[3]['items'] ?? []), 'income': List.from(data[6]['items'] ?? [])},
-                  groups: List.from(data[7]),
-                );
+          final plan = _MonthPlan(
+            kind: _kind,
+            member: member,
+            recurring: {'expense': data[1], 'income': data[4]},
+            budgets: {'expense': List.from(data[2]), 'income': List.from(data[5])},
+            items: {'expense': List.from(data[3]['items'] ?? []), 'income': List.from(data[6]['items'] ?? [])},
+            groups: List.from(data[7]),
+          );
           if (list.isEmpty) {
             return ListView(
               padding: const EdgeInsets.only(bottom: 96),
               children: [
-                ?plan,
+                plan,
                 const EmptyState('Chưa có giao dịch', icon: Icons.receipt_long_rounded),
               ],
             );
@@ -341,9 +325,13 @@ class _MonthPlan extends StatelessWidget {
     required this.budgets,
     required this.items,
     required this.groups,
+    this.member,
   });
 
   final String? kind;
+
+  /// Đang lọc thành viên: chỉ kế hoạch giao cho người đó (ẩn khoản chi có chi tiết và phát sinh theo danh mục).
+  final int? member;
   final Map<String, dynamic> recurring;
   final Map<String, List> budgets;
 
@@ -358,21 +346,22 @@ class _MonthPlan extends StatelessWidget {
     final rows = <Widget>[];
     var planned = 0.0, actual = 0.0;
     for (final k in kinds) {
-      final items = List.from(recurring[k]?['items'] ?? []).where((i) => i['is_skipped'] != true);
-      final lines = budgets[k]!.where((l) => toNum(l['extra_planned']) > 0);
+      bool mine(dynamic i) => member == null || i['assignee_id'] == member;
+      final items = List.from(recurring[k]?['items'] ?? []).where((i) => i['is_skipped'] != true && mine(i));
+      final lines = member != null ? const [] : budgets[k]!.where((l) => toNum(l['extra_planned']) > 0);
       for (final i in items) {
         planned += toNum(i['amount']);
         actual += toNum(i['actual']);
         rows.add(_ParentRow(i, kind: k));
       }
-      if (k == 'expense') {
+      if (k == 'expense' && member == null) {
         for (final g in groups) {
           planned += toNum(g['planned_amount']);
           actual += toNum(g['actual_amount']);
           rows.add(_groupRow(context, g));
         }
       }
-      for (final i in this.items[k]!) {
+      for (final i in this.items[k]!.where(mine)) {
         planned += toNum(i['amount']);
         actual += toNum(i['actual_amount']);
         rows.add(planItemRow(context, i, k));
@@ -982,6 +971,16 @@ class TransactionDetailScreen extends StatelessWidget {
                   child: InfoNote(
                     'Chi bằng thẻ: dư nợ thẻ tăng ngay. Còn lại và tiền tài khoản chỉ bị trừ khi '
                     'thanh toán sao kê thẻ (Kế hoạch → Thẻ).',
+                  ),
+                ),
+              if (tx['transfer_pair_id'] != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: InfoNote(
+                    'Chuyển tiền: liên kết với khoản ${kind == 'expense' ? 'thu' : 'chi'} '
+                    '${tx['pair']?['performer']?['name'] != null ? 'của ${tx['pair']['performer']['name']} ' : ''}'
+                    '${tx['pair']?['account']?['name'] != null ? '(${tx['pair']['account']['name']})' : tx['pair']?['credit_card']?['card_name'] != null ? '(thẻ ${tx['pair']['credit_card']['card_name']})' : ''}. '
+                    'Sửa hoặc hủy sẽ áp dụng cho cả hai.',
                   ),
                 ),
               if (periodNote(tx) != null)

@@ -27,6 +27,12 @@ class RecurringExpense extends FinanceModel
     public function asset(): BelongsTo { return $this->belongsTo(Asset::class); }
     public function transactions(): HasMany { return $this->hasMany(Transaction::class); }
 
+    /** Khoản chi cố định là chuyển tiền (có nơi nhận). */
+    public function isTransfer(): bool
+    {
+        return $this->kind === 'expense' && ($this->to_account_id || $this->to_credit_card_id);
+    }
+
     public static function periodKey(int $year, int $month): string
     {
         return CarbonImmutable::create($year, $month, 1)->toDateString();

@@ -64,6 +64,16 @@ class TransactionService
         return [$tx->fresh(['category', 'account', 'toAccount', 'creditCard', 'performer:id,name']), $warnings];
     }
 
+    /** Danh mục cố định cho chuyển tiền (cả thu và chi). */
+    public const TRANSFER_CATEGORY = 'Chuyển tiền';
+
+    /** Danh mục "Chuyển tiền" theo loại thu/chi; chưa có thì tạo. */
+    public function transferCategory(Family $family, string $type): int
+    {
+        return $family->categories()
+            ->firstOrCreate(['type' => $type, 'name' => self::TRANSFER_CATEGORY], ['icon' => 'swap_horiz', 'sort_order' => 900])->id;
+    }
+
     /** Tích "Đã thanh toán" cho khoản chi: tính là thực tế đã chi. */
     public function pay(Transaction $tx, bool $deductAccount = true, bool $deductRemaining = true): Transaction
     {
@@ -482,7 +492,7 @@ class TransactionService
     }
 
     /** Thành viên thực hiện phải thuộc gia đình. */
-    private function assertMember(Family $family, $id): ?int
+    public function assertMember(Family $family, $id): ?int
     {
         if (empty($id)) {
             return null;

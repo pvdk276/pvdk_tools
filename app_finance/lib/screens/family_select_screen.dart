@@ -55,7 +55,7 @@ class FamilySelectScreen extends StatelessWidget {
           final ctrl = TextEditingController();
           final name = await showDialog<String>(
             context: context,
-            builder: (c) => AlertDialog(
+            builder: (c) => AppDialog(
               title: const Text('Tạo gia đình'),
               content: TextField(
                 controller: ctrl,
