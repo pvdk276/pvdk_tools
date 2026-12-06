@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\PlanItem;
 use App\Models\Finance\RecurringExpense;
 use App\Services\Finance\PlanItemService;
+use App\Services\Finance\RecurringExpenseService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -23,6 +25,8 @@ class PlanItemController extends Controller
         $data = $request->validate($this->periodRules() + ['kind' => 'nullable|in:saving,expense,income']);
         $kind = $data['kind'] ?? 'saving';
         $items = $family->planItems()->with(['asset:id,name', 'category:id,name'])->where('kind', $kind)
+            // Thành viên chỉ xem của mình: chỉ kế hoạch được giao cho mình.
+            ->when(EnsureFamilyMember::ownOnly($request), fn ($q) => $q->where('assignee_id', $request->user()->id))
             ->whereDate('period', RecurringExpense::periodKey($data['year'], $data['month']))->orderBy('id')->get();
 
         if ($kind !== 'saving') {
@@ -43,7 +47,8 @@ class PlanItemController extends Controller
         $item = $family->planItems()->create([
             'kind' => $kind,
             'period' => RecurringExpense::periodKey($data['year'], $data['month']),
-        ] + collect($data)->only(['name', 'amount', 'asset_id', 'category_id', 'note'])->all());
+            'assignee_id' => app(RecurringExpenseService::class)->assertAssignee($family, $kind, $data['assignee_id'] ?? null),
+        ] + collect($data)->only(['name', 'amount', 'asset_id', 'category_id', 'note', 'details'])->all());
 
         return response()->json($item->load(['asset:id,name', 'category:id,name']), 201);
     }
@@ -53,6 +58,9 @@ class PlanItemController extends Controller
         $rules = collect($this->rules())->map(fn ($r) => preg_replace('/^required\|/', 'sometimes|', $r))->all();
         $data = $request->validate($rules + $this->periodRules(false));
         $this->checkRefs($family, $planItem->kind, $data);
+        if (array_key_exists('assignee_id', $data)) {
+            $data['assignee_id'] = app(RecurringExpenseService::class)->assertAssignee($family, $planItem->kind, $data['assignee_id']);
+        }
         if (isset($data['year'], $data['month'])) {
             $data['period'] = RecurringExpense::periodKey($data['year'], $data['month']);
         }
@@ -121,6 +129,11 @@ class PlanItemController extends Controller
             'asset_id' => 'nullable|integer',
             'category_id' => 'nullable|integer',
             'note' => 'nullable|string|max:500',
+            'assignee_id' => 'nullable|integer', // thành viên phụ trách (thu/chi)
+            // Chi tiết ghi chú {name, amount}: không ảnh hưởng số tiền kế hoạch.
+            'details' => 'nullable|array|max:200',
+            'details.*.name' => 'nullable|string|max:255',
+            'details.*.amount' => 'nullable|numeric|min:-9999999999999999|max:9999999999999999',
         ];
     }
 }

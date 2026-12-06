@@ -34,8 +34,18 @@ class MemberWriteGuard
         'credit-cards/{creditCard}/*' => 'creditCard',
     ];
 
+    /** Mục chỉ có số chung của gia đình: thành viên bị giới hạn (chỉ xem của mình) không được xem. */
+    private const FAMILY_ONLY_READS = [
+        'reports/*', 'plan/*', 'accumulation', 'remaining', 'remaining/*', 'recurring-expenses/all',
+    ];
+
     public function handle(Request $request, Closure $next)
     {
+        if ($request->isMethodSafe() && EnsureFamilyMember::ownOnly($request)) {
+            $uri = substr($request->route()->uri(), strlen(self::PREFIX));
+            abort_if(\Illuminate\Support\Str::is(self::FAMILY_ONLY_READS, $uri), 403,
+                'Bạn chỉ được xem dữ liệu của mình.');
+        }
         if ($request->isMethodSafe() || $request->attributes->get('family_role') !== 'member') {
             return $next($request);
         }

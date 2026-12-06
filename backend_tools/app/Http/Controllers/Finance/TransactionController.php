@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\Transaction;
@@ -19,7 +20,7 @@ class TransactionController extends Controller
             'category:id,name', 'account:id,name,type', 'toAccount:id,name', 'creditCard:id,card_name', 'group:id,name', 'performer:id,name', 'recurringExpense:id,name', 'planItem:id,name',
         ]);
 
-        if ($request->boolean('mine')) {
+        if ($request->boolean('mine') || EnsureFamilyMember::ownOnly($request)) {
             // Chỉ giao dịch của tôi: do tôi nhập hoặc tôi là người thực hiện.
             $me = $request->user()->id;
             $q->where(fn ($q) => $q->where('user_id', $me)->orWhere('performed_by', $me));

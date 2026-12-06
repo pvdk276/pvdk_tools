@@ -20,7 +20,7 @@ class Family extends FinanceModel
     public function members(): BelongsToMany
     {
         return $this->belongsToMany(User::class, 'family_members', 'family_id', 'member_id')
-            ->withPivot('role')->withTimestamps();
+            ->withPivot('role', 'can_view_family')->withTimestamps();
     }
 
     public function memberships(): HasMany { return $this->hasMany(FamilyMember::class); }

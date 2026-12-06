@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Services\Finance\ReportService;
@@ -17,6 +18,11 @@ class BudgetController extends Controller
             'year' => 'required|integer|min:2000|max:2100',
             'month' => 'required|integer|min:1|max:12',
         ]);
+
+        // Kế hoạch theo danh mục là của chung → thành viên chỉ xem của mình không thấy.
+        if (EnsureFamilyMember::ownOnly($request)) {
+            return [];
+        }
 
         return $reports->budgetLines($family, $data['type'], $data['year'], $data['month']);
     }

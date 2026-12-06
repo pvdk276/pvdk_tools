@@ -37,7 +37,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
-    final mine = _mine ?? context.select<AppState, bool>((s) => s.isMember);
+    // Thành viên chỉ được xem của mình: luôn "Của tôi", không bỏ được.
+    final ownOnly = !context.select<AppState, bool>((s) => s.canViewFamily);
+    final mine = ownOnly || (_mine ?? context.select<AppState, bool>((s) => s.isMember));
     final filtered = _status != null || _method != null;
     return Scaffold(
       appBar: AppBar(
@@ -116,7 +118,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         selected: mine,
                         selectedColor: Theme.of(context).colorScheme.primary,
                         labelStyle: TextStyle(color: mine ? Colors.white : null, fontWeight: FontWeight.w600),
-                        onSelected: (v) => setState(() => _mine = v),
+                        onSelected: ownOnly ? null : (v) => setState(() => _mine = v),
                       ),
                     ),
                   ],

@@ -26,6 +26,8 @@ class WalletsScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Ví & Nợ'),
+          // Lọc theo người tạo: áp dụng cho cả 4 tab ví, thẻ, vay, tích lũy.
+          actions: const [MemberFilterButton()],
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(52),
             child: Padding(
@@ -127,7 +129,8 @@ class _AccountsTab extends StatelessWidget {
         return {'accounts': r[0], 'remaining': r.length > 1 ? r[1] : null, 'period': p};
       },
       builder: (context, data, reload) {
-        final list = List.from(data['accounts']);
+        final scoped = context.select<AppState, int?>((s) => s.memberFilter) != null;
+        final list = List.from(data['accounts']).where(s.matchesMember).toList();
         final DateTime p = data['period'];
         final remaining = toNum(data['remaining']?['actual']?['actual']);
         final ledger = list
@@ -136,7 +139,14 @@ class _AccountsTab extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            if (!s.isMember)
+            if (scoped)
+              _TotalHeader(
+                icon: Icons.account_balance_wallet_rounded,
+                label: 'Tổng số dư tài khoản',
+                value: money(ledger),
+                color: Theme.of(context).colorScheme.primary,
+              )
+            else if (!s.isMember)
               _TotalHeader(
                 icon: Icons.account_balance_wallet_rounded,
                 label: 'Tổng số dư · Còn lại tháng ${p.month}/${p.year}',
@@ -202,12 +212,13 @@ class _CardsTab extends StatelessWidget {
       watchMonth: false,
       load: () => s.api.get(s.api.f('credit-cards'), query: {'include_inactive': 1}),
       builder: (context, data, reload) {
-        final list = List.from(data);
+        final scoped = context.select<AppState, int?>((s) => s.memberFilter) != null;
+        final list = List.from(data).where(s.matchesMember).toList();
         final debt = list.fold<double>(0, (t, c) => t + toNum(c['current_debt']));
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            if (list.isNotEmpty && !s.isMember)
+            if (list.isNotEmpty && (!s.isMember || scoped))
               _TotalHeader(
                 icon: Icons.credit_score_rounded,
                 label: 'Tổng dư nợ thẻ',
@@ -387,7 +398,8 @@ class _LoansTab extends StatelessWidget {
       watchMonth: false,
       load: () => s.api.get(s.api.f('loans')),
       builder: (context, data, reload) {
-        final list = List.from(data);
+        context.select<AppState, int?>((s) => s.memberFilter);
+        final list = List.from(data).where(s.matchesMember).toList();
         final total = list.fold<double>(0, (t, l) => t + toNum(l['outstanding_principal']));
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),

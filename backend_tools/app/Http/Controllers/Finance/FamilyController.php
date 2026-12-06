@@ -35,6 +35,7 @@ class FamilyController extends Controller
         return $family->load('members:id,name,email')->toArray() + [
             'role' => $request->attributes->get('family_role'),
             'me' => $request->user()->id,
+            'can_view_family' => $request->attributes->get('family_view_all', true),
         ];
     }
 
@@ -103,10 +104,24 @@ class FamilyController extends Controller
         return $family->load('members:id,name,email');
     }
 
+    /** Chủ hộ cài đặt thành viên được xem toàn bộ gia đình hay chỉ dữ liệu của mình. */
+    public function updateMember(Request $request, Family $family, User $user)
+    {
+        $data = $request->validate(['can_view_family' => 'required|boolean']);
+        $membership = $family->memberships()->where('member_id', $user->id)->firstOrFail();
+        abort_if($membership->role !== 'member', 422, 'Chủ hộ / quản trị luôn xem được toàn bộ gia đình.');
+        $membership->update(['can_view_family' => $data['can_view_family']]);
+
+        return $family->load('members:id,name,email');
+    }
+
     public function removeMember(Family $family, User $user)
     {
         abort_if($family->roleOf($user) === 'owner', 422, 'Không thể xóa chủ hộ.');
         $family->memberships()->where('member_id', $user->id)->delete();
+        // Kế hoạch đang giao cho người này trở thành kế hoạch chung.
+        $family->recurringExpenses()->withTrashed()->where('assignee_id', $user->id)->update(['assignee_id' => null]);
+        $family->planItems()->where('assignee_id', $user->id)->update(['assignee_id' => null]);
 
         return response()->noContent();
     }

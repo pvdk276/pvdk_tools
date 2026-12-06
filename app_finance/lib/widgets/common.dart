@@ -126,6 +126,116 @@ class MemberAvatar extends StatelessWidget {
   }
 }
 
+/// Nút lọc thành viên (góc phải thanh tiêu đề), dùng chung cho Tổng quan, Kế hoạch, Ví & Nợ.
+/// Gia đình chỉ có một người → ẩn.
+class MemberFilterButton extends StatelessWidget {
+  const MemberFilterButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<AppState>();
+    final members = s.members;
+    // Thành viên chỉ được xem của mình → không có bộ lọc.
+    if (members.length < 2 || !s.canViewFamily) return const SizedBox.shrink();
+    final current = s.memberFilter;
+    final cs = Theme.of(context).colorScheme;
+    // Mình đứng đầu danh sách.
+    final sorted = [...members]..sort((a, b) => (a['id'] == s.myId ? 0 : 1).compareTo(b['id'] == s.myId ? 0 : 1));
+    final selected = current == null
+        ? null
+        : members.cast<dynamic>().firstWhere((m) => m['id'] == current, orElse: () => null);
+    return PopupMenuButton<int>(
+      tooltip: 'Lọc theo thành viên',
+      initialValue: current ?? 0,
+      onSelected: (v) => s.setMemberFilter(v == 0 ? null : v),
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 0,
+          child: ListTile(
+            leading: const MemberAvatar(null, size: 28),
+            title: const Text('Cả nhà'),
+            trailing: current == null ? Icon(Icons.check_rounded, color: cs.primary) : null,
+          ),
+        ),
+        for (final m in sorted)
+          PopupMenuItem(
+            value: m['id'] as int,
+            child: ListTile(
+              leading: MemberAvatar(m['name'], size: 28),
+              title: Text(m['id'] == s.myId ? 'Tôi (${m['name']})' : m['name'] ?? ''),
+              trailing: current == m['id'] ? Icon(Icons.check_rounded, color: cs.primary) : null,
+            ),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
+          decoration: BoxDecoration(
+            color: current != null ? cs.primary.withValues(alpha: .12) : cs.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              MemberAvatar(selected?['name'], size: 24),
+              const SizedBox(width: 6),
+              Text(
+                current == null ? 'Cả nhà' : (s.memberName(current) ?? ''),
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: current != null ? cs.primary : null),
+              ),
+              const Icon(Icons.arrow_drop_down_rounded, size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Chọn thành viên phụ trách kế hoạch (null = chung). Gia đình chỉ có một người → ẩn.
+class AssigneeField extends StatelessWidget {
+  const AssigneeField({super.key, required this.value, required this.onChanged});
+
+  final int? value;
+  final ValueChanged<int?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.read<AppState>();
+    final members = s.members;
+    if (members.length < 2) return const SizedBox.shrink();
+    return DropdownButtonFormField<int?>(
+      initialValue: members.any((m) => m['id'] == value) ? value : null,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: 'Giao cho', prefixIcon: Icon(Icons.person_pin_rounded)),
+      items: [
+        const DropdownMenuItem<int?>(
+          value: null,
+          child: Row(children: [MemberAvatar(null, size: 22), SizedBox(width: 8), Text('Chung (cả nhà)')]),
+        ),
+        for (final m in members)
+          DropdownMenuItem<int?>(
+            value: m['id'] as int,
+            child: Row(
+              children: [
+                MemberAvatar(m['name'], size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    m['id'] == s.myId ? 'Tôi (${m['name']})' : m['name'] ?? '',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+      onChanged: onChanged,
+    );
+  }
+}
+
 /// Icon trong nền bo tròn nhạt cùng màu.
 class IconBubble extends StatelessWidget {
   const IconBubble(this.icon, {super.key, this.color, this.size = 40, this.filled = false});

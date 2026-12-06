@@ -60,14 +60,16 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     // Thành viên: tab Kế hoạch chỉ có timeline (xem), nút góc phải mở Báo cáo năm.
     final member = context.select<AppState, bool>((s) => s.isMember);
+    // Thành viên chỉ được xem của mình: không có tab Kế hoạch (timeline là số chung của gia đình).
+    final ownOnly = !context.select<AppState, bool>((s) => s.canViewFamily);
     final pages = [
       const DashboardScreen(),
       const TransactionsScreen(),
-      member ? const PlanTimelineScreen(embedded: true) : const BudgetScreen(),
+      if (!ownOnly) member ? const PlanTimelineScreen(embedded: true) : const BudgetScreen(),
       const WalletsScreen(),
       const SettingsScreen(),
     ];
-    const destinations = [_dashboard, _transactions, _plan, _wallets, _more];
+    final destinations = [_dashboard, _transactions, if (!ownOnly) _plan, _wallets, _more];
     final index = _index.clamp(0, pages.length - 1);
     return Scaffold(
       body: IndexedStack(index: index, children: pages),

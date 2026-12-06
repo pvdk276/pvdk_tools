@@ -7,6 +7,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/details_editor.dart';
 import '../widgets/style_mark.dart';
 import 'expense_group_screens.dart';
 import 'wallets_screen.dart';
@@ -174,6 +175,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           final p = widget.initialParent;
           _accountId = p?['financial_account_id'] ?? (_accounts.isNotEmpty ? _accounts.first['id'] : null);
           _cardId = p?['credit_card_id'] ?? (_cards.isNotEmpty ? _cards.first['id'] : null);
+          _fixMethod();
         }
       });
       await _loadParents();
@@ -522,7 +524,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                 controller: _details[i].$2,
                 textAlign: TextAlign.end,
                 keyboardType: const TextInputType.numberWithOptions(signed: true),
-                inputFormatters: [_SignedMoneyFormatter()],
+                inputFormatters: [SignedMoneyFormatter()],
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(labelText: 'Số tiền', isDense: true, suffixText: '₫'),
               ),
@@ -930,6 +932,26 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     );
   }
 
+  /// Nguồn chi có thể chọn: chỉ loại đang có ví/thẻ (tiền mặt, ngân hàng, ví điện tử theo loại tài khoản;
+  /// thẻ khi có thẻ tín dụng); "Khác" luôn có. Giữ nguồn đang chọn (VD giao dịch cũ) dù không còn.
+  List<String> get _methods => [
+    for (final m in const ['cash', 'bank', 'ewallet', 'credit_card', 'other'])
+      if (!_loaded ||
+          m == _method ||
+          m == 'other' ||
+          (m == 'credit_card' ? _cards.isNotEmpty : _accounts.any((a) => a['type'] == m)))
+        m,
+  ];
+
+  /// Nguồn chi mặc định không có ví tương ứng → chuyển sang loại của tài khoản mặc định (hoặc thẻ / khác).
+  void _fixMethod() {
+    final hasAccount = _accounts.any((a) => a['type'] == _method);
+    if (_method == 'other' || (_method == 'credit_card' ? _cards.isNotEmpty : hasAccount)) return;
+    final acc = _accounts.cast<dynamic>().firstWhere((a) => a['id'] == _accountId, orElse: () => null);
+    final type = acc?['type'] ?? (_accounts.isNotEmpty ? _accounts.first['type'] : null);
+    _method = ['cash', 'bank', 'ewallet'].contains(type) ? type : (_cards.isNotEmpty ? 'credit_card' : 'other');
+  }
+
   /// Nguồn tiền: phương thức (chip gọn) + tài khoản/thẻ.
   List<Widget> _sourceFields() {
     if (_kind == 'income') {
@@ -951,7 +973,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         child: ListView(
           scrollDirection: Axis.horizontal,
           children: [
-            for (final m in ['cash', 'bank', 'ewallet', 'credit_card', 'other'])
+            for (final m in _methods)
               Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: ChoiceChip(
@@ -1107,21 +1129,6 @@ class _MoreChoice extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// Số tiền có dấu: cho phép dấu "-" ở đầu, nhóm hàng nghìn bằng dấu chấm.
-class _SignedMoneyFormatter extends TextInputFormatter {
-  @override
-  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-    final negative = newValue.text.trimLeft().startsWith('-');
-    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
-    final body = digits.isEmpty ? '' : moneyInput(int.tryParse(digits) ?? 0);
-    final text = '${negative ? '-' : ''}$body';
-    return TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
     );
   }
 }

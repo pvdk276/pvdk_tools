@@ -17,8 +17,15 @@ class ReportController extends Controller
     {
         $year = $request->integer('year', now()->year);
         $month = $request->integer('month', now()->month);
+        // Lọc theo thành viên (member_id): chỉ nhận thành viên của gia đình.
+        $memberId = $request->integer('member_id') ?: null;
+        // Thành viên chỉ được xem của mình → luôn lọc theo chính họ.
+        if (EnsureFamilyMember::ownOnly($request)) {
+            $memberId = $request->user()->id;
+        }
+        abort_if($memberId && ! $family->memberships()->where('member_id', $memberId)->exists(), 422, 'Thành viên không thuộc gia đình.');
 
-        return $this->reports->dashboard($family, $year, $month);
+        return $this->reports->dashboard($family, $year, $month, $memberId);
     }
 
     public function period(Request $request, Family $family)

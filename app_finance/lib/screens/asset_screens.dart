@@ -18,8 +18,18 @@ class AssetsTab extends StatelessWidget {
       watchMonth: false,
       load: () => s.api.get(s.api.f('assets')),
       builder: (context, d, reload) {
-        final list = List.from(d['data']);
-        final t = d['totals'];
+        // Lọc theo thành viên (người tạo): tính lại tổng trên danh sách đã lọc.
+        final scoped = context.select<AppState, int?>((s) => s.memberFilter) != null;
+        final list = List.from(d['data']).where(s.matchesMember).toList();
+        double sum(String k) => list.fold<double>(0, (a, x) => a + toNum(x[k]));
+        final t = scoped
+            ? {
+                'original_value': sum('original_value'),
+                'current_value': sum('current_value'),
+                'profit': sum('profit'),
+                'realized_profit': sum('realized_profit'),
+              }
+            : d['totals'];
         final profit = toNum(t['profit']);
         final cs = Theme.of(context).colorScheme;
         return ListView(

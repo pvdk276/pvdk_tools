@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\ExpenseGroup;
 use App\Models\Finance\Family;
@@ -14,6 +15,7 @@ class ExpenseGroupController extends Controller
     public function index(Request $request, Family $family)
     {
         return $family->expenseGroups()
+            ->when(EnsureFamilyMember::ownOnly($request), fn ($q) => $q->where('user_id', $request->user()->id))
             ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))
             // Theo tháng tài chính áp dụng (tab Kế hoạch → Chi).
             ->when($request->query('year') && $request->query('month'),
@@ -69,6 +71,10 @@ class ExpenseGroupController extends Controller
             'planned_amount' => 'nullable|numeric|min:0',
             'start_date' => 'nullable|date',
             'note' => 'nullable|string|max:1000',
+            // Chi tiết ghi chú {name, amount}: không ảnh hưởng số tiền.
+            'details' => 'nullable|array|max:200',
+            'details.*.name' => 'nullable|string|max:255',
+            'details.*.amount' => 'nullable|numeric|min:-9999999999999999|max:9999999999999999',
             // Tháng tài chính áp dụng; gửi year = null để bỏ gắn tháng.
             'year' => 'nullable|integer|min:2000|max:2100',
             'month' => 'nullable|required_with:year|integer|min:1|max:12',

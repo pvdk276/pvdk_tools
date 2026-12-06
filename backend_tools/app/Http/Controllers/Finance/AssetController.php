@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Asset;
 use App\Models\Finance\AssetContribution;
@@ -20,6 +21,7 @@ class AssetController extends Controller
     public function index(Request $request, Family $family)
     {
         $assets = $family->assets()
+            ->when(EnsureFamilyMember::ownOnly(request()), fn ($q) => $q->where('user_id', request()->user()->id))
             ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))
             ->orderBy('asset_type')->orderBy('name')->get();
 

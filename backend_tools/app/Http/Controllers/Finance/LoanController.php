@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\Liability;
@@ -18,7 +19,7 @@ class LoanController extends Controller
 
     public function index(Family $family)
     {
-        return $family->liabilities()->orderBy('status')->orderBy('name')->get()->map(fn ($l) => $this->summary($l));
+        return $family->liabilities()->when(EnsureFamilyMember::ownOnly(request()), fn ($q) => $q->where('user_id', request()->user()->id))->orderBy('status')->orderBy('name')->get()->map(fn ($l) => $this->summary($l));
     }
 
     public function store(Request $request, Family $family)

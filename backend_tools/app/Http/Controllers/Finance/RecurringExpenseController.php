@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\RecurringExpense;
@@ -21,8 +22,22 @@ class RecurringExpenseController extends Controller
         $data = $this->period($request);
 
         $kind = $this->kind($request);
+        $result = $this->service->forPeriod($family, $data['year'], $data['month'], $kind);
 
-        return $this->service->forPeriod($family, $data['year'], $data['month'], $kind);
+        // Thành viên chỉ xem của mình: chỉ khoản được giao cho mình, tính lại tổng.
+        if (EnsureFamilyMember::ownOnly($request)) {
+            $items = $result['items']->where('assignee_id', $request->user()->id)->values();
+            $paid = $items->where('paid', true);
+            $result = array_merge($result, [
+                'items' => $items,
+                'planned_total' => round((float) $items->where('is_skipped', false)->sum('amount'), 2),
+                'paid_total' => round((float) $paid->sum('confirmed_amount'), 2),
+                'paid_count' => $paid->count(),
+                'extra' => null,
+            ]);
+        }
+
+        return $result;
     }
 
     /** Tất cả khoản cố định (kể cả đã ngừng) để quản lý. */
@@ -66,7 +81,7 @@ class RecurringExpenseController extends Controller
     /** Sửa riêng một tháng (kể cả tháng đã qua), có thể bỏ khoản này trong tháng. */
     public function updateMonth(Request $request, Family $family, RecurringExpense $recurringExpense)
     {
-        $rules = collect($this->rules())->except(['kind', 'start_year', 'start_month', 'end_year', 'end_month'])
+        $rules = collect($this->rules())->except(['kind', 'start_year', 'start_month', 'end_year', 'end_month', 'assignee_id', 'details', 'details.*.name', 'details.*.amount'])
             ->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
         $data = $request->validate($rules + [
             'year' => 'required|integer|min:2000|max:2100',
@@ -161,6 +176,11 @@ class RecurringExpenseController extends Controller
             'end_year' => 'nullable|integer|min:2000|max:2100', // thời hạn: tháng cuối áp dụng
             'end_month' => 'nullable|integer|min:1|max:12',
             'note' => 'nullable|string|max:500',
+            'assignee_id' => 'nullable|integer', // thành viên phụ trách (thu/chi)
+            // Chi tiết ghi chú {name, amount}: không ảnh hưởng số tiền kế hoạch.
+            'details' => 'nullable|array|max:200',
+            'details.*.name' => 'nullable|string|max:255',
+            'details.*.amount' => 'nullable|numeric|min:-9999999999999999|max:9999999999999999',
         ];
     }
 }

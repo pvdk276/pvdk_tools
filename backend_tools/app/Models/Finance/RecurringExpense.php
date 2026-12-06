@@ -17,6 +17,7 @@ class RecurringExpense extends FinanceModel
         'start_period' => 'date:Y-m-d',
         'end_period' => 'date:Y-m-d',
         'day_of_month' => 'integer',
+        'details' => 'array',
     ];
 
     public function category(): BelongsTo { return $this->belongsTo(Category::class); }

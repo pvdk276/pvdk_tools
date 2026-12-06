@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\MemberWriteGuard;
 use App\Models\Finance\CreditCard;
@@ -17,6 +18,7 @@ class CreditCardController extends Controller
     public function index(Request $request, Family $family)
     {
         return $family->creditCards()
+            ->when(EnsureFamilyMember::ownOnly(request()), fn ($q) => $q->where('user_id', request()->user()->id))
             ->when(! $request->boolean('include_inactive'), fn ($q) => $q->where('status', 'active'))
             ->get()->map(fn ($c) => $this->summary($c));
     }

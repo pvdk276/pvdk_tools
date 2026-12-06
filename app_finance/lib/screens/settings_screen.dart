@@ -442,18 +442,38 @@ class MembersScreen extends StatelessWidget {
                   title: Text(m['name']),
                   subtitle: Text('${m['email']} · ${roles[m['pivot']['role']]}'),
                   trailing: isAdmin && m['pivot']['role'] != 'owner'
-                      ? IconButton(
-                          icon: const Icon(Icons.person_remove),
-                          onPressed: () async {
-                            final ok = await confirm(
-                              context,
-                              'Xóa thành viên?',
-                              '${m['name']} sẽ không còn truy cập dữ liệu gia đình.',
-                            );
-                            if (!ok) return;
-                            if (!context.mounted) return;
-                            await runAction(context, () => s.api.delete(s.api.f('members/${m['id']}')));
-                          },
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Chủ hộ: cho thành viên xem toàn bộ gia đình hay chỉ của mình.
+                            if (f['role'] == 'owner' && m['pivot']['role'] == 'member')
+                              Tooltip(
+                                message: 'Xem toàn bộ gia đình',
+                                child: Switch(
+                                  value: m['pivot']['can_view_family'] != false && m['pivot']['can_view_family'] != 0,
+                                  onChanged: (v) => runAction(
+                                    context,
+                                    () => s.api.put(s.api.f('members/${m['id']}'), {'can_view_family': v}),
+                                    success: v
+                                        ? '${m['name']} xem được toàn bộ gia đình'
+                                        : '${m['name']} chỉ xem dữ liệu của mình',
+                                  ),
+                                ),
+                              ),
+                            IconButton(
+                              icon: const Icon(Icons.person_remove),
+                              onPressed: () async {
+                                final ok = await confirm(
+                                  context,
+                                  'Xóa thành viên?',
+                                  '${m['name']} sẽ không còn truy cập dữ liệu gia đình.',
+                                );
+                                if (!ok) return;
+                                if (!context.mounted) return;
+                                await runAction(context, () => s.api.delete(s.api.f('members/${m['id']}')));
+                              },
+                            ),
+                          ],
                         )
                       : null,
                 ),

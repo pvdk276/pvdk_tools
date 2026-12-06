@@ -66,6 +66,43 @@ class AppState extends ChangeNotifier {
   /// Id người dùng hiện tại (server trả kèm thông tin gia đình).
   int? get myId => family?['me'] as int?;
 
+  /// Thành viên của gia đình hiện tại ({id, name, pivot.role}).
+  List get members => (family?['members'] as List?) ?? const [];
+
+  int? _memberFilter;
+  bool _memberFilterSet = false;
+
+  /// Bộ lọc thành viên dùng chung (Tổng quan, Kế hoạch, Ví & Nợ): null = cả nhà.
+  /// Chưa chọn: thành viên mặc định xem của mình, chủ hộ/quản trị xem cả nhà.
+  /// Thành viên bị chủ hộ giới hạn chỉ xem dữ liệu của mình → bộ lọc luôn là chính mình.
+  int? get memberFilter => !canViewFamily ? myId : (_memberFilterSet ? _memberFilter : (isMember ? myId : null));
+
+  /// Chủ hộ / quản trị luôn xem toàn bộ; thành viên tùy cài đặt của chủ hộ.
+  bool get canViewFamily => !isMember || family?['can_view_family'] != false;
+
+  void setMemberFilter(int? id) {
+    if (!canViewFamily) return;
+    _memberFilter = id;
+    _memberFilterSet = true;
+    notifyListeners();
+  }
+
+  /// Bản ghi (ví, thẻ, vay, tài sản…) thuộc thành viên đang lọc (theo người tạo).
+  bool matchesMember(dynamic row, {String field = 'user_id'}) {
+    final f = memberFilter;
+    return f == null || row?[field] == f;
+  }
+
+  /// Tên hiển thị của thành viên ("Tôi" nếu là mình).
+  String? memberName(int? id) {
+    if (id == null) return null;
+    if (id == myId) return 'Tôi';
+    for (final m in members) {
+      if (m['id'] == id) return m['name'] as String?;
+    }
+    return null;
+  }
+
   /// Thành viên chỉ sửa được giao dịch do mình tạo; chủ hộ/quản trị sửa mọi giao dịch.
   bool canEditTx(dynamic tx) => !isMember || (tx?['user_id'] != null && tx['user_id'] == myId);
   int get year => month.year;
@@ -139,6 +176,7 @@ class AppState extends ChangeNotifier {
     api.familyId = null;
     user = null;
     family = null;
+    _memberFilterSet = false;
     await _prefs.remove('token');
     await _prefs.remove('family_id');
     notifyListeners();
@@ -150,9 +188,21 @@ class AppState extends ChangeNotifier {
     await _prefs.setInt('family_id', api.familyId!);
     month = currentPeriod;
     notes = {};
+    _memberFilterSet = false;
     revision++;
     notifyListeners();
     loadNotes();
+    _loadMembers();
+  }
+
+  /// Danh sách gia đình không kèm thành viên → tải thêm để dùng cho bộ lọc / gán kế hoạch.
+  Future<void> _loadMembers() async {
+    try {
+      final f = Map<String, dynamic>.from(await api.get(api.f('')) as Map);
+      if (family?['id'] != f['id']) return;
+      family = {...?family, 'members': f['members']};
+      notifyListeners();
+    } catch (_) {}
   }
 
   /// Tải lại thông tin gia đình (sau khi mở lại app hoặc đổi thiết lập).
@@ -177,6 +227,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> clearFamily() async {
     family = null;
+    _memberFilterSet = false;
     notes = {};
     api.familyId = null;
     await _prefs.remove('family_id');

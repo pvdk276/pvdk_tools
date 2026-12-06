@@ -17,6 +17,7 @@ class PlanItem extends FinanceModel
         'period' => 'date:Y-m-d',
         'amount' => 'decimal:2',
         'paid_at' => 'datetime',
+        'details' => 'array',
     ];
 
     public function asset(): BelongsTo { return $this->belongsTo(Asset::class); }

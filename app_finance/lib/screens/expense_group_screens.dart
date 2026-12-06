@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/details_editor.dart';
 import 'planning_screens.dart';
 import 'transaction_form_screen.dart';
 import 'transactions_screen.dart';
@@ -220,6 +221,22 @@ class ExpenseGroupDetailScreen extends StatelessWidget {
                           ),
                         ],
                         if (g['note'] != null) ...[const SizedBox(height: 8), IconText(Icons.notes_rounded, g['note'])],
+                        // Chi tiết ghi chú (không ảnh hưởng số tiền).
+                        for (final d in List.from(g['details'] ?? []))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.list_alt_rounded, size: 14),
+                                const SizedBox(width: 6),
+                                Expanded(child: Text(d['name'] ?? '', style: const TextStyle(fontSize: 12))),
+                                Text(
+                                  money(d['amount']),
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                          ),
                         if (g['year'] != null) ...[
                           const SizedBox(height: 4),
                           Row(
@@ -315,6 +332,8 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
   final name = TextEditingController(text: existing?['name'] ?? '');
   final planned = TextEditingController(text: moneyInput(existing?['planned_amount']));
   final note = TextEditingController(text: existing?['note'] ?? '');
+  // Chi tiết ghi chú: không ảnh hưởng số tiền kế hoạch / thực tế.
+  final details = DetailLines(existing?['details']);
   var closed = existing?['status'] == 'closed';
   final key = GlobalKey<FormState>();
   final ok = await showDialog<bool>(
@@ -361,6 +380,7 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
                   controller: note,
                   decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
                 ),
+                DetailsEditor(details, hint: 'chỉ ghi chú, không ảnh hưởng số tiền'),
                 if (existing != null)
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -403,6 +423,7 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
     'name': name.text.trim(),
     'planned_amount': parseMoney(planned.text),
     'note': note.text.trim().isEmpty ? null : note.text.trim(),
+    'details': details.body,
     'year': period?.year,
     'month': period?.month,
     if (existing != null) 'status': closed ? 'closed' : 'open',

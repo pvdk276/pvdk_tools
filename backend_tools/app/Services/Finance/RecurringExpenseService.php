@@ -8,6 +8,7 @@ use App\Models\Finance\Category;
 use App\Models\Finance\Liability;
 use App\Models\Finance\CreditCard;
 use App\Models\Finance\Family;
+use App\Models\Finance\FamilyMember;
 use App\Models\Finance\FinancialAccount;
 use App\Models\Finance\RecurringExpense;
 use App\Models\Finance\RecurringExpenseCheck;
@@ -81,6 +82,7 @@ class RecurringExpenseService
         $kind = in_array($data['kind'] ?? 'expense', self::KINDS, true) ? ($data['kind'] ?? 'expense') : 'expense';
         $data = $this->normalizeRefs($kind, $data + ['payment_method' => 'bank']);
         $this->assertRefs($family, $data, $kind);
+        $assignee = $this->assertAssignee($family, $kind, $data['assignee_id'] ?? null);
         if (! in_array($kind, self::TARGET_KINDS, true) && empty($data['category_id'])) {
             throw ValidationException::withMessages(['category_id' => 'Vui lòng chọn danh mục.']);
         }
@@ -104,7 +106,23 @@ class RecurringExpenseService
             'start_period' => $start,
             'end_period' => $end,
             'note' => $data['note'] ?? null,
+            'assignee_id' => $assignee,
+            'details' => $data['details'] ?? null,
         ]);
+    }
+
+    /** Người phụ trách (chỉ thu/chi) phải là thành viên gia đình; trống = kế hoạch chung. */
+    public function assertAssignee(Family|int $family, string $kind, $id): ?int
+    {
+        if (empty($id) || ! in_array($kind, ['expense', 'income'], true)) {
+            return null;
+        }
+        $fid = $family instanceof Family ? $family->id : $family;
+        if (! FamilyMember::where('family_id', $fid)->where('member_id', $id)->exists()) {
+            throw ValidationException::withMessages(['assignee_id' => 'Thành viên không thuộc gia đình.']);
+        }
+
+        return (int) $id;
     }
 
     /** Sửa cài đặt chung: chốt các tháng trước trước khi sửa → chỉ áp dụng từ tháng hiện tại trở đi. */
@@ -116,8 +134,11 @@ class RecurringExpenseService
         $this->freezePast($item);
         $values = collect($data)->only([
             'name', 'category_id', 'amount', 'payment_method', 'financial_account_id', 'credit_card_id', 'day_of_month', 'note',
-            'liability_id', 'asset_id',
+            'liability_id', 'asset_id', 'details',
         ])->all();
+        if (array_key_exists('assignee_id', $data)) {
+            $values['assignee_id'] = $this->assertAssignee($item->family_id, $item->kind, $data['assignee_id']);
+        }
         $values = array_intersect_key($this->normalizeRefs($item->kind, $values + $item->only(['payment_method'])), $values);
         // Thời hạn: gửi end_year/end_month = null → không thời hạn.
         if (array_key_exists('end_year', $data) || array_key_exists('end_month', $data)) {
@@ -272,6 +293,8 @@ class RecurringExpenseService
                 'kind' => $t->kind,
                 'liability_id' => $t->liability_id,
                 'asset_id' => $t->asset_id,
+                'assignee_id' => $t->assignee_id,
+                'details' => $t->details,
                 'amount' => round((float) $src->amount, 2),
                 'start_period' => $t->start_period?->toDateString(),
                 'end_period' => $t->end_period?->toDateString(),
@@ -498,6 +521,7 @@ class RecurringExpenseService
                     'credit_card_id' => $data['credit_card_id'] ?? $eff['credit_card_id'],
                     'note' => $data['note'] ?? null,
                     'recurring_expense_id' => $item->id,
+                    'performed_by' => $item->assignee_id, // thực hiện = người phụ trách (trống → người nhập)
                     'recurring_period' => $key,
                     'paid' => true,
                     'deduct_account' => $deductAccount,
@@ -529,6 +553,7 @@ class RecurringExpenseService
                     'credit_card_id' => $data['credit_card_id'] ?? $eff['credit_card_id'],
                     'note' => $data['note'] ?? null,
                     'recurring_expense_id' => $item->id,
+                    'performed_by' => $item->assignee_id, // thực hiện = người phụ trách (trống → người nhập)
                     'recurring_period' => $key,
                 ]);
 
@@ -596,6 +621,7 @@ class RecurringExpenseService
                     'financial_account_id' => $data['financial_account_id'] ?? $eff['financial_account_id'],
                     'note' => $data['note'] ?? null,
                     'recurring_expense_id' => $item->id,
+                    'performed_by' => $item->assignee_id, // thực hiện = người phụ trách (trống → người nhập)
                     'recurring_period' => $key,
                 ]);
             }

@@ -20,6 +20,7 @@ class DashboardScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
     final name = context.watch<AppState>().family?['name'] ?? '';
+    final filter = context.select<AppState, int?>((s) => s.memberFilter);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
@@ -30,17 +31,22 @@ class DashboardScreen extends StatelessWidget {
             Expanded(child: Text(name, overflow: TextOverflow.ellipsis)),
           ],
         ),
+        actions: const [MemberFilterButton()],
         bottom: const PreferredSize(preferredSize: Size.fromHeight(56), child: MonthSelector()),
       ),
       body: AsyncView(
-        load: () => s.api.get(s.api.f('dashboard'), query: {'year': s.year, 'month': s.monthNo}),
+        key: ValueKey(filter),
+        load: () => s.api.get(s.api.f('dashboard'), query: {'year': s.year, 'month': s.monthNo, 'member_id': ?filter}),
         builder: (context, d, reload) {
           // Thành viên: xem được kế hoạch/thực tế nhưng không sửa; ẩn các phần phụ cho gọn.
+          // Lọc theo một thành viên: số liệu của riêng người đó, không sửa được số chung của gia đình.
           final member = context.read<AppState>().isMember;
+          final scoped = filter != null;
+          final readOnly = member || scoped;
           return ListView(
             padding: const EdgeInsets.only(top: 4, bottom: 96),
             children: [
-              _RemainingHero(d['remaining'], readOnly: member),
+              _RemainingHero(d['remaining'], readOnly: readOnly, scoped: scoped),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
                 child: Column(
@@ -103,7 +109,7 @@ class DashboardScreen extends StatelessWidget {
                               hint:
                                   '${d['accumulation']['scope']}\n\nTổng tài sản tích lũy hiện có: '
                                   '${money(d['accumulation']['assets_total'])}',
-                              onTap: member ? null : () => editAccumulation(context, d['accumulation']),
+                              onTap: readOnly ? null : () => editAccumulation(context, d['accumulation']),
                             ),
                           ),
                         ],
@@ -129,9 +135,9 @@ class DashboardScreen extends StatelessWidget {
               _Unpaid(List.from(d['unpaid_expenses'] ?? [])),
               _Recent(List.from(d['recent_transactions'] ?? [])),
               if (!member && d['by_member'] != null) _ByMember(d['by_member']),
-              if (!member) _DueSoon(d['due_soon']),
-              if (!member) _OverBudget(List.from(d['over_budget'])),
-              if (!member) _TrendCard(List.from(d['trend'])),
+              if (!member || scoped) _DueSoon(d['due_soon']),
+              if (!member) _OverBudget(List.from(d['over_budget'] ?? [])),
+              if (!member || scoped) _TrendCard(List.from(d['trend'])),
             ],
           );
         },
@@ -142,16 +148,21 @@ class DashboardScreen extends StatelessWidget {
 
 /// Thẻ chính: Còn lại (thực tế), kế hoạch và chênh lệch; chạm để nhập trực tiếp.
 class _RemainingHero extends StatelessWidget {
-  const _RemainingHero(this.r, {this.readOnly = false});
+  const _RemainingHero(this.r, {this.readOnly = false, this.scoped = false});
 
   final dynamic r;
   final bool readOnly;
+
+  /// Đang lọc theo một thành viên: Còn lại = Thu − Chi của người đó trong tháng.
+  final bool scoped;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     const white70 = Color(0xB3FFFFFF);
     final diff = toNum(r['difference']);
+    // Lọc theo thành viên mà người đó không có kế hoạch nào → chỉ hiện số thực tế.
+    final hasPlan = r['planned'] != null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
       child: Material(
@@ -177,7 +188,7 @@ class _RemainingHero extends StatelessWidget {
                       Icon(Icons.savings_rounded, color: white70, size: 18),
                       SizedBox(width: 8),
                       Text(
-                        'Còn lại · thực tế',
+                        scoped ? 'Còn lại (Thu − Chi) · thực tế' : 'Còn lại · thực tế',
                         style: TextStyle(color: white70, fontWeight: FontWeight.w600),
                       ),
                       if (!readOnly) ...[const Spacer(), const Icon(Icons.edit_rounded, color: white70, size: 18)],
@@ -197,43 +208,44 @@ class _RemainingHero extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        // Bấm để sửa kế hoạch Còn lại cuối tháng (phản ánh vào kế hoạch các tháng sau).
-                        child: GestureDetector(
-                          onTap: readOnly
-                              ? null
-                              : () async {
-                                  final s = context.read<AppState>();
-                                  try {
-                                    final plan = await s.api.get(
-                                      s.api.f('remaining/plan'),
-                                      query: {'year': s.year, 'month': s.monthNo},
-                                    );
-                                    if (context.mounted) await editRemainingPlan(context, plan);
-                                  } catch (e) {
-                                    if (context.mounted) showError(context, e);
-                                  }
-                                },
-                          child: _pill(
-                            Icons.flag_rounded,
-                            readOnly ? 'Kế hoạch' : 'Kế hoạch ✎',
-                            money(r['planned'], symbol: false),
+                  if (hasPlan) const SizedBox(height: 14),
+                  if (hasPlan)
+                    Row(
+                      children: [
+                        Expanded(
+                          // Bấm để sửa kế hoạch Còn lại cuối tháng (phản ánh vào kế hoạch các tháng sau).
+                          child: GestureDetector(
+                            onTap: readOnly
+                                ? null
+                                : () async {
+                                    final s = context.read<AppState>();
+                                    try {
+                                      final plan = await s.api.get(
+                                        s.api.f('remaining/plan'),
+                                        query: {'year': s.year, 'month': s.monthNo},
+                                      );
+                                      if (context.mounted) await editRemainingPlan(context, plan);
+                                    } catch (e) {
+                                      if (context.mounted) showError(context, e);
+                                    }
+                                  },
+                            child: _pill(
+                              Icons.flag_rounded,
+                              readOnly ? 'Kế hoạch' : 'Kế hoạch ✎',
+                              money(r['planned'], symbol: false),
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _pill(
-                          Icons.compare_arrows_rounded,
-                          'Chênh lệch',
-                          '${diff > 0 ? '+' : ''}${money(diff, symbol: false)}',
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _pill(
+                            Icons.compare_arrows_rounded,
+                            'Chênh lệch',
+                            '${diff > 0 ? '+' : ''}${money(diff, symbol: false)}',
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -296,6 +308,8 @@ class _PlanActualTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    // planned = null: không có kế hoạch (lọc theo thành viên) → chỉ hiện thực tế.
+    final hasPlan = data['planned'] != null;
     final p = toNum(data['planned']);
     final a = toNum(data['actual']);
     final diff = toNum(data['difference'] ?? (a - p));
@@ -350,11 +364,13 @@ class _PlanActualTile extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 4),
-              line('Kế hoạch', money(p, symbol: false)),
+              if (hasPlan) line('Kế hoạch', money(p, symbol: false)),
               line('Thực tế', money(a, symbol: false), c: color, bold: true),
-              const Divider(height: 14),
-              line('Chênh lệch', '${diff > 0 ? '+' : ''}${money(diff, symbol: false)}', c: diffColor),
-              if (p > 0) ...[
+              if (hasPlan) ...[
+                const Divider(height: 14),
+                line('Chênh lệch', '${diff > 0 ? '+' : ''}${money(diff, symbol: false)}', c: diffColor),
+              ],
+              if (hasPlan && p > 0) ...[
                 const SizedBox(height: 8),
                 LinearProgressIndicator(
                   value: (a / p).clamp(0, 1).toDouble(),

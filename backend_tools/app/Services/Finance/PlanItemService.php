@@ -63,6 +63,7 @@ class PlanItemService
                     'payment_method' => $expense ? (in_array($accountType, ['cash', 'ewallet'], true) ? $accountType : 'bank') : null,
                     'financial_account_id' => $accountId,
                     'plan_item_id' => $item->id,
+                    'performed_by' => $item->assignee_id, // thực hiện = người phụ trách (trống → người nhập)
                     // Thu chỉ ghi nhận = nháp (chưa nhận); chi chỉ ghi nhận = đã lưu, chưa thanh toán.
                     'status' => ! $expense && $recordOnly ? 'draft' : 'confirmed',
                     'paid' => $expense && ! $recordOnly,

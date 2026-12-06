@@ -7,6 +7,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/details_editor.dart';
 import '../widgets/pay_dialog.dart';
 
 /// Lập kế hoạch tháng: nhập số dự kiến cho tất cả danh mục trên một màn hình.
@@ -327,6 +328,9 @@ class RecurringChecklist extends StatelessWidget {
                     if ((r['entries_count'] ?? 0) > 1) ('${r['entries_count']} giao dịch', null),
                     if (_targetName(r) != null) (_targetName(r)!, null),
                     if (!skipped && r['is_custom'] == true) ('Sửa riêng', cs.primary),
+                    if (s.memberName(r['assignee_id']) != null) ('Giao: ${s.memberName(r['assignee_id'])}', cs.primary),
+                    if ((r['details'] as List?)?.isNotEmpty ?? false)
+                      ('${(r['details'] as List).length} chi tiết', null),
                     if (term != null) (term, null),
                   ]),
                 ],
@@ -890,7 +894,11 @@ class RecurringScreen extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      leading: IconBubble(categoryIcon(cat), color: stopped ? cs.outline : colorFor(cat), size: 42),
+      leading: _withAssignee(
+        context,
+        r,
+        IconBubble(categoryIcon(cat), color: stopped ? cs.outline : colorFor(cat), size: 42),
+      ),
       title: Text(
         r['name'],
         style: TextStyle(fontWeight: FontWeight.w600, color: stopped ? cs.outline : null),
@@ -919,6 +927,22 @@ class RecurringScreen extends StatelessWidget {
       onTap: () => showRecurringForm(context, existing: r, kind: kind),
     );
   }
+}
+
+/// Gắn avatar thành viên phụ trách ở góc icon (khi kế hoạch được giao cho một người).
+Widget _withAssignee(BuildContext context, dynamic r, Widget icon) {
+  final name = context.read<AppState>().members.cast<dynamic>().firstWhere(
+    (m) => m['id'] == r['assignee_id'],
+    orElse: () => null,
+  )?['name'];
+  if (name == null) return icon;
+  return Stack(
+    clipBehavior: Clip.none,
+    children: [
+      icon,
+      Positioned(right: -4, bottom: -4, child: MemberAvatar(name, size: 18, border: true)),
+    ],
+  );
 }
 
 Future<void> showRecurringForm(BuildContext context, {dynamic existing, String kind = 'expense'}) async {
@@ -951,6 +975,10 @@ class _RecurringFormState extends State<_RecurringForm> {
   late int? _accountId = widget.existing?['financial_account_id'];
   late int? _cardId = widget.existing?['credit_card_id'];
   late int? _assetId = widget.existing?['asset_id'];
+  late int? _assigneeId = widget.existing?['assignee_id'];
+
+  /// Chi tiết ghi chú của khoản cố định (không ảnh hưởng số tiền kế hoạch).
+  late final _details = DetailLines(widget.existing?['details']);
   List _assets = [];
   late int _day = widget.existing?['day_of_month'] ?? DateTime.now().day;
   late DateTime _start;
@@ -1012,8 +1040,10 @@ class _RecurringFormState extends State<_RecurringForm> {
       'financial_account_id': !_target && (_method == 'credit_card' || _method == 'other') ? null : _accountId,
       'credit_card_id': (_target ? widget.kind == 'card' : _method == 'credit_card') ? _cardId : null,
       if (widget.kind == 'saving') 'asset_id': _assetId,
+      if (!_target) 'assignee_id': _assigneeId,
       'day_of_month': _day,
       'note': _note.text.trim().isEmpty ? null : _note.text.trim(),
+      'details': _details.body,
       if (!_isEdit) 'kind': widget.kind,
       if (!_isEdit) 'start_year': s.year,
       if (!_isEdit) 'start_month': s.monthNo,
@@ -1173,6 +1203,8 @@ class _RecurringFormState extends State<_RecurringForm> {
                       onChanged: (v) => setState(() => _categoryId = v),
                       validator: (v) => v == null ? 'Chọn danh mục' : null,
                     ),
+                  // Thu/chi: giao cho một thành viên phụ trách (trống = chung).
+                  if (!_target) AssigneeField(value: _assigneeId, onChanged: (v) => setState(() => _assigneeId = v)),
                   DropdownButtonFormField<int>(
                     initialValue: _day,
                     decoration: InputDecoration(
@@ -1278,6 +1310,7 @@ class _RecurringFormState extends State<_RecurringForm> {
                     controller: _note,
                     decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
                   ),
+                  DetailsEditor(_details, hint: 'không ảnh hưởng số tiền kế hoạch'),
                   const SizedBox(height: 12),
                   InfoNote(switch (widget.kind) {
                     'income' =>

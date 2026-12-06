@@ -44,6 +44,8 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::get('period-notes', [FamilyController::class, 'notes']);
         Route::put('period-notes', [FamilyController::class, 'updateNote']);
         Route::post('members', [FamilyController::class, 'addMember'])->middleware('family.member:admin');
+        Route::put('members/{user}', [FamilyController::class, 'updateMember'])
+            ->middleware('family.member:owner')->withoutScopedBindings();
         Route::delete('members/{user}', [FamilyController::class, 'removeMember'])
             ->middleware('family.member:admin')->withoutScopedBindings();
 

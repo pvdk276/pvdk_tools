@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Finance;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Middleware\MemberWriteGuard;
 use App\Models\Finance\Family;
 use App\Models\Finance\FinancialAccount;
@@ -13,6 +14,7 @@ class AccountController extends Controller
     public function index(Request $request, Family $family)
     {
         return $family->accounts()
+            ->when(EnsureFamilyMember::ownOnly(request()), fn ($q) => $q->where('user_id', request()->user()->id))
             ->when(! $request->boolean('include_inactive'), fn ($q) => $q->where('status', 'active'))
             ->orderBy('type')->orderBy('name')->get()
             ->map(fn ($a) => $this->present($request, $a));

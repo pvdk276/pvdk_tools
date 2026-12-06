@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/details_editor.dart';
 import '../widgets/pay_dialog.dart';
 import 'expense_group_screens.dart';
 import 'loan_detail_screen.dart';
@@ -23,6 +24,8 @@ class BudgetScreen extends StatelessWidget {
         appBar: AppBar(
           title: const Text('Kế hoạch'),
           actions: [
+            // Lọc theo thành viên: tab Thu / Chi chỉ hiện kế hoạch được giao cho người đó.
+            const MemberFilterButton(),
             IconButton(
               tooltip: 'Timeline theo năm',
               icon: const Icon(Icons.view_timeline_rounded),
@@ -188,14 +191,35 @@ class _BudgetTab extends StatelessWidget {
         ];
       },
       builder: (context, data, reload) {
-        final lines = List.from(data[0]);
-        final groups = List.from(data[2]);
+        // Lọc theo thành viên: chỉ khoản cố định / phát sinh được giao cho người đó
+        // (bỏ kế hoạch theo danh mục và khoản chi có chi tiết — là kế hoạch chung).
+        final filter = context.select<AppState, int?>((s) => s.memberFilter);
+        final scoped = filter != null;
+        bool assigned(dynamic r) => !scoped || r['assignee_id'] == filter;
+        final lines = scoped ? const [] : List.from(data[0]);
+        final groups = scoped ? const [] : List.from(data[2]);
         final groupPlanned = groups.fold<double>(0, (a, g) => a + toNum(g['planned_amount']));
-        final items = List.from(data[3]['items'] ?? []);
+        final items = List.from(data[3]['items'] ?? []).where(assigned).toList();
         final itemsPlanned = items.fold<double>(0, (a, i) => a + toNum(i['amount']));
         final itemsActual = items.fold<double>(0, (a, i) => a + toNum(i['actual_amount']));
-        final planned = lines.fold<double>(0, (a, l) => a + toNum(l['planned_amount'])) + groupPlanned + itemsPlanned;
-        final actual = lines.fold<double>(0, (a, l) => a + toNum(l['actual_amount']));
+        var recurring = data[1];
+        if (scoped) {
+          final rs = List.from(recurring['items']).where(assigned).toList();
+          final paid = rs.where((r) => r['paid'] == true);
+          recurring = {
+            ...Map.from(recurring),
+            'items': rs,
+            'planned_total': rs.where((r) => r['is_skipped'] != true).fold<double>(0, (a, r) => a + toNum(r['amount'])),
+            'paid_total': paid.fold<double>(0, (a, r) => a + toNum(r['confirmed_amount'])),
+            'paid_count': paid.length,
+          };
+        }
+        final planned = scoped
+            ? toNum(recurring['planned_total']) + itemsPlanned
+            : lines.fold<double>(0, (a, l) => a + toNum(l['planned_amount'])) + groupPlanned + itemsPlanned;
+        final actual = scoped
+            ? toNum(recurring['paid_total']) + itemsActual
+            : lines.fold<double>(0, (a, l) => a + toNum(l['actual_amount']));
         final extraPlanned = lines.fold<double>(0, (a, l) => a + toNum(l['extra_planned']));
         final extraActual = lines.fold<double>(0, (a, l) => a + toNum(l['extra_actual']));
         // Theo danh mục: kế hoạch cũ theo danh mục, hoặc phát sinh chưa gắn khoản kế hoạch nào.
@@ -216,8 +240,8 @@ class _BudgetTab extends StatelessWidget {
                   : 'Kế hoạch thu = thu cố định + thu phát sinh thêm.',
             ),
             // Phía trên: cố định hàng tháng. Phía dưới: phát sinh thêm theo danh mục.
-            RecurringChecklist(data[1]),
-            if (_expense) _GroupSection(groups, planned: groupPlanned),
+            RecurringChecklist(recurring),
+            if (_expense && !scoped) _GroupSection(groups, planned: groupPlanned),
             PlanSection(
               title: '${_expense ? 'Chi' : 'Thu'} phát sinh thêm',
               icon: Icons.category_rounded,
@@ -410,12 +434,17 @@ Future<void> showPlanItemForm(BuildContext context, String type, {dynamic existi
   }
   if (!context.mounted) return;
   int? catId = existing?['category_id'];
+  // Mới thêm khi đang lọc theo một thành viên → mặc định giao cho người đó.
+  int? assigneeId = existing != null ? existing['assignee_id'] : s.memberFilter;
   final p = existing?['period'] != null ? DateTime.parse(existing['period']) : null;
   var month = p != null ? DateTime(p.year, p.month) : DateTime(s.year, s.monthNo);
   final cur = s.currentPeriod;
   final months = {for (var i = -1; i <= 12; i++) DateTime(cur.year, cur.month + i), month}.toList()..sort();
   final amount = TextEditingController(text: moneyInput(existing?['amount']));
   final content = TextEditingController(text: existing?['name'] ?? '');
+  // Ghi chú + chi tiết: chỉ để ghi chú, không ảnh hưởng số tiền kế hoạch.
+  final note = TextEditingController(text: existing?['note'] ?? '');
+  final details = DetailLines(existing?['details']);
   final key = GlobalKey<FormState>();
   final label = expense ? 'kế hoạch chi' : 'kế hoạch thu';
   final ok = await showDialog<String>(
@@ -471,6 +500,17 @@ Future<void> showPlanItemForm(BuildContext context, String type, {dynamic existi
                   ),
                   validator: (v) => (v ?? '').trim().isEmpty ? 'Nhập nội dung' : null,
                 ),
+                AssigneeField(value: assigneeId, onChanged: (v) => set(() => assigneeId = v)),
+                TextFormField(
+                  controller: note,
+                  maxLines: 2,
+                  minLines: 1,
+                  decoration: const InputDecoration(
+                    labelText: 'Ghi chú',
+                    prefixIcon: Icon(Icons.sticky_note_2_outlined),
+                  ),
+                ),
+                DetailsEditor(details, hint: 'không ảnh hưởng số tiền kế hoạch'),
               ],
             ),
           ),
@@ -506,6 +546,9 @@ Future<void> showPlanItemForm(BuildContext context, String type, {dynamic existi
     'name': content.text.trim(),
     'amount': parseMoney(amount.text) ?? 0,
     'category_id': catId,
+    'assignee_id': assigneeId,
+    'note': note.text.trim().isEmpty ? null : note.text.trim(),
+    'details': details.body,
   };
   await runAction(
     context,
@@ -545,6 +588,10 @@ Widget planItemRow(BuildContext context, dynamic i, String type) {
                 const SizedBox(height: 2),
                 planMeta(context, [
                   if (cat != null) (cat, null),
+                  if (context.read<AppState>().memberName(i['assignee_id']) != null)
+                    ('Giao: ${context.read<AppState>().memberName(i['assignee_id'])}', cs.primary),
+                  if ((i['details'] as List?)?.isNotEmpty ?? false) ('${(i['details'] as List).length} chi tiết', null),
+                  if ((i['note'] ?? '').toString().isNotEmpty) (i['note'], null),
                   if (!paid && i['entered'] == true)
                     (income ? 'Đã ghi nhận, chưa nhận' : 'Đã ghi nhận, chưa trả', AppColors.warning),
                   if ((i['entries_count'] ?? 0) > 1) ('${i['entries_count']} giao dịch', null),

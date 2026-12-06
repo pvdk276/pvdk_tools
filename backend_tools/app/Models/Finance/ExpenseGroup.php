@@ -19,6 +19,7 @@ class ExpenseGroup extends FinanceModel
         'start_date' => 'date:Y-m-d',
         'period' => 'date:Y-m-d',
         'paid_at' => 'datetime',
+        'details' => 'array',
     ];
 
     public function transactions(): HasMany { return $this->hasMany(Transaction::class); }
