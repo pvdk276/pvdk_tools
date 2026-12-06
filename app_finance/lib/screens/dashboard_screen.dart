@@ -7,6 +7,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/year_goal.dart';
 import 'transactions_screen.dart';
 import 'year_report_screen.dart';
 import 'card_detail_screen.dart';
@@ -118,6 +119,8 @@ class DashboardScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              // Mục tiêu + ghi chú năm (theo bộ lọc thành viên).
+              YearGoalCard(year: s.year, hideWhenEmpty: true, margin: const EdgeInsets.fromLTRB(16, 12, 16, 0)),
               // Thành viên: báo cáo năm mở từ tab Kế hoạch (nút góc phải).
               if (!member)
                 SectionCard(

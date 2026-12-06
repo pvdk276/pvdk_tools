@@ -8,7 +8,9 @@ use App\Models\Finance\Family;
 use App\Models\Finance\LiabilitySchedule;
 use App\Models\Finance\PlanItem;
 use App\Models\Finance\RecurringExpense;
+use App\Http\Middleware\EnsureFamilyMember;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -1132,6 +1134,78 @@ class ReportService
         return collect($this->budgetLines($family, 'expense', $year, $month))
             ->filter(fn ($l) => $l['planned_amount'] > 0 && $l['actual_amount'] > $l['planned_amount'])
             ->values()->all();
+    }
+
+    /** Timeline năm có cache 24h; tự hết hiệu lực khi dữ liệu gia đình thay đổi; $refresh → tính lại ngay. */
+    public function cachedTimeline(Family $family, int $year, bool $refresh = false): array
+    {
+        $version = Cache::get(EnsureFamilyMember::versionKey($family->id), '0');
+        $key = "finance:timeline:v5:{$family->id}:{$year}:{$version}";
+        if ($refresh) {
+            Cache::forget($key);
+        }
+
+        return Cache::remember($key, now()->addDay(), fn () => $this->timeline($family, $year)
+            + ['cached_at' => now()->toIso8601String()]);
+    }
+
+    /**
+     * Số thực tế của năm để đánh giá mục tiêu năm (cùng khóa với timeline):
+     *  - Thu, Chi, Vay, Tích lũy trong tháng: cộng dồn các tháng đã có số thực tế;
+     *  - Còn lại, Tích lũy, Tổng tài sản: số của tháng gần nhất đã có số thực tế.
+     * Thành viên ($memberId): Thu/Chi = giao dịch người đó thực hiện; Vay = trả các khoản vay người đó tạo;
+     * Tích lũy trong tháng = gửi vào tài sản người đó tạo; Còn lại = Thu − Chi; Tích lũy = giá trị tài sản người đó tạo;
+     * Tổng tài sản = Còn lại + Tích lũy.
+     *
+     * @return array{actual: array<string, float>|null, through: array{year: int, month: int}|null}
+     */
+    public function yearActuals(Family $family, int $year, ?int $memberId = null): array
+    {
+        $months = $this->cachedTimeline($family, $year)['months'];
+        $done = array_values(array_filter($months, fn ($m) => $m['actual'] !== null));
+        if (! $done) {
+            return ['actual' => null, 'through' => null];
+        }
+        $last = end($done);
+        $through = ['year' => $last['year'], 'month' => $last['month']];
+
+        if ($memberId === null) {
+            $sum = fn (string $k) => round(array_sum(array_map(fn ($m) => (float) $m['actual'][$k], $done)), 2);
+
+            return ['actual' => [
+                'income' => $sum('income'),
+                'expense' => $sum('expense'),
+                'loan' => $sum('loan'),
+                'saving' => $sum('saving'),
+                'remaining' => (float) $last['actual']['remaining'],
+                'accumulation' => (float) $last['actual']['accumulation'],
+                'total_assets' => (float) $last['actual']['total_assets'],
+            ], 'through' => $through];
+        }
+
+        $range = [$family->periodRange($year, 1)[0]->toDateString(), $family->periodRange($last['year'], $last['month'])[1]->toDateString()];
+        $spent = fn (string $kind) => round((float) $family->transactions()->spent()->where('performed_by', $memberId)
+            ->where('kind', $kind)->whereBetween('report_date', $range)->sum('amount'), 2);
+        $income = $spent('income');
+        $expense = $spent('expense');
+        $loanIds = $family->liabilities()->where('user_id', $memberId)->pluck('id');
+        $loan = round((float) $family->liabilityPayments()->where('status', 'confirmed')->whereIn('liability_id', $loanIds)
+            ->whereBetween('payment_date', $range)->sum('total_paid'), 2);
+        $assets = $family->assets()->where('user_id', $memberId);
+        $saving = round((float) AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
+            ->whereIn('asset_id', (clone $assets)->pluck('id'))->whereBetween('contribution_date', $range)->sum('amount'), 2);
+        $accumulation = round((float) $assets->where('status', 'holding')->get()->sum(fn ($a) => $a->current_value), 2);
+        $remaining = round($income - $expense, 2);
+
+        return ['actual' => [
+            'income' => $income,
+            'expense' => $expense,
+            'loan' => $loan,
+            'saving' => $saving,
+            'remaining' => $remaining,
+            'accumulation' => $accumulation,
+            'total_assets' => round($remaining + $accumulation, 2),
+        ], 'through' => $through];
     }
 
     /** Thu chi $count tháng tài chính, kết thúc ở tháng (năm, tháng) cho trước. */

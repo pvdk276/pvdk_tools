@@ -7,6 +7,8 @@ use App\Models\Finance\CreditCard;
 use App\Models\Finance\Family;
 use App\Models\Finance\Liability;
 use App\Models\Finance\LiabilitySchedule;
+use App\Models\Finance\YearGoal;
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Services\Finance\LoanService;
 use App\Services\Finance\PlanObligationService;
 use App\Services\Finance\ReportService;
@@ -33,6 +35,72 @@ class PlanController extends Controller
             'accumulation_planned' => $accumulation,
             'total_assets_planned' => round($remaining + $accumulation, 2),
         ];
+    }
+
+    /**
+     * Mục tiêu + ghi chú năm, kèm số thực tế để đánh giá.
+     * member_id trống = mục tiêu chung của gia đình; có = mục tiêu riêng của thành viên (thực tế của riêng người đó).
+     * Thành viên chỉ được xem của mình → luôn là mục tiêu của chính họ.
+     */
+    public function goal(Request $request, Family $family, ReportService $reports)
+    {
+        $data = $request->validate(['year' => 'required|integer|min:2000|max:2100', 'member_id' => 'nullable|integer']);
+        $memberId = $this->goalMember($request, $family, $data['member_id'] ?? null);
+
+        return $this->presentGoal($family, (int) $data['year'], $memberId, $reports);
+    }
+
+    /** Lưu mục tiêu + ghi chú năm: goals = {metric: số} (bỏ trống chỉ số = không đặt mục tiêu). */
+    public function updateGoal(Request $request, Family $family, ReportService $reports)
+    {
+        $data = $request->validate([
+            'year' => 'required|integer|min:2000|max:2100',
+            'member_id' => 'nullable|integer',
+            'goals' => 'nullable|array',
+            'goals.*' => 'nullable|numeric|min:-9999999999999999|max:9999999999999999',
+            'note' => 'nullable|string|max:5000',
+        ]);
+        $memberId = $this->goalMember($request, $family, $data['member_id'] ?? null);
+        // Mục tiêu chung: chỉ chủ hộ / quản trị. Mục tiêu riêng: chính thành viên đó hoặc chủ hộ / quản trị.
+        $admin = $request->attributes->get('family_role') !== 'member';
+        abort_unless($admin || $memberId === $request->user()->id, 403, 'Bạn chỉ được đặt mục tiêu cho chính mình.');
+
+        $goals = collect($data['goals'] ?? [])->only(YearGoal::METRICS)
+            ->reject(fn ($v) => $v === null || $v === '')->map(fn ($v) => round((float) $v, 2))->all();
+        $note = trim((string) ($data['note'] ?? ''));
+        $row = $family->yearGoals()->where('year', $data['year'])
+            ->when($memberId, fn ($q) => $q->where('member_id', $memberId), fn ($q) => $q->whereNull('member_id'))->first()
+            ?? $family->yearGoals()->make(['year' => $data['year'], 'member_id' => $memberId]);
+        $row->fill(['goals' => $goals ?: null, 'note' => $note === '' ? null : $note])->save();
+
+        return $this->presentGoal($family, (int) $data['year'], $memberId, $reports);
+    }
+
+    /** Thành viên của mục tiêu (null = chung); thành viên chỉ xem của mình → luôn là chính họ. */
+    private function goalMember(Request $request, Family $family, $memberId): ?int
+    {
+        if (EnsureFamilyMember::ownOnly($request)) {
+            return $request->user()->id;
+        }
+        if (empty($memberId)) {
+            return null;
+        }
+        abort_unless($family->memberships()->where('member_id', $memberId)->exists(), 422, 'Thành viên không thuộc gia đình.');
+
+        return (int) $memberId;
+    }
+
+    private function presentGoal(Family $family, int $year, ?int $memberId, ReportService $reports): array
+    {
+        $g = $family->yearGoals()->where('year', $year)
+            ->when($memberId, fn ($q) => $q->where('member_id', $memberId), fn ($q) => $q->whereNull('member_id'))->first();
+
+        return [
+            'year' => $year,
+            'member_id' => $memberId,
+            'goals' => (object) ($g?->goals ?? []),
+            'note' => $g?->note,
+        ] + $reports->yearActuals($family, $year, $memberId);
     }
 
     public function cards(Request $request, Family $family)

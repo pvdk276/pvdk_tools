@@ -32,6 +32,7 @@ class MemberWriteGuard
         'credit-cards' => null,
         'credit-cards/{creditCard}' => 'creditCard',
         'credit-cards/{creditCard}/*' => 'creditCard',
+        'plan/goal' => null, // mục tiêu + ghi chú năm của chính mình (kiểm tra trong controller)
     ];
 
     /** Mục chỉ có số chung của gia đình: thành viên bị giới hạn (chỉ xem của mình) không được xem. */
@@ -43,7 +44,8 @@ class MemberWriteGuard
     {
         if ($request->isMethodSafe() && EnsureFamilyMember::ownOnly($request)) {
             $uri = substr($request->route()->uri(), strlen(self::PREFIX));
-            abort_if(\Illuminate\Support\Str::is(self::FAMILY_ONLY_READS, $uri), 403,
+            // Mục tiêu năm: controller tự giới hạn về mục tiêu của chính thành viên.
+            abort_if($uri !== 'plan/goal' && \Illuminate\Support\Str::is(self::FAMILY_ONLY_READS, $uri), 403,
                 'Bạn chỉ được xem dữ liệu của mình.');
         }
         if ($request->isMethodSafe() || $request->attributes->get('family_role') !== 'member') {

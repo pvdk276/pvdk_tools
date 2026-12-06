@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/year_goal.dart';
 import 'transactions_screen.dart';
 import 'year_report_screen.dart';
 
@@ -28,7 +29,10 @@ class PlanTimelineScreen extends StatefulWidget {
 class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTickerProviderStateMixin {
   static const _headerH = 52.0;
   static const _itemH = 234.0;
-  static const _yearH = _headerH + 12 * _itemH;
+
+  /// Thẻ mục tiêu + ghi chú năm ở đầu mỗi năm (chiều cao cố định để tính vị trí cuộn).
+  static const _goalH = 168.0;
+  static const _yearH = _headerH + _goalH + 12 * _itemH;
   static const _futureYears = 3;
 
   late final TabController _tab = TabController(length: 2, vsync: this)..addListener(_onTab);
@@ -135,11 +139,12 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
         });
   }
 
-  /// Vị trí cuộn để tháng [month] của năm [year] nằm ngay dưới tiêu đề năm (đang ghim).
-  double _offsetOf(List<int> years, int year, [int month = 1]) {
+  /// Vị trí cuộn để tháng [month] của năm [year] nằm ngay dưới tiêu đề năm (đang ghim);
+  /// không có tháng → đầu năm (thẻ mục tiêu).
+  double _offsetOf(List<int> years, int year, [int? month]) {
     final i = years.indexOf(year);
     if (i < 0) return 0;
-    return i * _yearH + (month - 1) * _itemH;
+    return i * _yearH + (month == null ? 0 : _goalH + (month - 1) * _itemH);
   }
 
   void _onScroll() {
@@ -148,7 +153,7 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
     _visibleYear.value = _years[i];
   }
 
-  void _jump(int year, [int month = 1]) {
+  void _jump(int year, [int? month]) {
     final c = _scroll;
     if (c == null || !c.hasClients) return;
     final target = _offsetOf(_years, year, month).clamp(0.0, c.position.maxScrollExtent);
@@ -169,6 +174,8 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
       appBar: AppBar(
         title: Text(widget.embedded ? 'Kế hoạch' : 'Timeline'),
         actions: [
+          // Lọc theo thành viên: thẻ mục tiêu năm hiện mục tiêu riêng của người đó.
+          const MemberFilterButton(),
           if (widget.embedded)
             IconButton(
               tooltip: 'Báo cáo năm',
@@ -287,6 +294,12 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
               SliverMainAxisGroup(
                 slivers: [
                   SliverPersistentHeader(pinned: true, delegate: _YearHeader(y, _data[y], _actual, cs)),
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: _goalH,
+                      child: YearGoalCard(year: y),
+                    ),
+                  ),
                   SliverFixedExtentList(
                     itemExtent: _itemH,
                     delegate: SliverChildBuilderDelegate((context, i) {

@@ -74,6 +74,8 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::put('accumulation', [BudgetController::class, 'updateAccumulation']);
 
         Route::get('plan/year', [PlanController::class, 'year']);
+        Route::get('plan/goal', [PlanController::class, 'goal']);
+        Route::put('plan/goal', [PlanController::class, 'updateGoal']);
         Route::get('plan/cards', [PlanController::class, 'cards']);
         Route::post('plan/cards/{creditCard}/pay', [PlanController::class, 'payCard']);
         Route::post('plan/cards/{creditCard}/unpay', [PlanController::class, 'unpayCard']);

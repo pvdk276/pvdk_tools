@@ -8,6 +8,7 @@ import '../state/app_state.dart';
 import '../widgets/common.dart';
 import '../widgets/details_editor.dart';
 import '../widgets/pay_dialog.dart';
+import '../widgets/year_goal.dart';
 import 'expense_group_screens.dart';
 import 'loan_detail_screen.dart';
 import 'plan_timeline_screen.dart';
@@ -19,7 +20,7 @@ class BudgetScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 6,
+      length: 7,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Kế hoạch'),
@@ -57,6 +58,7 @@ class BudgetScreen extends StatelessWidget {
                         _IconTab(Icons.credit_card_rounded, 'Thẻ'),
                         _IconTab(Icons.account_balance_rounded, 'Vay'),
                         _IconTab(Icons.diamond_rounded, 'Tích lũy'),
+                        _IconTab(Icons.emoji_events_rounded, 'Mục tiêu'),
                       ],
                     ),
                   ),
@@ -73,6 +75,7 @@ class BudgetScreen extends StatelessWidget {
             _ObligationTab('card'),
             _ObligationTab('loan'),
             _SavingTab(),
+            _GoalTab(),
           ],
         ),
       ),
@@ -150,6 +153,115 @@ class _YearPlanBadgeState extends State<_YearPlanBadge> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Mục tiêu năm + ghi chú năm (năm của tháng đang chọn): đánh giá bằng số thực tế, sửa được.
+class _GoalTab extends StatelessWidget {
+  const _GoalTab();
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.read<AppState>();
+    // Theo bộ lọc thành viên: chung (Cả nhà) hoặc mục tiêu riêng của thành viên.
+    final filter = context.select<AppState, int?>((s) => s.memberFilter);
+    return AsyncView(
+      key: ValueKey(filter),
+      load: () => loadYearGoal(s, s.year),
+      builder: (context, goal, reload) {
+        final cs = Theme.of(context).colorScheme;
+        final year = s.year;
+        final note = (goal['note'] ?? '').toString();
+        final results = evaluateGoals(goal);
+        final last = goal['through'];
+        final done = results.where((r) => r.achieved).length;
+        final canEdit = canEditGoal(s, filter);
+        return ListView(
+          padding: const EdgeInsets.only(top: 8, bottom: 96),
+          children: [
+            SectionCard(
+              title: 'Mục tiêu năm $year${goalOwnerLabel(s, filter)}',
+              icon: Icons.emoji_events_rounded,
+              trailing: !canEdit
+                  ? null
+                  : IconButton(
+                      tooltip: 'Sửa mục tiêu và ghi chú năm',
+                      icon: const Icon(Icons.edit_rounded, size: 20),
+                      onPressed: () => editYearGoal(context, year, goal),
+                    ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    results.isEmpty
+                        ? 'Chưa đặt mục tiêu. Chọn Thu, Chi, Vay, Tích lũy trong tháng, Còn lại, Tích lũy hoặc Tổng tài sản.'
+                        : 'Đạt $done/${results.length} mục tiêu · đánh giá bằng số thực tế'
+                              '${last == null ? ' (chưa có tháng nào có số thực tế)' : ' đến tháng ${last['month']}/${last['year']}'}.',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 10),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: canEdit ? () => editYearGoal(context, year, goal) : null,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: noteColor.withValues(alpha: .08),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.sticky_note_2_rounded, size: 18, color: noteColor),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              note.isEmpty ? 'Thêm ghi chú năm' : note,
+                              style: TextStyle(color: note.isEmpty ? cs.onSurfaceVariant : null),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (results.isEmpty && canEdit)
+              Center(
+                child: FilledButton.tonalIcon(
+                  onPressed: () => editYearGoal(context, year, goal),
+                  icon: const Icon(Icons.flag_rounded),
+                  label: const Text('Đặt mục tiêu năm'),
+                ),
+              )
+            else if (results.isNotEmpty)
+              SectionCard(
+                child: Column(
+                  children: [
+                    for (var i = 0; i < results.length; i++) ...[
+                      if (i > 0) const Divider(height: 24),
+                      GoalRow(results[i]),
+                    ],
+                  ],
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+              child: Text(
+                'Thu, Chi, Vay, Tích lũy trong tháng: tổng thực tế các tháng trong năm. '
+                'Còn lại, Tích lũy, Tổng tài sản: số thực tế của tháng gần nhất. '
+                'Chi, Vay: không vượt mục tiêu là đạt. '
+                'Mục tiêu riêng của thành viên: Thu/Chi = giao dịch người đó thực hiện, Còn lại = Thu − Chi, '
+                'Vay / Tích lũy = khoản vay, tài sản do người đó tạo.',
+                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
