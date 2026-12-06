@@ -36,9 +36,117 @@ String dateIso(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
 
 /// Bỏ dấu chấm phân tách nghìn khi đọc ô nhập tiền.
 double? parseMoney(String s) {
+  // Có phép tính (vd "120.000+35.000×2") → tính ra số.
+  if (hasCalcOperator(s)) return evalMoney(s);
   final clean = s.replaceAll('.', '').replaceAll(' ', '').replaceAll(',', '.');
   if (clean.isEmpty) return null;
   return double.tryParse(clean);
+}
+
+/// Ký tự phép tính trong ô nhập tiền (cả dạng gõ bàn phím: - * / x).
+const calcOps = {'+': '+', '-': '−', '−': '−', '*': '×', 'x': '×', 'X': '×', '×': '×', '/': '÷', ':': '÷', '÷': '÷'};
+
+/// Có phép tính (không tính dấu − đứng đầu = số âm).
+bool hasCalcOperator(String s) {
+  final t = s.trim();
+  return t.length > 1 && t.substring(1).split('').any(calcOps.containsKey);
+}
+
+/// Tính biểu thức cộng trừ nhân chia (nhân / chia trước), số dạng 1.234,5. Lỗi / chia 0 → null.
+double? evalMoney(String s) {
+  final tokens = <Object>[]; // double | '+' '−' '×' '÷'
+  final buf = StringBuffer();
+  void flush() {
+    if (buf.isEmpty) return;
+    final n = double.tryParse(buf.toString().replaceAll('.', '').replaceAll(',', '.'));
+    tokens.add(n ?? double.nan);
+    buf.clear();
+  }
+
+  for (final ch in s.replaceAll(' ', '').split('')) {
+    final op = calcOps[ch];
+    if (op == null) {
+      buf.write(ch);
+      continue;
+    }
+    flush();
+    // Dấu − đứng đầu hoặc sau phép tính khác = số âm.
+    if (op == '−' && (tokens.isEmpty || tokens.last is String)) {
+      buf.write('-');
+      continue;
+    }
+    if (tokens.isEmpty || tokens.last is String) return null;
+    tokens.add(op);
+  }
+  flush();
+  // Phép tính thừa ở cuối (đang gõ dở) → bỏ qua.
+  if (tokens.isNotEmpty && tokens.last is String) tokens.removeLast();
+  if (tokens.isEmpty || tokens.any((t) => t is double && t.isNaN)) return null;
+
+  // Nhân / chia trước, rồi cộng / trừ.
+  final terms = <double>[tokens.first as double];
+  final signs = <String>[];
+  for (var i = 1; i + 1 < tokens.length; i += 2) {
+    final op = tokens[i] as String;
+    final n = tokens[i + 1] as double;
+    if (op == '×') {
+      terms.last *= n;
+    } else if (op == '÷') {
+      if (n == 0) return null;
+      terms.last /= n;
+    } else {
+      signs.add(op);
+      terms.add(n);
+    }
+  }
+  var result = terms.first;
+  for (var i = 0; i < signs.length; i++) {
+    result = signs[i] == '+' ? result + terms[i + 1] : result - terms[i + 1];
+  }
+  return result;
+}
+
+/// Ô nhập tiền có phép tính: chỉ nhận số và + − × ÷, mỗi số tự chèn dấu chấm hàng nghìn,
+/// hai phép tính liền nhau → giữ phép sau.
+class CalcMoneyFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final out = StringBuffer();
+    final digits = StringBuffer();
+    var lastOp = true; // đầu chuỗi: chưa cho phép phép tính
+    void flush() {
+      if (digits.isEmpty) return;
+      out.write(_money.format(int.parse(digits.toString())));
+      digits.clear();
+      lastOp = false;
+    }
+
+    for (final ch in newValue.text.split('')) {
+      if (RegExp(r'[0-9]').hasMatch(ch)) {
+        digits.write(ch);
+        continue;
+      }
+      final op = calcOps[ch];
+      if (op == null) continue;
+      flush();
+      if (lastOp) {
+        // Thay phép tính trước đó (không cho phép tính ở đầu).
+        final t = out.toString();
+        if (t.isNotEmpty) {
+          out
+            ..clear()
+            ..write(t.substring(0, t.length - 1))
+            ..write(op);
+        }
+        continue;
+      }
+      out.write(op);
+      lastOp = true;
+    }
+    flush();
+    final text = out.toString();
+    return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
 }
 
 /// Tự chèn dấu chấm phân tách hàng nghìn khi nhập tiền.

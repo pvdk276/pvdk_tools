@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
@@ -46,6 +45,7 @@ class TransactionFormScreen extends StatefulWidget {
 class _TransactionFormScreenState extends State<TransactionFormScreen> {
   final _form = GlobalKey<FormState>();
   final _amount = TextEditingController();
+  final _amountFocus = FocusNode();
   final _desc = TextEditingController();
   final _ref = TextEditingController();
   final _note = TextEditingController();
@@ -113,8 +113,18 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   };
 
   @override
+  void dispose() {
+    _amountFocus.dispose();
+    super.dispose();
+  }
+
+  @override
   void initState() {
     super.initState();
+    // Rời ô số tiền: phép tính → thay bằng kết quả.
+    _amountFocus.addListener(() {
+      if (!_amountFocus.hasFocus) _calcAmount();
+    });
     _kind = widget.initialKind;
     final e = widget.existing;
     if (e != null) {
@@ -320,7 +330,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     final body = <String, dynamic>{
       'kind': _kind,
       'transaction_date': dateIso(_date),
-      'amount': parseMoney(_amount.text),
+      'amount': parseMoney(_amount.text)?.roundToDouble(),
       'description': _desc.text.trim().isEmpty ? null : _desc.text.trim(),
       'reference_no': _ref.text.trim().isEmpty ? null : _ref.text.trim(),
       'note': _note.text.trim().isEmpty ? null : _note.text.trim(),
@@ -878,28 +888,79 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     ),
   );
 
+  /// Ô số tiền có phép tính (+ − × ÷): thay bằng kết quả (làm tròn đồng).
+  void _calcAmount() {
+    if (!hasCalcOperator(_amount.text)) return;
+    final v = evalMoney(_amount.text);
+    if (v != null && v > 0) _amount.text = moneyInput(v);
+  }
+
+  void _insertOp(String op) {
+    final next = CalcMoneyFormatter().formatEditUpdate(_amount.value, TextEditingValue(text: _amount.text + op));
+    _amount.value = next;
+    _amountFocus.requestFocus();
+  }
+
   Widget _amountField() {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
       child: IgnorePointer(
         ignoring: _locked,
-        child: TextFormField(
-          controller: _amount,
-          textAlign: TextAlign.center,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly, ThousandsFormatter()],
-          style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: _color, letterSpacing: -1),
-          decoration: InputDecoration(
-            hintText: '0',
-            hintStyle: TextStyle(color: _color.withValues(alpha: .35)),
-            suffixText: '₫',
-            suffixStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: _color),
-            isDense: true,
-            border: InputBorder.none,
-            enabledBorder: InputBorder.none,
-            focusedBorder: InputBorder.none,
-          ),
-          validator: (v) => (parseMoney(v ?? '') ?? 0) <= 0 ? 'Nhập số tiền' : null,
+        child: Column(
+          children: [
+            TextFormField(
+              controller: _amount,
+              focusNode: _amountFocus,
+              textAlign: TextAlign.center,
+              keyboardType: TextInputType.number,
+              inputFormatters: [CalcMoneyFormatter()],
+              style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: _color, letterSpacing: -1),
+              decoration: InputDecoration(
+                hintText: '0',
+                hintStyle: TextStyle(color: _color.withValues(alpha: .35)),
+                suffixText: '₫',
+                suffixStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: _color),
+                isDense: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+              ),
+              onFieldSubmitted: (_) => _calcAmount(),
+              validator: (v) => (parseMoney(v ?? '') ?? 0) <= 0 ? 'Nhập số tiền' : null,
+            ),
+            // Phép tính nhanh (bàn phím số không có + − × ÷) + kết quả tạm.
+            ValueListenableBuilder(
+              valueListenable: _amount,
+              builder: (context, value, _) {
+                final calc = hasCalcOperator(value.text);
+                final result = calc ? evalMoney(value.text) : null;
+                return Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    for (final op in const ['+', '−', '×', '÷'])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: _OpButton(op, color: _color, onTap: () => _insertOp(op)),
+                      ),
+                    if (calc) ...[
+                      const SizedBox(width: 6),
+                      _OpButton('=', color: _color, filled: true, onTap: _calcAmount),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          result == null ? '…' : money(result),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: FontWeight.w700, color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -1314,6 +1375,38 @@ class _MoreChoice extends StatelessWidget {
               style: TextStyle(fontSize: 10.5, color: cs.primary, fontWeight: FontWeight.w600),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Nút phép tính nhỏ dưới ô số tiền.
+class _OpButton extends StatelessWidget {
+  const _OpButton(this.label, {required this.color, required this.onTap, this.filled = false});
+
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: filled ? color : color.withValues(alpha: .1),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: SizedBox(
+          width: 34,
+          height: 34,
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: filled ? Colors.white : color),
+            ),
+          ),
         ),
       ),
     );

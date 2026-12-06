@@ -85,8 +85,12 @@ class RemainingController extends Controller
             'month' => 'required|integer|min:1|max:12',
             'amount' => 'nullable|numeric|min:-9999999999999999|max:9999999999999999',
             'adjust' => 'nullable|boolean',
+            'member_id' => 'nullable|integer',
         ]);
         [$year, $month] = [$data['year'], $data['month']];
+        if (! empty($data['member_id'])) {
+            return $this->adjustMember($family, $year, $month, (int) $data['member_id'], $data['amount'] ?? null);
+        }
         $period = $family->period($year, $month);
 
         DB::transaction(function () use ($family, $period, $data, $year, $month, $reports) {
@@ -100,38 +104,30 @@ class RemainingController extends Controller
             if (abs($diff) < 0.005) {
                 return;
             }
-            $kind = $diff > 0 ? 'income' : 'expense';
-            $category = $family->categories()->firstOrCreate(['type' => $kind, 'name' => 'Chênh lệch'], ['icon' => 'tune']);
-            [$start, $end] = $family->periodRange($year, $month);
-            $today = CarbonImmutable::today();
-            $date = $today->betweenIncluded($start, $end) ? $today : ($today->lessThan($start) ? $start : $end);
             // Ghi qua ví hoạt động đầu tiên để số dư ví luôn khớp Còn lại thực tế.
-            $account = $family->accounts()->where('status', 'active')->orderBy('id')->first();
-            $tx = $family->transactions()->create([
-                'kind' => $kind,
-                'expense_nature' => $kind === 'expense' ? 'consumption' : null,
-                'category_id' => $category->id,
-                'transaction_date' => $date->toDateString(),
-                'report_date' => $date->toDateString(),
-                'description' => 'Chênh lệch Còn lại',
-                'amount' => abs($diff),
-                'payment_method' => $account ? 'bank' : 'other',
-                'financial_account_id' => $account?->id,
-                'status' => 'confirmed',
-                'confirmed_at' => now(),
-                'paid_at' => $kind === 'expense' ? now() : null,
-                'paid_deduct_account' => $kind === 'expense' && $account !== null,
-                'performed_by' => auth()->id(),
-                'note' => 'Tạo khi nhập tay Còn lại thực tế',
-            ]);
-            if ($account) {
-                app(\App\Services\Finance\LedgerService::class)->post(
-                    $account, $kind === 'expense' ? -abs($diff) : abs($diff), $date->toDateString(), $kind, $tx, 'Chênh lệch Còn lại');
-            }
+            $this->createAdjustment($family, $year, $month, $diff, $family->accounts()->where('status', 'active')->orderBy('id')->first());
         });
 
         // Phiên bản mới (không dùng cache của lần tính trước khi tạo giao dịch chênh lệch).
         return app(ReportService::class)->remainingActual($family, $year, $month);
+    }
+
+    /**
+     * Còn lại thực tế của một thành viên: chỉ chính người đó sửa được; luôn tạo giao dịch "Chênh lệch"
+     * (người thực hiện = thành viên, qua ví đầu tiên của họ) để Còn lại tự tính khớp số nhập.
+     */
+    private function adjustMember(Family $family, int $year, int $month, int $member, $amount)
+    {
+        abort_unless($member === (int) auth()->id(), 403, 'Chỉ được sửa Còn lại thực tế của chính mình.');
+        abort_if($amount === null, 422, 'Nhập số Còn lại thực tế.');
+        $diff = round((float) $amount - app(ReportService::class)->memberRemainingActual($family, $year, $month, $member)['actual'], 2);
+        if (abs($diff) >= 0.005) {
+            $account = $family->accounts()->where('status', 'active')->where('user_id', $member)->orderBy('id')->first();
+            DB::transaction(fn () => $this->createAdjustment($family, $year, $month, $diff, $account));
+        }
+        $actual = app(ReportService::class)->memberRemainingActual($family, $year, $month, $member);
+
+        return $actual + ['computed' => $actual['actual'], 'actual_input' => null];
     }
 
     /** Lưu số nhập tay (thực tế; kế hoạch tự tính nên bỏ qua); trường không gửi giữ nguyên, gửi null = chuyển từ tháng trước. */
@@ -170,5 +166,36 @@ class RemainingController extends Controller
         ]));
 
         return $remainingItem;
+    }
+
+    /** Giao dịch "Chênh lệch Còn lại" (+ thu / − chi) qua ví cho trước (nếu có). */
+    private function createAdjustment(Family $family, int $year, int $month, float $diff, $account): void
+    {
+        $kind = $diff > 0 ? 'income' : 'expense';
+        $category = $family->categories()->firstOrCreate(['type' => $kind, 'name' => 'Chênh lệch'], ['icon' => 'tune']);
+        [$start, $end] = $family->periodRange($year, $month);
+        $today = CarbonImmutable::today();
+        $date = $today->betweenIncluded($start, $end) ? $today : ($today->lessThan($start) ? $start : $end);
+        $tx = $family->transactions()->create([
+            'kind' => $kind,
+            'expense_nature' => $kind === 'expense' ? 'consumption' : null,
+            'category_id' => $category->id,
+            'transaction_date' => $date->toDateString(),
+            'report_date' => $date->toDateString(),
+            'description' => 'Chênh lệch Còn lại',
+            'amount' => abs($diff),
+            'payment_method' => $account ? 'bank' : 'other',
+            'financial_account_id' => $account?->id,
+            'status' => 'confirmed',
+            'confirmed_at' => now(),
+            'paid_at' => $kind === 'expense' ? now() : null,
+            'paid_deduct_account' => $kind === 'expense' && $account !== null,
+            'performed_by' => auth()->id(),
+            'note' => 'Tạo khi nhập tay Còn lại thực tế',
+        ]);
+        if ($account) {
+            app(\App\Services\Finance\LedgerService::class)->post(
+                $account, $kind === 'expense' ? -abs($diff) : abs($diff), $date->toDateString(), $kind, $tx, 'Chênh lệch Còn lại');
+        }
     }
 }

@@ -2052,12 +2052,13 @@ class _RemainingTab extends StatelessWidget {
               title: act['actual_input'] != null ? 'Thực tế (nhập tay)' : 'Thực tế (tự tính)',
               icon: Icons.savings_rounded,
               actions: [
-                if (!scoped)
+                // Lọc thành viên: chỉ chính người đó sửa được Còn lại thực tế của mình.
+                if (!scoped || filter == s.myId)
                   IconButton(
                     tooltip: 'Nhập Còn lại thực tế',
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.edit_rounded, size: 20),
-                    onPressed: () => editRemainingActual(context, act),
+                    onPressed: () => editRemainingActual(context, act, memberId: filter),
                   ),
               ],
               children: [

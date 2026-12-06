@@ -1554,8 +1554,10 @@ Future<void> editRemainingPlan(BuildContext context, dynamic plan) async {
 
 /// Nhập tay Còn lại thực tế cuối tháng tài chính. Có chênh lệch với số tự tính → hỏi tạo giao dịch "Chênh lệch"
 /// (+ thu / − chi) hay chỉ ghi nhận số mới. Để trống = bỏ nhập tay (tự tính).
-Future<void> editRemainingActual(BuildContext context, dynamic d) async {
+/// [memberId]: Còn lại của riêng thành viên (chính mình) — luôn tạo giao dịch chênh lệch, không có nhập tay.
+Future<void> editRemainingActual(BuildContext context, dynamic d, {int? memberId}) async {
   final s = context.read<AppState>();
+  final member = memberId != null;
   final computed = toNum(d['computed']);
   final ctrl = TextEditingController(text: moneyInput(d['actual_input'] ?? d['actual']));
   String m(dynamic v) => money(v, symbol: false);
@@ -1582,7 +1584,7 @@ Future<void> editRemainingActual(BuildContext context, dynamic d) async {
               required: false,
               allowZero: true,
               icon: Icons.savings_rounded,
-              helper: 'Để trống = tự tính',
+              helper: member ? 'Tạo giao dịch "Chênh lệch" để khớp' : 'Để trống = tự tính',
             ),
           ],
         ),
@@ -1604,12 +1606,15 @@ Future<void> editRemainingActual(BuildContext context, dynamic d) async {
         icon: const Icon(Icons.compare_arrows_rounded),
         title: Text('Chênh lệch ${diff > 0 ? '+' : '−'}${money(diff.abs())}'),
         content: Text(
-          'Số nhập ${diff > 0 ? 'cao' : 'thấp'} hơn số tự tính. Tạo giao dịch ${diff > 0 ? 'thu' : 'chi'} '
-          '${money(diff.abs())} mục "Chênh lệch" để khớp, hay chỉ ghi nhận số mới (không tạo giao dịch)?',
+          member
+              ? 'Số nhập ${diff > 0 ? 'cao' : 'thấp'} hơn số tự tính. Tạo giao dịch ${diff > 0 ? 'thu' : 'chi'} '
+                    '${money(diff.abs())} mục "Chênh lệch" (của bạn, qua ví đầu tiên của bạn) để khớp?'
+              : 'Số nhập ${diff > 0 ? 'cao' : 'thấp'} hơn số tự tính. Tạo giao dịch ${diff > 0 ? 'thu' : 'chi'} '
+                    '${money(diff.abs())} mục "Chênh lệch" để khớp, hay chỉ ghi nhận số mới (không tạo giao dịch)?',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
-          TextButton(onPressed: () => Navigator.pop(c, 'set'), child: const Text('Chỉ ghi nhận số mới')),
+          if (!member) TextButton(onPressed: () => Navigator.pop(c, 'set'), child: const Text('Chỉ ghi nhận số mới')),
           FilledButton(onPressed: () => Navigator.pop(c, 'adjust'), child: const Text('Tạo giao dịch chênh lệch')),
         ],
       ),
@@ -1617,6 +1622,8 @@ Future<void> editRemainingActual(BuildContext context, dynamic d) async {
     if (choice == null || !context.mounted) return;
     adjust = choice == 'adjust';
   }
+  // Thành viên: không có nhập tay → chỉ gửi khi cần tạo chênh lệch.
+  if (member && !adjust) return;
   await runAction(
     context,
     () => s.api.put(s.api.f('remaining/actual'), {
@@ -1625,6 +1632,7 @@ Future<void> editRemainingActual(BuildContext context, dynamic d) async {
       // Bằng số tự tính → bỏ nhập tay.
       'amount': value == null || diff.abs() < 1 ? null : value,
       'adjust': adjust,
+      'member_id': ?memberId,
     }),
     success: adjust ? 'Đã tạo giao dịch chênh lệch' : 'Đã cập nhật Còn lại thực tế',
   );
