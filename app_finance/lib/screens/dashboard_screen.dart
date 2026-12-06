@@ -156,7 +156,7 @@ class _RemainingHero extends StatelessWidget {
   final dynamic r;
   final bool readOnly;
 
-  /// Đang lọc theo một thành viên: Còn lại = Thu − Chi của người đó trong tháng.
+  /// Đang lọc theo một thành viên: Còn lại cộng dồn của người đó (cùng công thức với cả nhà).
   final bool scoped;
 
   @override
@@ -195,7 +195,7 @@ class _RemainingHero extends StatelessWidget {
                       Icon(Icons.savings_rounded, color: white70, size: 18),
                       SizedBox(width: 8),
                       Text(
-                        scoped ? 'Còn lại (Thu − Chi) · thực tế' : 'Còn lại · thực tế',
+                        'Còn lại · thực tế',
                         style: TextStyle(color: white70, fontWeight: FontWeight.w600),
                       ),
                       if (!readOnly) ...[const Spacer(), const Icon(Icons.edit_rounded, color: white70, size: 18)],

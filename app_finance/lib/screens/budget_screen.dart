@@ -254,7 +254,7 @@ class _GoalTab extends StatelessWidget {
                 'Thu, Chi, Vay, Tích lũy trong tháng: tổng thực tế các tháng trong năm. '
                 'Còn lại, Tích lũy, Tổng tài sản: số thực tế của tháng gần nhất. '
                 'Chi, Vay: không vượt mục tiêu là đạt. '
-                'Mục tiêu riêng của thành viên: Thu/Chi = giao dịch người đó thực hiện, Còn lại = Thu − Chi, '
+                'Mục tiêu riêng của thành viên: Thu/Chi = giao dịch người đó thực hiện, Còn lại = cộng dồn như cả nhà (phần của người đó), '
                 'Vay / Tích lũy = khoản vay, tài sản do người đó tạo.',
                 style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
               ),

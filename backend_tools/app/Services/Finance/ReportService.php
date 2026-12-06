@@ -131,7 +131,12 @@ class ReportService
         $spent = fn () => $family->transactions()->spent()->where($mine)->whereBetween('report_date', $range);
         $incomeActual = round((float) $spent()->where('kind', 'income')->sum('amount'), 2);
         $consumption = round((float) $spent()->where('kind', 'expense')->where('expense_nature', 'consumption')->sum('amount'), 2);
-        $financial = round((float) $spent()->where('kind', 'expense')->where('expense_nature', 'financial')->sum('amount'), 2);
+        // Chi phí tài chính gồm cả lãi + phí các khoản vay giao cho thành viên (cả nhà cũng tính như vậy).
+        $loanCosts = (float) $family->liabilityPayments()->where('status', 'confirmed')
+            ->whereIn('liability_id', $family->liabilities()->assignedTo($memberId)->pluck('id'))
+            ->whereBetween('payment_date', $range)
+            ->selectRaw('COALESCE(SUM(interest_paid + fee_paid), 0) as s')->value('s');
+        $financial = round((float) $spent()->where('kind', 'expense')->where('expense_nature', 'financial')->sum('amount') + $loanCosts, 2);
         $expenseActual = round($consumption + $financial, 2);
         $fixedActual = $spent()->whereNotNull('recurring_expense_id')
             ->selectRaw('kind, SUM(amount) as total')->groupBy('kind')->pluck('total', 'kind');
@@ -174,9 +179,12 @@ class ReportService
             'scope' => 'Chi đã thanh toán do thành viên thực hiện trong tháng (gồm mua bằng thẻ). Kế hoạch = khoản chi cố định và chi phát sinh được giao cho thành viên',
         ];
 
+        // Còn lại cộng dồn như cả nhà, chỉ phần của thành viên.
+        $ra = $this->memberRemainingActual($family, $year, $month, $memberId);
         $hasPlan = $income['has_plan'] || $expense['has_plan'];
-        $remainingPlanned = $hasPlan ? round(($income['planned'] ?? 0) - ($expense['planned'] ?? 0), 2) : null;
-        $remainingActual = round($incomeActual - $expenseActual, 2);
+        // Kế hoạch = Còn lại thực tế cuối tháng trước + Thu KH − Chi KH được giao cho thành viên.
+        $remainingPlanned = $hasPlan ? round($ra['opening'] + ($income['planned'] ?? 0) - ($expense['planned'] ?? 0), 2) : null;
+        $remainingActual = $ra['actual'];
 
         // Ví / thẻ / vay / tài sản do thành viên tạo.
         $accounts = $family->accounts()->where('status', 'active')->where('user_id', $memberId)->get()
@@ -187,7 +195,8 @@ class ReportService
         $loans = $family->liabilities()->assignedTo($memberId)->get();
         $cardDebt = $cards->sum(fn ($c) => max(0, $c->currentDebt()));
         $loanDebt = $loans->whereIn('status', ['active', 'paused'])->sum(fn ($l) => $l->outstandingPrincipal());
-        $accumulationActual = round((float) $holding->sum(fn ($a) => $a->current_value), 2);
+        // Tích lũy cuối tháng (cùng cách tính với cả nhà): giá trị tài sản tích lũy giao cho thành viên tại cuối tháng.
+        $accumulationActual = $this->memberAssetsValueAt($family, $end, $memberId);
         $totalAssets = round($accounts + $assets, 2);
         $totalDebt = round($cardDebt + $loanDebt, 2);
 
@@ -204,9 +213,12 @@ class ReportService
             $rows = $family->transactions()->spent()->where($mine)->whereIn('kind', ['income', 'expense'])
                 ->whereBetween('report_date', [$s->toDateString(), $e->toDateString()])
                 ->selectRaw('kind, SUM(amount) as total')->groupBy('kind')->pluck('total', 'kind');
+            $costs = (float) $family->liabilityPayments()->where('status', 'confirmed')->whereIn('liability_id', $loans->pluck('id'))
+                ->whereBetween('payment_date', [$s->toDateString(), $e->toDateString()])
+                ->selectRaw('COALESCE(SUM(interest_paid + fee_paid), 0) as s')->value('s');
             $trend[] = [
                 'year' => $m->year, 'month' => $m->month, 'start' => $s->toDateString(), 'end' => $e->toDateString(),
-                'income' => round((float) ($rows['income'] ?? 0), 2), 'expense' => round((float) ($rows['expense'] ?? 0), 2),
+                'income' => round((float) ($rows['income'] ?? 0), 2), 'expense' => round((float) ($rows['expense'] ?? 0) + $costs, 2),
             ];
         }
 
@@ -220,8 +232,12 @@ class ReportService
                 'actual' => $remainingActual,
                 'difference' => $remainingPlanned === null ? null : round($remainingActual - $remainingPlanned, 2),
                 'has_plan' => $hasPlan,
-                'scope' => 'Còn lại của thành viên = Thu − Chi do thành viên thực hiện trong tháng. '
-                    .'Kế hoạch = thu kế hoạch − chi kế hoạch được giao cho thành viên',
+                'opening' => $ra['opening'],
+                'actual_detail' => $ra,
+                'scope' => 'Còn lại của thành viên (cộng dồn) = Còn lại cuối tháng trước + Thu − Chi − Thẻ − Trả vay − Gửi tích lũy. '
+                    .'Thu/Chi = giao dịch do thành viên thực hiện (chi bằng thẻ không tính lúc quẹt mà tính khi thanh toán thẻ); '
+                    .'Thẻ / Vay / Tích lũy = thẻ, khoản vay, tài sản của thành viên. '
+                    .'Kế hoạch = Còn lại cuối tháng trước + thu kế hoạch − chi kế hoạch được giao cho thành viên',
             ],
             'accumulation' => [
                 'planned' => null,
@@ -229,7 +245,7 @@ class ReportService
                 'difference' => null,
                 'has_plan' => false,
                 'assets_total' => $accumulationActual,
-                'scope' => 'Tổng giá trị hiện tại của tài sản tích lũy do thành viên tạo',
+                'scope' => 'Giá trị tài sản tích lũy giao cho thành viên tính đến cuối tháng',
             ],
             'total_assets' => [
                 'planned' => null,
@@ -485,6 +501,14 @@ class ReportService
         return round((float) $this->assetValuesAt($family, $date)->sum('value'), 2);
     }
 
+    /** Giá trị tài sản tích lũy giao cho một thành viên tại một ngày (cùng cách tính với cả nhà). */
+    public function memberAssetsValueAt(Family $family, CarbonImmutable $date, int $memberId): float
+    {
+        $ids = $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id')->all();
+
+        return round((float) $this->assetValuesAt($family, $date)->whereIn('id', $ids)->sum('value'), 2);
+    }
+
     /** Giá trị từng tài sản tích lũy tại một ngày: [{id, name, value}]. */
     public function assetValuesAt(Family $family, CarbonImmutable $date): \Illuminate\Support\Collection
     {
@@ -588,8 +612,19 @@ class ReportService
             ];
         };
 
+        // Lãi + phí vay thuộc người được giao khoản vay (khoản vay chung → "Chung").
+        $loanCosts = $family->liabilityPayments()->where('liability_payments.status', 'confirmed')
+            ->whereBetween('payment_date', $range)
+            ->join('liabilities', 'liabilities.id', '=', 'liability_payments.liability_id')
+            ->selectRaw('liabilities.assignee_id as uid, COALESCE(SUM(interest_paid + fee_paid), 0) as total')
+            ->groupBy('liabilities.assignee_id')->pluck('total', 'uid');
         $items = $family->members()->orderBy('family_members.id')->get(['users.id', 'users.name'])
-            ->map(fn ($u) => ['id' => $u->id, 'name' => $u->name] + $detail($u->id))->values()->all();
+            ->map(function ($u) use ($detail, $loanCosts) {
+                $d = $detail($u->id);
+                $d['expense'] = round($d['expense'] + (float) ($loanCosts[$u->id] ?? 0), 2);
+
+                return ['id' => $u->id, 'name' => $u->name] + $d;
+            })->values()->all();
 
         $totalIncome = $ie['income'];
         $totalExpense = round($ie['consumption'] + $ie['financial'], 2);
@@ -616,7 +651,7 @@ class ReportService
                 'net' => round($totalIncome - $totalExpense, 2),
             ],
             'scope' => 'Theo thành viên thực hiện giao dịch. Chi = đã thanh toán; "Chờ thanh toán" = đã nhập chưa tích. '
-                .'"Chung" gồm lãi/phí khoản vay và giao dịch chưa gán thành viên',
+                .'Lãi/phí vay thuộc người được giao khoản vay. "Chung" gồm khoản vay chung và giao dịch chưa gán thành viên',
         ];
     }
 
@@ -693,6 +728,68 @@ class ReportService
         }
 
         return $result;
+    }
+
+    /**
+     * Còn lại thực tế cuối tháng của một thành viên — cùng công thức với cả nhà (lũy kế), chỉ phần của thành viên:
+     *   = Còn lại tháng trước + Thu − Chi (đã thanh toán, không gồm chi bằng thẻ) − Thẻ − Trả vay − Gửi tích lũy.
+     *   Thu/Chi theo người thực hiện; Thẻ = thanh toán sao kê thẻ của thành viên (người tạo thẻ);
+     *   Vay / Tích lũy = khoản vay / tài sản giao cho thành viên. Không có số nhập tay.
+     *
+     * @return array{actual: float, opening: float, income: float, expense: float, card: float, loan: float, saving: float}
+     */
+    public function memberRemainingActual(Family $family, int $year, int $month, int $memberId): array
+    {
+        $target = $year * 12 + $month;
+        $txs = fn () => $family->transactions()->spent()->where('performed_by', $memberId);
+        $cardIds = $family->creditCards()->where('user_id', $memberId)->pluck('id');
+        $loanIds = $family->liabilities()->assignedTo($memberId)->pluck('id');
+        $assetIds = $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id');
+        $cardPay = fn () => $family->creditCardPayments()->where('status', 'confirmed')->whereIn('credit_card_id', $cardIds);
+        $loanPay = fn () => $family->liabilityPayments()->where('status', 'confirmed')->whereIn('liability_id', $loanIds);
+        $saving = fn () => AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')->whereIn('asset_id', $assetIds);
+
+        $firstDates = array_filter([
+            $txs()->min('report_date'),
+            $cardPay()->min('payment_date'),
+            $loanPay()->min('payment_date'),
+            $saving()->min('contribution_date'),
+        ]);
+        $starts = array_map(function ($d) use ($family) {
+            [$y, $m] = $family->periodOf(CarbonImmutable::parse($d));
+
+            return $y * 12 + $m;
+        }, array_values($firstDates));
+        $from = $starts ? min(min($starts), $target) : $target;
+
+        $balance = 0.0;
+        $row = null;
+        for ($k = $from; $k <= $target; $k++) {
+            $y = intdiv($k - 1, 12);
+            $m = $k - $y * 12;
+            [$start, $end] = $family->periodRange($y, $m);
+            $range = [$start->toDateString(), $end->toDateString()];
+            $income = round((float) $txs()->where('kind', 'income')->whereBetween('report_date', $range)->sum('amount'), 2);
+            $expense = round((float) $txs()->where('kind', 'expense')->where('payment_method', '!=', 'credit_card')
+                ->whereBetween('report_date', $range)->sum('amount'), 2);
+            $card = round((float) $cardPay()->whereBetween('payment_date', $range)->sum('amount'), 2);
+            $loan = round((float) $loanPay()->whereBetween('payment_date', $range)->sum('total_paid'), 2);
+            $save = round((float) $saving()->whereBetween('contribution_date', $range)->sum('amount'), 2);
+            $opening = $balance;
+            $balance = round($opening + $income - $expense - $card - $loan - $save, 2);
+            $row = [
+                'actual' => $balance,
+                'opening' => round($opening, 2),
+                'opening_source' => $k === $from ? 'none' : 'actual',
+                'income' => $income,
+                'expense' => $expense,
+                'card' => $card,
+                'loan' => $loan,
+                'saving' => $save,
+            ];
+        }
+
+        return $row;
     }
 
     /** @var array<string, array{planned: float, opening: float}> */
@@ -1185,19 +1282,26 @@ class ReportService
             ], 'through' => $through];
         }
 
-        $range = [$family->periodRange($year, 1)[0]->toDateString(), $family->periodRange($last['year'], $last['month'])[1]->toDateString()];
-        $spent = fn (string $kind) => round((float) $family->transactions()->spent()->where('performed_by', $memberId)
-            ->where('kind', $kind)->whereBetween('report_date', $range)->sum('amount'), 2);
-        $income = $spent('income');
-        $expense = $spent('expense');
+        // Cùng định nghĩa với timeline cả nhà để cả nhà = tổng các thành viên + phần chung:
+        //  Chi = chi đã thanh toán không bằng thẻ + thanh toán sao kê thẻ; Vay = gốc + lãi + phí đã trả;
+        //  Gửi tích lũy = tích lũy cuối kỳ − cuối năm trước; Còn lại, Tích lũy = số cuối kỳ.
+        [$from] = $family->periodRange($year, 1);
+        $to = $family->periodRange($last['year'], $last['month'])[1];
+        $range = [$from->toDateString(), $to->toDateString()];
+        $txs = fn () => $family->transactions()->spent()->where('performed_by', $memberId)->whereBetween('report_date', $range);
+        $income = round((float) $txs()->where('kind', 'income')->sum('amount'), 2);
+        $cards = $family->creditCards()->where('user_id', $memberId)->pluck('id');
+        $expense = round((float) $txs()->where('kind', 'expense')->where('payment_method', '!=', 'credit_card')->sum('amount')
+            + (float) $family->creditCardPayments()->where('status', 'confirmed')->whereIn('credit_card_id', $cards)
+                ->whereBetween('payment_date', $range)->sum('amount'), 2);
         $loanIds = $family->liabilities()->assignedTo($memberId)->pluck('id');
         $loan = round((float) $family->liabilityPayments()->where('status', 'confirmed')->whereIn('liability_id', $loanIds)
             ->whereBetween('payment_date', $range)->sum('total_paid'), 2);
-        $assets = $family->assets()->assignedTo($memberId);
-        $saving = round((float) AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
-            ->whereIn('asset_id', (clone $assets)->pluck('id'))->whereBetween('contribution_date', $range)->sum('amount'), 2);
-        $accumulation = round((float) $assets->where('status', 'holding')->get()->sum(fn ($a) => $a->current_value), 2);
-        $remaining = round($income - $expense, 2);
+        $accumulation = $this->memberAssetsValueAt($family, $to, $memberId);
+        $prevEnd = $family->periodRange($year - 1, 12)[1];
+        $saving = round($accumulation - $this->memberAssetsValueAt($family, $prevEnd, $memberId), 2);
+        // Còn lại cộng dồn của thành viên (giống dashboard) tại tháng có số liệu cuối cùng.
+        $remaining = $this->memberRemainingActual($family, $last['year'], $last['month'], $memberId)['actual'];
 
         return ['actual' => [
             'income' => $income,
