@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 import '../widgets/rate_periods_editor.dart';
 
 class LoanDetailScreen extends StatelessWidget {
@@ -35,12 +36,14 @@ class LoanDetailScreen extends StatelessWidget {
             ),
           ],
         ),
-        body: AsyncView(
-          watchMonth: false,
-          load: () => s.api.get(s.api.f('loans/$id')),
-          builder: (context, l, reload) => NestedScrollView(
-            headerSliverBuilder: (_, _) => [SliverToBoxAdapter(child: _header(context, l))],
-            body: TabBarView(children: [_schedule(context, l), _payments(context, l)]),
+        body: ContentWidth(
+          child: AsyncView(
+            watchMonth: false,
+            load: () => s.api.get(s.api.f('loans/$id')),
+            builder: (context, l, reload) => NestedScrollView(
+              headerSliverBuilder: (_, _) => [SliverToBoxAdapter(child: _header(context, l))],
+              body: TabBarView(children: [_schedule(context, l), _payments(context, l)]),
+            ),
           ),
         ),
       ),
@@ -945,177 +948,182 @@ class LoanPreviewScreen extends StatelessWidget {
     final s = context.read<AppState>();
     return Scaffold(
       appBar: AppBar(title: Text(result == null ? 'Lịch trả nợ dự kiến' : 'Xem trước lịch trả nợ')),
-      body: AsyncView(
-        watchMonth: false,
-        load: () => s.api.get(s.api.f('loans/$loanId/versions/$versionId')),
-        builder: (context, v, reload) {
-          final rows = List.from(v['rows']);
-          final cmp = result?['comparison'];
-          final warnings = List<String>.from(result?['warnings'] ?? []);
-          final prepayment = result?['prepayment'];
-          final plan = result?['prepay_plan'];
-          final isPreview = v['status'] == 'preview';
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 24),
-            children: [
-              SectionCard(
-                title: 'v${v['version_number']} · ${v['reason'] ?? ''}',
-                child: Column(
-                  children: [
-                    KV(
-                      'Trạng thái',
-                      {
-                            'preview': 'Xem trước',
-                            'applied': 'Đang áp dụng',
-                            'superseded': 'Đã thay thế',
-                            'cancelled': 'Đã hủy',
-                          }[v['status']] ??
-                          v['status'],
+      body: ContentWidth(
+        child: AsyncView(
+          watchMonth: false,
+          load: () => s.api.get(s.api.f('loans/$loanId/versions/$versionId')),
+          builder: (context, v, reload) {
+            final rows = List.from(v['rows']);
+            final cmp = result?['comparison'];
+            final warnings = List<String>.from(result?['warnings'] ?? []);
+            final prepayment = result?['prepayment'];
+            final plan = result?['prepay_plan'];
+            final isPreview = v['status'] == 'preview';
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 24),
+              children: [
+                SectionCard(
+                  title: 'v${v['version_number']} · ${v['reason'] ?? ''}',
+                  child: Column(
+                    children: [
+                      KV(
+                        'Trạng thái',
+                        {
+                              'preview': 'Xem trước',
+                              'applied': 'Đang áp dụng',
+                              'superseded': 'Đã thay thế',
+                              'cancelled': 'Đã hủy',
+                            }[v['status']] ??
+                            v['status'],
+                      ),
+                      KV('Tổng lãi còn lại dự kiến', money(v['total_remaining_interest'])),
+                      if (v['projected_end_date'] != null) KV('Ngày đáo hạn', dateVn(v['projected_end_date'])),
+                    ],
+                  ),
+                ),
+                for (final w in warnings)
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: InfoNote(w, warning: true)),
+                if (prepayment != null)
+                  SectionCard(
+                    title: 'Khoản trả trước',
+                    child: Column(
+                      children: [
+                        KV('Gốc ghi giảm', money(prepayment['principal_paid'])),
+                        KV('Lãi', money(prepayment['interest_paid'])),
+                        KV('Phí trả trước hạn', money(prepayment['fee_paid'])),
+                        KV('Tổng tiền thanh toán', money(prepayment['total_paid']), bold: true),
+                      ],
                     ),
-                    KV('Tổng lãi còn lại dự kiến', money(v['total_remaining_interest'])),
-                    if (v['projected_end_date'] != null) KV('Ngày đáo hạn', dateVn(v['projected_end_date'])),
-                  ],
-                ),
-              ),
-              for (final w in warnings)
-                Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: InfoNote(w, warning: true)),
-              if (prepayment != null)
+                  ),
+                if (plan != null)
+                  SectionCard(
+                    title: 'Kế hoạch trả trước kỳ ${plan['period_no']} (${dateVn(plan['due_date'])})',
+                    child: Column(
+                      children: [
+                        KV('Gốc của tháng', money(plan['regular_principal'])),
+                        KV('Lãi của tháng', money(plan['interest'])),
+                        KV('Gốc trả thêm', money(plan['extra_principal'])),
+                        if (toNum(plan['fee']) > 0) KV('Phí trả trước hạn', money(plan['fee'])),
+                        KV('Tổng kỳ này', money(plan['total']), bold: true),
+                      ],
+                    ),
+                  ),
+                if (cmp != null) _comparison(context, cmp),
                 SectionCard(
-                  title: 'Khoản trả trước',
+                  title: 'Lịch mới (${rows.length} kỳ)',
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
                   child: Column(
                     children: [
-                      KV('Gốc ghi giảm', money(prepayment['principal_paid'])),
-                      KV('Lãi', money(prepayment['interest_paid'])),
-                      KV('Phí trả trước hạn', money(prepayment['fee_paid'])),
-                      KV('Tổng tiền thanh toán', money(prepayment['total_paid']), bold: true),
+                      for (final r in rows)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Text('${r['period_no']}'),
+                          title: Text(dateVn(r['due_date'])),
+                          subtitle: Text(
+                            'Gốc ${money(r['planned_principal'])} · Lãi ${money(r['planned_interest'])}'
+                            '${toNum(r['prepay_principal']) > 0 ? '\nGồm trả trước ${money(r['prepay_principal'])}' : ''}',
+                          ),
+                          trailing: Text(
+                            r['status'] == 'unpaid'
+                                ? money(r['planned_total'])
+                                : (scheduleStatusLabels[r['status']] ?? ''),
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
                     ],
                   ),
                 ),
-              if (plan != null)
-                SectionCard(
-                  title: 'Kế hoạch trả trước kỳ ${plan['period_no']} (${dateVn(plan['due_date'])})',
-                  child: Column(
-                    children: [
-                      KV('Gốc của tháng', money(plan['regular_principal'])),
-                      KV('Lãi của tháng', money(plan['interest'])),
-                      KV('Gốc trả thêm', money(plan['extra_principal'])),
-                      if (toNum(plan['fee']) > 0) KV('Phí trả trước hạn', money(plan['fee'])),
-                      KV('Tổng kỳ này', money(plan['total']), bold: true),
-                    ],
+                if (isPreview && !context.read<AppState>().isMember)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () async {
+                              final r = await runAction(
+                                context,
+                                () => s.api.post(s.api.f('loans/$loanId/versions/$versionId/cancel')),
+                                success: 'Đã hủy bản xem trước',
+                              );
+                              if (r != null && context.mounted) Navigator.pop(context);
+                            },
+                            child: const Text('Hủy bản xem trước'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () async {
+                              final ok = await confirm(
+                                context,
+                                'Xác nhận áp dụng?',
+                                'Lịch hiện tại được lưu vào lịch sử và lịch mới sẽ được áp dụng.'
+                                    '${prepayment != null ? '\nTài khoản sẽ bị trừ ${money(prepayment['total_paid'])}.' : ''}'
+                                    '${plan != null ? '\nKế hoạch các tháng cập nhật theo lịch mới; tiền chỉ bị trừ khi tích "Đã thanh toán".' : ''}',
+                              );
+                              if (!ok || !context.mounted) return;
+                              final r = await runAction(
+                                context,
+                                () => s.api.post(s.api.f('loans/$loanId/versions/$versionId/apply')),
+                                success: 'Đã áp dụng lịch mới',
+                              );
+                              if (r != null && context.mounted) Navigator.pop(context);
+                            },
+                            child: const Text('Xác nhận áp dụng'),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              if (cmp != null) _comparison(context, cmp),
-              SectionCard(
-                title: 'Lịch mới (${rows.length} kỳ)',
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
-                child: Column(
-                  children: [
-                    for (final r in rows)
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Text('${r['period_no']}'),
-                        title: Text(dateVn(r['due_date'])),
-                        subtitle: Text(
-                          'Gốc ${money(r['planned_principal'])} · Lãi ${money(r['planned_interest'])}'
-                          '${toNum(r['prepay_principal']) > 0 ? '\nGồm trả trước ${money(r['prepay_principal'])}' : ''}',
+                // Bản cũ (đã thay thế / đã hủy): áp dụng lại vào hiện tại hoặc xoá khỏi lịch sử.
+                if (!isPreview && v['status'] != 'applied' && !context.read<AppState>().isMember)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(foregroundColor: AppColors.expense),
+                            icon: const Icon(Icons.delete_outline_rounded),
+                            label: const Text('Xoá bản này'),
+                            onPressed: () async {
+                              if (await deleteLoanVersion(context, loanId, v) && context.mounted) {
+                                Navigator.pop(context);
+                              }
+                            },
+                          ),
                         ),
-                        trailing: Text(
-                          r['status'] == 'unpaid'
-                              ? money(r['planned_total'])
-                              : (scheduleStatusLabels[r['status']] ?? ''),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: FilledButton.icon(
+                            icon: const Icon(Icons.restore_rounded),
+                            label: const Text('Áp dụng bản này'),
+                            onPressed: () async {
+                              final r = await runAction(
+                                context,
+                                () => s.api.post(s.api.f('loans/$loanId/versions/$versionId/restore')),
+                              );
+                              if (r == null || !context.mounted) return;
+                              // Bản xem trước mới: giữ các kỳ đã thanh toán, các kỳ sau theo bản này → so sánh rồi xác nhận.
+                              Navigator.pushReplacement(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      LoanPreviewScreen(loanId: loanId, versionId: r['version']['id'], result: r),
+                                ),
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                  ],
-                ),
-              ),
-              if (isPreview && !context.read<AppState>().isMember)
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () async {
-                            final r = await runAction(
-                              context,
-                              () => s.api.post(s.api.f('loans/$loanId/versions/$versionId/cancel')),
-                              success: 'Đã hủy bản xem trước',
-                            );
-                            if (r != null && context.mounted) Navigator.pop(context);
-                          },
-                          child: const Text('Hủy bản xem trước'),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: FilledButton(
-                          onPressed: () async {
-                            final ok = await confirm(
-                              context,
-                              'Xác nhận áp dụng?',
-                              'Lịch hiện tại được lưu vào lịch sử và lịch mới sẽ được áp dụng.'
-                                  '${prepayment != null ? '\nTài khoản sẽ bị trừ ${money(prepayment['total_paid'])}.' : ''}'
-                                  '${plan != null ? '\nKế hoạch các tháng cập nhật theo lịch mới; tiền chỉ bị trừ khi tích "Đã thanh toán".' : ''}',
-                            );
-                            if (!ok || !context.mounted) return;
-                            final r = await runAction(
-                              context,
-                              () => s.api.post(s.api.f('loans/$loanId/versions/$versionId/apply')),
-                              success: 'Đã áp dụng lịch mới',
-                            );
-                            if (r != null && context.mounted) Navigator.pop(context);
-                          },
-                          child: const Text('Xác nhận áp dụng'),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              // Bản cũ (đã thay thế / đã hủy): áp dụng lại vào hiện tại hoặc xoá khỏi lịch sử.
-              if (!isPreview && v['status'] != 'applied' && !context.read<AppState>().isMember)
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(foregroundColor: AppColors.expense),
-                          icon: const Icon(Icons.delete_outline_rounded),
-                          label: const Text('Xoá bản này'),
-                          onPressed: () async {
-                            if (await deleteLoanVersion(context, loanId, v) && context.mounted) Navigator.pop(context);
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: FilledButton.icon(
-                          icon: const Icon(Icons.restore_rounded),
-                          label: const Text('Áp dụng bản này'),
-                          onPressed: () async {
-                            final r = await runAction(
-                              context,
-                              () => s.api.post(s.api.f('loans/$loanId/versions/$versionId/restore')),
-                            );
-                            if (r == null || !context.mounted) return;
-                            // Bản xem trước mới: giữ các kỳ đã thanh toán, các kỳ sau theo bản này → so sánh rồi xác nhận.
-                            Navigator.pushReplacement(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => LoanPreviewScreen(loanId: loanId, versionId: r['version']['id'], result: r),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -1224,41 +1232,43 @@ class LoanVersionsScreen extends StatelessWidget {
     };
     return Scaffold(
       appBar: AppBar(title: const Text('Lịch sử tính toán')),
-      body: AsyncView(
-        watchMonth: false,
-        load: () => s.api.get(s.api.f('loans/$loanId/versions')),
-        builder: (context, data, reload) => ListView(
-          children: [
-            for (final v in List.from(data))
-              ListTile(
-                leading: CircleAvatar(child: Text('v${v['version_number']}', style: const TextStyle(fontSize: 12))),
-                title: Text(v['reason'] ?? ''),
-                subtitle: Text(
-                  '${statusLabels[v['status']]} · ${loanMethodLabels[v['calculation_method']] ?? v['calculation_method']}'
-                  '\nLãi còn lại ${money(v['total_remaining_interest'])} · Đáo hạn ${dateVn(v['projected_end_date'])}'
-                  '${v['creator'] != null ? ' · ${v['creator']['name']}' : ''}',
-                ),
-                isThreeLine: true,
-                trailing: v['status'] == 'applied' || s.isMember
-                    ? null
-                    : IconButton(
-                        tooltip: 'Xoá bản này',
-                        icon: const Icon(Icons.delete_outline_rounded),
-                        onPressed: () async {
-                          if (await deleteLoanVersion(context, loanId, v)) reload();
-                        },
+      body: ContentWidth(
+        child: AsyncView(
+          watchMonth: false,
+          load: () => s.api.get(s.api.f('loans/$loanId/versions')),
+          builder: (context, data, reload) => ListView(
+            children: [
+              for (final v in List.from(data))
+                ListTile(
+                  leading: CircleAvatar(child: Text('v${v['version_number']}', style: const TextStyle(fontSize: 12))),
+                  title: Text(v['reason'] ?? ''),
+                  subtitle: Text(
+                    '${statusLabels[v['status']]} · ${loanMethodLabels[v['calculation_method']] ?? v['calculation_method']}'
+                    '\nLãi còn lại ${money(v['total_remaining_interest'])} · Đáo hạn ${dateVn(v['projected_end_date'])}'
+                    '${v['creator'] != null ? ' · ${v['creator']['name']}' : ''}',
+                  ),
+                  isThreeLine: true,
+                  trailing: v['status'] == 'applied' || s.isMember
+                      ? null
+                      : IconButton(
+                          tooltip: 'Xoá bản này',
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          onPressed: () async {
+                            if (await deleteLoanVersion(context, loanId, v)) reload();
+                          },
+                        ),
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => LoanPreviewScreen(loanId: loanId, versionId: v['id']),
                       ),
-                onTap: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => LoanPreviewScreen(loanId: loanId, versionId: v['id']),
-                    ),
-                  );
-                  reload();
-                },
-              ),
-          ],
+                    );
+                    reload();
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -1301,24 +1311,29 @@ class _RatePeriodsScreenState extends State<RatePeriodsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Lãi suất theo tháng')),
-      body: Form(
-        key: _form,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            KV('Lãi suất cơ sở', '${toNum(widget.loan['annual_interest_rate'])}%/năm'),
-            const InfoNote(
-              'Mỗi mức lãi áp dụng cho các kỳ trả nợ có ngày đến hạn từ tháng đã chọn trở đi, '
-              'cho tới khi gặp mức tiếp theo. Có thể đặt riêng cho từng tháng. '
-              'Kỳ trả góp đều (annuity) sẽ được tính lại số tiền khi lãi suất thay đổi.',
-            ),
-            RatePeriodsEditor(items: _items, defaultMonth: DateTime.tryParse(widget.loan['first_payment_date'] ?? '')),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _busy ? null : _save,
-              child: const Padding(padding: EdgeInsets.all(12), child: Text('Lưu')),
-            ),
-          ],
+      body: ContentWidth(
+        child: Form(
+          key: _form,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              KV('Lãi suất cơ sở', '${toNum(widget.loan['annual_interest_rate'])}%/năm'),
+              const InfoNote(
+                'Mỗi mức lãi áp dụng cho các kỳ trả nợ có ngày đến hạn từ tháng đã chọn trở đi, '
+                'cho tới khi gặp mức tiếp theo. Có thể đặt riêng cho từng tháng. '
+                'Kỳ trả góp đều (annuity) sẽ được tính lại số tiền khi lãi suất thay đổi.',
+              ),
+              RatePeriodsEditor(
+                items: _items,
+                defaultMonth: DateTime.tryParse(widget.loan['first_payment_date'] ?? ''),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: _busy ? null : _save,
+                child: const Padding(padding: EdgeInsets.all(12), child: Text('Lưu')),
+              ),
+            ],
+          ),
         ),
       ),
     );

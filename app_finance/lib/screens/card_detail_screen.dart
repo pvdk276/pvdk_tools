@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 import 'card_form_screen.dart';
 import 'transaction_form_screen.dart';
 
@@ -37,21 +38,27 @@ class CardDetailScreen extends StatelessWidget {
             ],
           ),
         ),
-        body: AsyncView(
-          watchMonth: false,
-          load: () async => [
-            await s.api.get(s.api.f('credit-cards/$id')),
-            await s.api.get(s.api.f('credit-cards/$id/entries'), query: {'per_page': 200}),
-          ],
-          builder: (context, d, reload) {
-            final c = d[0];
-            return NestedScrollView(
-              headerSliverBuilder: (_, _) => [SliverToBoxAdapter(child: _summary(context, c))],
-              body: TabBarView(
-                children: [_statements(context, c), _entries(context, List.from(d[1]['data'])), _payments(context, c)],
-              ),
-            );
-          },
+        body: ContentWidth(
+          child: AsyncView(
+            watchMonth: false,
+            load: () async => [
+              await s.api.get(s.api.f('credit-cards/$id')),
+              await s.api.get(s.api.f('credit-cards/$id/entries'), query: {'per_page': 200}),
+            ],
+            builder: (context, d, reload) {
+              final c = d[0];
+              return NestedScrollView(
+                headerSliverBuilder: (_, _) => [SliverToBoxAdapter(child: _summary(context, c))],
+                body: TabBarView(
+                  children: [
+                    _statements(context, c),
+                    _entries(context, List.from(d[1]['data'])),
+                    _payments(context, c),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
         // Thành viên: nút thanh toán nằm trong thẻ tóm tắt (chỉ với thẻ do mình tạo).
         floatingActionButton: context.read<AppState>().isMember
@@ -319,36 +326,36 @@ class CardDetailScreen extends StatelessWidget {
           title: const Text('Thanh toán thẻ'),
           content: SingleChildScrollView(
             child: Form(
-            key: key,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const InfoNote(
-                  'Đây là thanh toán nợ thẻ, KHÔNG phải chi tiêu mới. '
-                  'Tài khoản tiền giảm và dư nợ thẻ giảm tương ứng.',
-                  warning: true,
-                ),
-                if (statement != null)
-                  KV('Sao kê ${dateVn(statement['statement_date'])}', 'Còn ${money(statement['remaining_amount'])}'),
-                DropdownButtonFormField<int>(
-                  initialValue: accountId,
-                  decoration: const InputDecoration(labelText: 'Tài khoản thanh toán'),
-                  items: [
-                    for (final a in accounts)
-                      DropdownMenuItem(
-                        value: a['id'] as int,
-                        child: Text('${a['name']} (${money(a['current_balance'])})'),
-                      ),
-                  ],
-                  onChanged: (v) => set(() => accountId = v),
-                  validator: (v) => v == null ? 'Chọn tài khoản' : null,
-                ),
-                DateField(label: 'Ngày thanh toán', value: date, onChanged: (d) => set(() => date = d)),
-                MoneyField(controller: amount, label: 'Số tiền', helper: 'Có thể thanh toán một phần'),
-              ],
+              key: key,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const InfoNote(
+                    'Đây là thanh toán nợ thẻ, KHÔNG phải chi tiêu mới. '
+                    'Tài khoản tiền giảm và dư nợ thẻ giảm tương ứng.',
+                    warning: true,
+                  ),
+                  if (statement != null)
+                    KV('Sao kê ${dateVn(statement['statement_date'])}', 'Còn ${money(statement['remaining_amount'])}'),
+                  DropdownButtonFormField<int>(
+                    initialValue: accountId,
+                    decoration: const InputDecoration(labelText: 'Tài khoản thanh toán'),
+                    items: [
+                      for (final a in accounts)
+                        DropdownMenuItem(
+                          value: a['id'] as int,
+                          child: Text('${a['name']} (${money(a['current_balance'])})'),
+                        ),
+                    ],
+                    onChanged: (v) => set(() => accountId = v),
+                    validator: (v) => v == null ? 'Chọn tài khoản' : null,
+                  ),
+                  DateField(label: 'Ngày thanh toán', value: date, onChanged: (d) => set(() => date = d)),
+                  MoneyField(controller: amount, label: 'Số tiền', helper: 'Có thể thanh toán một phần'),
+                ],
+              ),
             ),
-          ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),

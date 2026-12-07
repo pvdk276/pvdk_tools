@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 import '../widgets/details_editor.dart';
 import 'planning_screens.dart';
 import 'transaction_form_screen.dart';
@@ -32,26 +33,28 @@ class ExpenseGroupsScreen extends StatelessWidget {
           }
         },
       ),
-      body: AsyncView(
-        watchMonth: false,
-        load: () => s.api.get(s.api.f('expense-groups')),
-        builder: (context, data, reload) {
-          final list = List.from(data);
-          if (list.isEmpty) {
+      body: ContentWidth(
+        child: AsyncView(
+          watchMonth: false,
+          load: () => s.api.get(s.api.f('expense-groups')),
+          builder: (context, data, reload) {
+            final list = List.from(data);
+            if (list.isEmpty) {
+              return ListView(
+                children: const [
+                  EmptyState(
+                    'Gom nhiều khoản chi con vào một khoản lớn.\nVD: "Đi về Tết" gồm vé xe, quà, ăn uống…',
+                    icon: Icons.folder_copy_rounded,
+                  ),
+                ],
+              );
+            }
             return ListView(
-              children: const [
-                EmptyState(
-                  'Gom nhiều khoản chi con vào một khoản lớn.\nVD: "Đi về Tết" gồm vé xe, quà, ăn uống…',
-                  icon: Icons.folder_copy_rounded,
-                ),
-              ],
+              padding: const EdgeInsets.only(top: 8, bottom: 96),
+              children: [for (final g in list) GroupCard(g)],
             );
-          }
-          return ListView(
-            padding: const EdgeInsets.only(top: 8, bottom: 96),
-            children: [for (final g in list) GroupCard(g)],
-          );
-        },
+          },
+        ),
       ),
     );
   }
@@ -156,143 +159,151 @@ class ExpenseGroupDetailScreen extends StatelessWidget {
     final s = context.read<AppState>();
     return Scaffold(
       appBar: AppBar(title: const Text('Khoản chi')),
-      body: AsyncView(
-        watchMonth: false,
-        load: () => s.api.get(s.api.f('expense-groups/$id')),
-        builder: (context, g, reload) {
-          final txs = List.from(g['transactions']);
-          final byCat = List.from(g['by_category']);
-          final planned = toNum(g['planned_amount']);
-          final actual = toNum(g['actual_amount']);
-          final over = planned > 0 && actual > planned;
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 96),
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                child: Card(
-                  color: groupColor.withValues(alpha: .1),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const IconBubble(Icons.folder_open_rounded, color: groupColor, size: 48, filled: true),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(g['name'], style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+      body: ContentWidth(
+        child: AsyncView(
+          watchMonth: false,
+          load: () => s.api.get(s.api.f('expense-groups/$id')),
+          builder: (context, g, reload) {
+            final txs = List.from(g['transactions']);
+            final byCat = List.from(g['by_category']);
+            final planned = toNum(g['planned_amount']);
+            final actual = toNum(g['actual_amount']);
+            final over = planned > 0 && actual > planned;
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 96),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                  child: Card(
+                    color: groupColor.withValues(alpha: .1),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const IconBubble(Icons.folder_open_rounded, color: groupColor, size: 48, filled: true),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  g['name'],
+                                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Sửa',
+                                icon: const Icon(Icons.edit_rounded),
+                                onPressed: () => showGroupForm(context, existing: g),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _metric('Dự kiến', planned > 0 ? money(planned) : '—', Icons.flag_rounded, null),
+                              ),
+                              Expanded(
+                                child: _metric(
+                                  'Thực tế',
+                                  money(actual),
+                                  Icons.check_circle_rounded,
+                                  over ? AppColors.expense : groupColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (planned > 0) ...[
+                            const SizedBox(height: 10),
+                            LinearProgressIndicator(
+                              value: (actual / planned).clamp(0, 1).toDouble(),
+                              color: over ? AppColors.expense : groupColor,
                             ),
-                            IconButton(
-                              tooltip: 'Sửa',
-                              icon: const Icon(Icons.edit_rounded),
-                              onPressed: () => showGroupForm(context, existing: g),
+                            const SizedBox(height: 6),
+                            IconText(
+                              over ? Icons.warning_amber_rounded : Icons.savings_rounded,
+                              over ? 'Vượt ${money(actual - planned)}' : 'Còn ${money(planned - actual)}',
+                              color: over ? AppColors.expense : AppColors.income,
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _metric('Dự kiến', planned > 0 ? money(planned) : '—', Icons.flag_rounded, null),
-                            ),
-                            Expanded(
-                              child: _metric(
-                                'Thực tế',
-                                money(actual),
-                                Icons.check_circle_rounded,
-                                over ? AppColors.expense : groupColor,
+                          if (g['note'] != null) ...[
+                            const SizedBox(height: 8),
+                            IconText(Icons.notes_rounded, g['note']),
+                          ],
+                          // Chi tiết ghi chú (không ảnh hưởng số tiền).
+                          for (final d in List.from(g['details'] ?? []))
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.list_alt_rounded, size: 14),
+                                  const SizedBox(width: 6),
+                                  Expanded(child: Text(d['name'] ?? '', style: const TextStyle(fontSize: 12))),
+                                  Text(
+                                    money(d['amount']),
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                  ),
+                                ],
                               ),
                             ),
+                          if (g['year'] != null) ...[
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                IconText(Icons.calendar_month_rounded, 'Kế hoạch tháng ${g['month']}/${g['year']}'),
+                                const Spacer(),
+                                GroupPaidCheck(g),
+                              ],
+                            ),
                           ],
-                        ),
-                        if (planned > 0) ...[
-                          const SizedBox(height: 10),
-                          LinearProgressIndicator(
-                            value: (actual / planned).clamp(0, 1).toDouble(),
-                            color: over ? AppColors.expense : groupColor,
-                          ),
-                          const SizedBox(height: 6),
-                          IconText(
-                            over ? Icons.warning_amber_rounded : Icons.savings_rounded,
-                            over ? 'Vượt ${money(actual - planned)}' : 'Còn ${money(planned - actual)}',
-                            color: over ? AppColors.expense : AppColors.income,
-                          ),
                         ],
-                        if (g['note'] != null) ...[const SizedBox(height: 8), IconText(Icons.notes_rounded, g['note'])],
-                        // Chi tiết ghi chú (không ảnh hưởng số tiền).
-                        for (final d in List.from(g['details'] ?? []))
+                      ),
+                    ),
+                  ),
+                ),
+                if (byCat.isNotEmpty)
+                  SectionCard(
+                    title: 'Theo danh mục',
+                    icon: Icons.pie_chart_rounded,
+                    child: Column(
+                      children: [
+                        for (final c in byCat)
                           Padding(
-                            padding: const EdgeInsets.only(top: 4),
+                            padding: const EdgeInsets.symmetric(vertical: 4),
                             child: Row(
                               children: [
-                                const Icon(Icons.list_alt_rounded, size: 14),
-                                const SizedBox(width: 6),
-                                Expanded(child: Text(d['name'] ?? '', style: const TextStyle(fontSize: 12))),
-                                Text(
-                                  money(d['amount']),
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                                ),
+                                IconBubble(categoryIcon(c['name']), color: colorFor(c['name']), size: 30),
+                                const SizedBox(width: 10),
+                                Expanded(child: Text(c['name'])),
+                                Text(money(c['total']), style: const TextStyle(fontWeight: FontWeight.w700)),
                               ],
                             ),
                           ),
-                        if (g['year'] != null) ...[
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              IconText(Icons.calendar_month_rounded, 'Kế hoạch tháng ${g['month']}/${g['year']}'),
-                              const Spacer(),
-                              GroupPaidCheck(g),
-                            ],
-                          ),
-                        ],
                       ],
                     ),
                   ),
-                ),
-              ),
-              if (byCat.isNotEmpty)
-                SectionCard(
-                  title: 'Theo danh mục',
-                  icon: Icons.pie_chart_rounded,
-                  child: Column(
-                    children: [
-                      for (final c in byCat)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            children: [
-                              IconBubble(categoryIcon(c['name']), color: colorFor(c['name']), size: 30),
-                              const SizedBox(width: 10),
-                              Expanded(child: Text(c['name'])),
-                              Text(money(c['total']), style: const TextStyle(fontWeight: FontWeight.w700)),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              GroupHeader('Chi tiết (${txs.length})'),
-              if (txs.isEmpty)
-                const EmptyState('Chưa có chi tiết. Bấm "+ Chi tiết" để thêm.', icon: Icons.playlist_add_rounded),
-              if (txs.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Card(
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < txs.length; i++) ...[
-                          if (i > 0) const Divider(indent: 68),
-                          TransactionTile(txs[i], showDate: true),
+                GroupHeader('Chi tiết (${txs.length})'),
+                if (txs.isEmpty)
+                  const EmptyState('Chưa có chi tiết. Bấm "+ Chi tiết" để thêm.', icon: Icons.playlist_add_rounded),
+                if (txs.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Card(
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < txs.length; i++) ...[
+                            if (i > 0) const Divider(indent: 68),
+                            TransactionTile(txs[i], showDate: true),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
-                ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         icon: const Icon(Icons.playlist_add_rounded),

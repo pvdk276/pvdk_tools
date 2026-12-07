@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 import '../widgets/details_editor.dart';
 import '../widgets/style_mark.dart';
 import 'expense_group_screens.dart';
@@ -321,7 +322,10 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       showError(context, 'Chọn tài khoản hoặc thẻ nhận');
       return;
     }
-    if (_kind == 'transfer' && _toCardId == null && _accountId == _toAccountId && (_receiverId ?? _performerId) == _performerId) {
+    if (_kind == 'transfer' &&
+        _toCardId == null &&
+        _accountId == _toAccountId &&
+        (_receiverId ?? _performerId) == _performerId) {
       showError(context, 'Tài khoản chuyển và nhận phải khác nhau');
       return;
     }
@@ -400,85 +404,87 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           ),
         ),
       ),
-      body: !_loaded
-          ? const Center(child: CircularProgressIndicator())
-          : Form(
-              key: _form,
-              child: ListView(
-                padding: const EdgeInsets.only(bottom: 24),
-                children: [
-                  if (!_isEdit)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                      child: SegmentedButton<String>(
-                        style: SegmentedButton.styleFrom(
-                          selectedBackgroundColor: _color,
-                          selectedForegroundColor: Colors.white,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        segments: [
-                          for (final k in ['expense', 'income'])
-                            ButtonSegment(
-                              value: k,
-                              icon: Icon(kindIcons[k]),
-                              label: Text(const {'expense': 'Chi', 'income': 'Thu'}[k]!),
-                            ),
-                        ],
-                        selected: {_kind == 'transfer' ? 'expense' : _kind},
-                        showSelectedIcon: false,
-                        onSelectionChanged: (v) {
-                          setState(() {
-                            _kind = v.first;
-                            _categoryId = null;
-                            _parentId = null;
-                            _catsExpanded = false;
-                          });
-                          _periodChanged();
-                        },
-                      ),
-                    ),
-                  if (_locked)
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-                      child: InfoNote(
-                        'Đã thanh toán/xác nhận: chỉ sửa danh mục, nội dung, liên kết. Muốn đổi số tiền/tài khoản, hãy bỏ thanh toán hoặc hủy và tạo mới.',
-                        warning: true,
-                      ),
-                    ),
-                  _amountField(),
-                  // Nguồn tiền (ví/thẻ), ngày, nội dung — mỗi mục một hàng, nằm trên phân loại.
-                  _section([
-                    IgnorePointer(
-                      ignoring: _locked,
-                      child: Opacity(
-                        opacity: _locked ? .45 : 1,
-                        child: Column(
-                          children: [
-                            ..._sourceFields(),
-                            DateField(
-                              label: 'Ngày',
-                              value: _date,
-                              onChanged: (d) {
-                                setState(() => _date = d);
-                                _periodChanged();
-                              },
-                            ),
+      body: ContentWidth(
+        child: !_loaded
+            ? const Center(child: CircularProgressIndicator())
+            : Form(
+                key: _form,
+                child: ListView(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  children: [
+                    if (!_isEdit)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                        child: SegmentedButton<String>(
+                          style: SegmentedButton.styleFrom(
+                            selectedBackgroundColor: _color,
+                            selectedForegroundColor: Colors.white,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          segments: [
+                            for (final k in ['expense', 'income'])
+                              ButtonSegment(
+                                value: k,
+                                icon: Icon(kindIcons[k]),
+                                label: Text(const {'expense': 'Chi', 'income': 'Thu'}[k]!),
+                              ),
                           ],
+                          selected: {_kind == 'transfer' ? 'expense' : _kind},
+                          showSelectedIcon: false,
+                          onSelectionChanged: (v) {
+                            setState(() {
+                              _kind = v.first;
+                              _categoryId = null;
+                              _parentId = null;
+                              _catsExpanded = false;
+                            });
+                            _periodChanged();
+                          },
                         ),
                       ),
-                    ),
-                    TextFormField(
-                      controller: _desc,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: const InputDecoration(labelText: 'Nội dung', prefixIcon: Icon(Icons.notes_rounded)),
-                    ),
-                  ]),
-                  if (_kind != 'transfer' || !_isEdit) _categoryGrid(),
-                  if (_kind != 'transfer') _linkSection(),
-                  _moreSection(),
-                ],
+                    if (_locked)
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: InfoNote(
+                          'Đã thanh toán/xác nhận: chỉ sửa danh mục, nội dung, liên kết. Muốn đổi số tiền/tài khoản, hãy bỏ thanh toán hoặc hủy và tạo mới.',
+                          warning: true,
+                        ),
+                      ),
+                    _amountField(),
+                    // Nguồn tiền (ví/thẻ), ngày, nội dung — mỗi mục một hàng, nằm trên phân loại.
+                    _section([
+                      IgnorePointer(
+                        ignoring: _locked,
+                        child: Opacity(
+                          opacity: _locked ? .45 : 1,
+                          child: Column(
+                            children: [
+                              ..._sourceFields(),
+                              DateField(
+                                label: 'Ngày',
+                                value: _date,
+                                onChanged: (d) {
+                                  setState(() => _date = d);
+                                  _periodChanged();
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      TextFormField(
+                        controller: _desc,
+                        textCapitalization: TextCapitalization.sentences,
+                        decoration: const InputDecoration(labelText: 'Nội dung', prefixIcon: Icon(Icons.notes_rounded)),
+                      ),
+                    ]),
+                    if (_kind != 'transfer' || !_isEdit) _categoryGrid(),
+                    if (_kind != 'transfer') _linkSection(),
+                    _moreSection(),
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 
@@ -966,9 +972,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     );
   }
 
-  /// Phân loại dạng lưới nhỏ (5 cột). Thu gọn: tối đa 3 hàng, mục đang chọn luôn hiện; bấm "Xem thêm" để mở hết.
+  /// Phân loại dạng lưới nhỏ (5 cột, iPad 8 cột). Thu gọn: tối đa 3 hàng, mục đang chọn luôn hiện; bấm "Xem thêm" để mở hết.
   Widget _categoryGrid() {
-    const cols = 5;
+    final cols = Breakpoints.isWide(context) ? 8 : 5;
     const rows = 3;
     final cats = _catsForKind;
     final cs = Theme.of(context).colorScheme;

@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../core/icons.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 import '../widgets/style_mark.dart';
 
 const _flowLabels = {
@@ -116,73 +117,75 @@ class AccountDetailScreen extends StatelessWidget {
     final s = context.read<AppState>();
     return Scaffold(
       appBar: AppBar(title: const Text('Tài khoản tiền')),
-      body: AsyncView(
-        watchMonth: false,
-        load: () async => [
-          await s.api.get(s.api.f('accounts/$id')),
-          await s.api.get(s.api.f('accounts/$id/entries'), query: {'per_page': 200}),
-        ],
-        builder: (context, d, reload) {
-          final a = d[0];
-          final entries = List.from(d[1]['data']);
-          return ListView(
-            children: [
-              SectionCard(
-                title: a['name'],
-                // Thành viên chỉ sửa ví do mình tạo.
-                trailing: a['can_edit'] == false
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.edit),
-                        onPressed: () => showAccountForm(context, existing: a),
+      body: ContentWidth(
+        child: AsyncView(
+          watchMonth: false,
+          load: () async => [
+            await s.api.get(s.api.f('accounts/$id')),
+            await s.api.get(s.api.f('accounts/$id/entries'), query: {'per_page': 200}),
+          ],
+          builder: (context, d, reload) {
+            final a = d[0];
+            final entries = List.from(d[1]['data']);
+            return ListView(
+              children: [
+                SectionCard(
+                  title: a['name'],
+                  // Thành viên chỉ sửa ví do mình tạo.
+                  trailing: a['can_edit'] == false
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.edit),
+                          onPressed: () => showAccountForm(context, existing: a),
+                        ),
+                  child: Column(
+                    children: [
+                      KV('Loại', accountTypeLabels[a['type']] ?? ''),
+                      KV('Số dư đầu kỳ', money(a['opening_balance'])),
+                      KV('Số dư hiện tại', money(a['current_balance']), bold: true),
+                      Text(
+                        'Số dư = số dư đầu kỳ + các phát sinh trong sổ cái.',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
-                child: Column(
-                  children: [
-                    KV('Loại', accountTypeLabels[a['type']] ?? ''),
-                    KV('Số dư đầu kỳ', money(a['opening_balance'])),
-                    KV('Số dư hiện tại', money(a['current_balance']), bold: true),
-                    Text(
-                      'Số dư = số dư đầu kỳ + các phát sinh trong sổ cái.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              SectionCard(
-                title: 'Lịch sử dòng tiền',
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
-                child: Column(
-                  children: [
-                    if (entries.isEmpty) const EmptyState('Chưa có phát sinh.'),
-                    for (final e in entries)
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          e['description'] ?? _flowLabels[e['flow_type']] ?? '',
-                          style: e['voided_at'] != null
-                              ? const TextStyle(decoration: TextDecoration.lineThrough)
-                              : null,
-                        ),
-                        subtitle: Text(
-                          '${dateVn(e['entry_date'])} · ${_flowLabels[e['flow_type']] ?? e['flow_type']}'
-                          '${e['voided_at'] != null ? ' · Đã hủy' : ''}',
-                        ),
-                        trailing: Text(
-                          '${toNum(e['amount']) > 0 ? '+' : ''}${money(e['amount'])}',
-                          style: TextStyle(
-                            color: e['voided_at'] != null
-                                ? Theme.of(context).colorScheme.outline
-                                : moneyColor(context, toNum(e['amount'])),
+                SectionCard(
+                  title: 'Lịch sử dòng tiền',
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+                  child: Column(
+                    children: [
+                      if (entries.isEmpty) const EmptyState('Chưa có phát sinh.'),
+                      for (final e in entries)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            e['description'] ?? _flowLabels[e['flow_type']] ?? '',
+                            style: e['voided_at'] != null
+                                ? const TextStyle(decoration: TextDecoration.lineThrough)
+                                : null,
+                          ),
+                          subtitle: Text(
+                            '${dateVn(e['entry_date'])} · ${_flowLabels[e['flow_type']] ?? e['flow_type']}'
+                            '${e['voided_at'] != null ? ' · Đã hủy' : ''}',
+                          ),
+                          trailing: Text(
+                            '${toNum(e['amount']) > 0 ? '+' : ''}${money(e['amount'])}',
+                            style: TextStyle(
+                              color: e['voided_at'] != null
+                                  ? Theme.of(context).colorScheme.outline
+                                  : moneyColor(context, toNum(e['amount'])),
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }

@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 import '../widgets/style_mark.dart';
 import 'account_detail_screen.dart';
 import 'asset_screens.dart';
@@ -51,7 +52,9 @@ class WalletsScreen extends StatelessWidget {
             ),
           ),
         ),
-        body: TabBarView(children: [_AccountsTab(s), _CardsTab(s), _LoansTab(s), const AssetsTab()]),
+        body: ContentWidth(
+          child: TabBarView(children: [_AccountsTab(s), _CardsTab(s), _LoansTab(s), const AssetsTab()]),
+        ),
       ),
     );
   }

@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 import '../widgets/year_goal.dart';
 import 'transactions_screen.dart';
 import 'year_report_screen.dart';
@@ -33,6 +34,7 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
   /// Thẻ mục tiêu + ghi chú năm ở đầu mỗi năm (chiều cao cố định để tính vị trí cuộn).
   static const _goalH = 168.0;
   static const _yearH = _headerH + _goalH + 12 * _itemH;
+
   /// Mặc định hiện năm nay + 4 năm tới; năm trước (có dữ liệu) mở thêm bằng nút "Năm trước".
   static const _futureYears = 4;
 
@@ -293,7 +295,7 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
               icon: const Icon(Icons.today_rounded),
               label: const Text('Tháng này'),
             ),
-      body: _body(cs),
+      body: ContentWidth(child: _body(cs)),
     );
   }
 

@@ -7,6 +7,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 import '../widgets/details_editor.dart';
 import '../widgets/pay_dialog.dart';
 
@@ -139,34 +140,36 @@ class _PlanScreenState extends State<PlanScreen> {
           ),
         ),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.only(bottom: 24),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                  child: InfoNote(
-                    expense
-                        ? 'Nhập số dự kiến cho từng danh mục. Khoản chi cố định (🔁) đã tự cộng sẵn — chỉ nhập phần dự kiến thêm.'
-                        : 'Nhập số thu dự kiến cho từng danh mục. Khoản thu cố định (🔁, vd Lương) đã tự cộng sẵn — chỉ nhập phần thu thêm.',
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Card(
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < _lines.length; i++) ...[
-                          if (i > 0) const Divider(indent: 68),
-                          _row(_lines[i]),
-                        ],
-                      ],
+      body: ContentWidth(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(
+                padding: const EdgeInsets.only(bottom: 24),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                    child: InfoNote(
+                      expense
+                          ? 'Nhập số dự kiến cho từng danh mục. Khoản chi cố định (🔁) đã tự cộng sẵn — chỉ nhập phần dự kiến thêm.'
+                          : 'Nhập số thu dự kiến cho từng danh mục. Khoản thu cố định (🔁, vd Lương) đã tự cộng sẵn — chỉ nhập phần thu thêm.',
                     ),
                   ),
-                ),
-              ],
-            ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Card(
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < _lines.length; i++) ...[
+                            if (i > 0) const Divider(indent: 68),
+                            _row(_lines[i]),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 
@@ -909,59 +912,61 @@ class RecurringScreen extends StatelessWidget {
         onPressed: () => showRecurringForm(context, kind: kind),
         child: const Icon(Icons.add_rounded),
       ),
-      body: AsyncView(
-        watchMonth: false,
-        load: () => s.api.get(s.api.f('recurring-expenses/all'), query: {'kind': kind}),
-        builder: (context, data, reload) {
-          final list = List.from(data);
-          if (list.isEmpty) {
+      body: ContentWidth(
+        child: AsyncView(
+          watchMonth: false,
+          load: () => s.api.get(s.api.f('recurring-expenses/all'), query: {'kind': kind}),
+          builder: (context, data, reload) {
+            final list = List.from(data);
+            if (list.isEmpty) {
+              return ListView(
+                children: [
+                  EmptyState(
+                    kind == 'income'
+                        ? 'Chưa có khoản thu cố định (vd Lương)'
+                        : 'Chưa có khoản ${_label.toLowerCase()} cố định',
+                    icon: Icons.repeat_rounded,
+                  ),
+                ],
+              );
+            }
+            final now = DateTime(s.year, s.monthNo);
+            bool ended(r) => r['end_period'] != null && DateTime.parse(r['end_period']).isBefore(now);
+            final total = list.where((r) => !ended(r)).fold<double>(0, (t, r) => t + toNum(r['amount']));
             return ListView(
+              padding: const EdgeInsets.only(bottom: 96),
               children: [
-                EmptyState(
-                  kind == 'income'
-                      ? 'Chưa có khoản thu cố định (vd Lương)'
-                      : 'Chưa có khoản ${_label.toLowerCase()} cố định',
-                  icon: Icons.repeat_rounded,
-                ),
-              ],
-            );
-          }
-          final now = DateTime(s.year, s.monthNo);
-          bool ended(r) => r['end_period'] != null && DateTime.parse(r['end_period']).isBefore(now);
-          final total = list.where((r) => !ended(r)).fold<double>(0, (t, r) => t + toNum(r['amount']));
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 96),
-            children: [
-              SectionCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    KV('Tổng mỗi tháng', money(total), bold: true, icon: Icons.repeat_rounded),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Sửa ở đây áp dụng từ tháng hiện tại trở đi; các tháng trước giữ nguyên. '
-                      'Muốn sửa riêng một tháng: bấm ✎ trên checklist của tháng đó.',
-                      style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Card(
+                SectionCard(
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (var i = 0; i < list.length; i++) ...[
-                        if (i > 0) const Divider(indent: 68),
-                        _tile(context, list[i]),
-                      ],
+                      KV('Tổng mỗi tháng', money(total), bold: true, icon: Icons.repeat_rounded),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Sửa ở đây áp dụng từ tháng hiện tại trở đi; các tháng trước giữ nguyên. '
+                        'Muốn sửa riêng một tháng: bấm ✎ trên checklist của tháng đó.',
+                        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                      ),
                     ],
                   ),
                 ),
-              ),
-            ],
-          );
-        },
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Card(
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < list.length; i++) ...[
+                          if (i > 0) const Divider(indent: 68),
+                          _tile(context, list[i]),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -1306,203 +1311,212 @@ class _RecurringFormState extends State<_RecurringForm> {
           ),
         ),
       ),
-      body: !_loaded
-          ? const Center(child: CircularProgressIndicator())
-          : Form(
-              key: _form,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  TextFormField(
-                    controller: _name,
-                    decoration: InputDecoration(
-                      labelText: switch (widget.kind) {
-                        'income' => 'Tên (vd: Lương, Cho thuê nhà)',
-                        'card' => 'Tên (vd: Chi tiêu thẻ Visa)',
-                        'saving' => 'Tên (vd: Gửi tiết kiệm hàng tháng)',
-                        _ => 'Tên (vd: Internet, Học phí)',
-                      },
-                      prefixIcon: const Icon(Icons.label_rounded),
+      body: ContentWidth(
+        child: !_loaded
+            ? const Center(child: CircularProgressIndicator())
+            : Form(
+                key: _form,
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    TextFormField(
+                      controller: _name,
+                      decoration: InputDecoration(
+                        labelText: switch (widget.kind) {
+                          'income' => 'Tên (vd: Lương, Cho thuê nhà)',
+                          'card' => 'Tên (vd: Chi tiêu thẻ Visa)',
+                          'saving' => 'Tên (vd: Gửi tiết kiệm hàng tháng)',
+                          _ => 'Tên (vd: Internet, Học phí)',
+                        },
+                        prefixIcon: const Icon(Icons.label_rounded),
+                      ),
+                      validator: (v) => (v ?? '').trim().isEmpty ? 'Bắt buộc' : null,
                     ),
-                    validator: (v) => (v ?? '').trim().isEmpty ? 'Bắt buộc' : null,
-                  ),
-                  MoneyField(
-                    controller: _amount,
-                    label: 'Số tiền mỗi tháng',
-                    allowZero: true,
-                    icon: Icons.repeat_rounded,
-                  ),
-                  if (_target) _targetField(),
-                  if (widget.kind == 'expense')
-                    Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: SegmentedButton<bool>(
-                        segments: const [
-                          ButtonSegment(
-                            value: false,
-                            icon: Icon(Icons.receipt_long_rounded),
-                            label: Text('Chi thường'),
-                          ),
-                          ButtonSegment(value: true, icon: Icon(Icons.swap_horiz_rounded), label: Text('Chuyển tiền')),
+                    MoneyField(
+                      controller: _amount,
+                      label: 'Số tiền mỗi tháng',
+                      allowZero: true,
+                      icon: Icons.repeat_rounded,
+                    ),
+                    if (_target) _targetField(),
+                    if (widget.kind == 'expense')
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: SegmentedButton<bool>(
+                          segments: const [
+                            ButtonSegment(
+                              value: false,
+                              icon: Icon(Icons.receipt_long_rounded),
+                              label: Text('Chi thường'),
+                            ),
+                            ButtonSegment(
+                              value: true,
+                              icon: Icon(Icons.swap_horiz_rounded),
+                              label: Text('Chuyển tiền'),
+                            ),
+                          ],
+                          selected: {_transfer},
+                          showSelectedIcon: false,
+                          onSelectionChanged: (v) => setState(() => _transfer = v.first),
+                        ),
+                      ),
+                    if (!_target && !_transfer)
+                      DropdownButtonFormField<int>(
+                        initialValue: _cats.any((c) => c['id'] == _categoryId) ? _categoryId : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Danh mục',
+                          prefixIcon: Icon(Icons.category_rounded),
+                        ),
+                        items: [
+                          for (final c in _cats)
+                            DropdownMenuItem(
+                              value: c['id'] as int,
+                              child: Row(
+                                children: [
+                                  Icon(categoryIcon(c['name']), size: 18, color: colorFor(c['name'])),
+                                  const SizedBox(width: 8),
+                                  Text(c['name']),
+                                ],
+                              ),
+                            ),
                         ],
-                        selected: {_transfer},
-                        showSelectedIcon: false,
-                        onSelectionChanged: (v) => setState(() => _transfer = v.first),
+                        onChanged: (v) => setState(() => _categoryId = v),
+                        validator: (v) => v == null ? 'Chọn danh mục' : null,
                       ),
-                    ),
-                  if (!_target && !_transfer)
+                    // Thu/chi: giao cho một thành viên phụ trách (trống = chung).
+                    if (!_target)
+                      AssigneeField(
+                        value: _assigneeId,
+                        label: _transfer ? 'Người chuyển' : null,
+                        onChanged: (v) => setState(() => _assigneeId = v),
+                      ),
+                    if (_transfer) ...[_receiverField(), _destinationField()],
                     DropdownButtonFormField<int>(
-                      initialValue: _cats.any((c) => c['id'] == _categoryId) ? _categoryId : null,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Danh mục',
-                        prefixIcon: Icon(Icons.category_rounded),
+                      initialValue: _day,
+                      decoration: InputDecoration(
+                        labelText: _income
+                            ? 'Ngày nhận trong tháng'
+                            : (_target ? 'Ngày thực hiện trong tháng' : 'Ngày chi trong tháng'),
+                        prefixIcon: const Icon(Icons.event_rounded),
                       ),
-                      items: [
-                        for (final c in _cats)
-                          DropdownMenuItem(
-                            value: c['id'] as int,
-                            child: Row(
-                              children: [
-                                Icon(categoryIcon(c['name']), size: 18, color: colorFor(c['name'])),
-                                const SizedBox(width: 8),
-                                Text(c['name']),
-                              ],
+                      menuMaxHeight: 320,
+                      items: [for (var d = 1; d <= 31; d++) DropdownMenuItem(value: d, child: Text('Ngày $d'))],
+                      onChanged: (v) => setState(() => _day = v!),
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      secondary: const Icon(Icons.hourglass_bottom_rounded),
+                      title: const Text('Có thời hạn'),
+                      subtitle: Text(
+                        _end == null
+                            ? 'Không thời hạn — áp dụng hàng tháng đến khi ngừng'
+                            : 'Từ ${monthVn(_start)} đến ${monthVn(_end)} · ${_monthsBetween(_start, _end!)} tháng',
+                      ),
+                      value: _end != null,
+                      onChanged: (v) => setState(() => _setEnd(v ? DateTime(_start.year, _start.month + 11) : null)),
+                    ),
+                    if (_end != null)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _months,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                              decoration: const InputDecoration(labelText: 'Số tháng', suffixText: 'tháng'),
+                              onChanged: (v) {
+                                final n = int.tryParse(v) ?? 0;
+                                if (n > 0 && n <= 600) {
+                                  setState(() => _end = DateTime(_start.year, _start.month + n - 1));
+                                }
+                              },
+                              validator: (v) => (int.tryParse(v ?? '') ?? 0) < 1 ? 'Ít nhất 1 tháng' : null,
                             ),
                           ),
-                      ],
-                      onChanged: (v) => setState(() => _categoryId = v),
-                      validator: (v) => v == null ? 'Chọn danh mục' : null,
-                    ),
-                  // Thu/chi: giao cho một thành viên phụ trách (trống = chung).
-                  if (!_target)
-                    AssigneeField(
-                      value: _assigneeId,
-                      label: _transfer ? 'Người chuyển' : null,
-                      onChanged: (v) => setState(() => _assigneeId = v),
-                    ),
-                  if (_transfer) ...[_receiverField(), _destinationField()],
-                  DropdownButtonFormField<int>(
-                    initialValue: _day,
-                    decoration: InputDecoration(
-                      labelText: _income
-                          ? 'Ngày nhận trong tháng'
-                          : (_target ? 'Ngày thực hiện trong tháng' : 'Ngày chi trong tháng'),
-                      prefixIcon: const Icon(Icons.event_rounded),
-                    ),
-                    menuMaxHeight: 320,
-                    items: [for (var d = 1; d <= 31; d++) DropdownMenuItem(value: d, child: Text('Ngày $d'))],
-                    onChanged: (v) => setState(() => _day = v!),
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: const Icon(Icons.hourglass_bottom_rounded),
-                    title: const Text('Có thời hạn'),
-                    subtitle: Text(
-                      _end == null
-                          ? 'Không thời hạn — áp dụng hàng tháng đến khi ngừng'
-                          : 'Từ ${monthVn(_start)} đến ${monthVn(_end)} · ${_monthsBetween(_start, _end!)} tháng',
-                    ),
-                    value: _end != null,
-                    onChanged: (v) => setState(() => _setEnd(v ? DateTime(_start.year, _start.month + 11) : null)),
-                  ),
-                  if (_end != null)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: _months,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                            decoration: const InputDecoration(labelText: 'Số tháng', suffixText: 'tháng'),
-                            onChanged: (v) {
-                              final n = int.tryParse(v) ?? 0;
-                              if (n > 0 && n <= 600) setState(() => _end = DateTime(_start.year, _start.month + n - 1));
-                            },
-                            validator: (v) => (int.tryParse(v ?? '') ?? 0) < 1 ? 'Ít nhất 1 tháng' : null,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: DropdownButtonFormField<DateTime>(
+                              key: ValueKey('end-$_end'),
+                              initialValue: _end,
+                              decoration: const InputDecoration(labelText: 'Đến tháng'),
+                              menuMaxHeight: 320,
+                              items: [
+                                for (
+                                  var i = 0;
+                                  i < 120 || DateTime(_start.year, _start.month + i - 1).isBefore(_end!);
+                                  i++
+                                )
+                                  DropdownMenuItem(
+                                    value: DateTime(_start.year, _start.month + i),
+                                    child: Text(monthVn(DateTime(_start.year, _start.month + i))),
+                                  ),
+                              ],
+                              onChanged: (v) => setState(() => _setEnd(v)),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: DropdownButtonFormField<DateTime>(
-                            key: ValueKey('end-$_end'),
-                            initialValue: _end,
-                            decoration: const InputDecoration(labelText: 'Đến tháng'),
-                            menuMaxHeight: 320,
-                            items: [
-                              for (
-                                var i = 0;
-                                i < 120 || DateTime(_start.year, _start.month + i - 1).isBefore(_end!);
-                                i++
-                              )
-                                DropdownMenuItem(
-                                  value: DateTime(_start.year, _start.month + i),
-                                  child: Text(monthVn(DateTime(_start.year, _start.month + i))),
-                                ),
-                            ],
-                            onChanged: (v) => setState(() => _setEnd(v)),
-                          ),
-                        ),
-                      ],
-                    ),
-                  const SizedBox(height: 16),
-                  if (!_target && !_transfer)
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        for (final m in ['cash', 'bank', 'ewallet', if (!_income) 'credit_card'])
-                          ChoiceChip(
-                            avatar: Icon(paymentMethodIcons[m], size: 18),
-                            label: Text(paymentMethodLabels[m]!),
-                            selected: _method == m,
-                            onSelected: (_) => setState(() => _method = m),
-                          ),
-                      ],
-                    ),
-                  if (!_target && !_transfer && _method == 'credit_card')
-                    DropdownButtonFormField<int>(
-                      initialValue: _cards.any((c) => c['id'] == _cardId) ? _cardId : null,
-                      decoration: const InputDecoration(labelText: 'Thẻ', prefixIcon: Icon(Icons.credit_card_rounded)),
-                      items: [
-                        for (final c in _cards) DropdownMenuItem(value: c['id'] as int, child: Text(c['card_name'])),
-                      ],
-                      onChanged: (v) => setState(() => _cardId = v),
-                      validator: (v) => v == null ? 'Chọn thẻ' : null,
-                    )
-                  else if (widget.kind != 'card')
-                    DropdownButtonFormField<int>(
-                      initialValue: _accounts.any((a) => a['id'] == _accountId) ? _accountId : null,
-                      decoration: InputDecoration(
-                        labelText: _target ? 'Trả từ tài khoản' : (_transfer ? 'Chuyển từ tài khoản' : 'Tài khoản'),
-                        prefixIcon: Icon(_transfer ? Icons.logout_rounded : paymentMethodIcons[_method]),
+                        ],
                       ),
-                      items: [
-                        for (final a in _accounts) DropdownMenuItem(value: a['id'] as int, child: Text(a['name'])),
-                      ],
-                      onChanged: (v) => setState(() => _accountId = v),
-                      validator: (v) => v == null ? 'Chọn tài khoản' : null,
+                    const SizedBox(height: 16),
+                    if (!_target && !_transfer)
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final m in ['cash', 'bank', 'ewallet', if (!_income) 'credit_card'])
+                            ChoiceChip(
+                              avatar: Icon(paymentMethodIcons[m], size: 18),
+                              label: Text(paymentMethodLabels[m]!),
+                              selected: _method == m,
+                              onSelected: (_) => setState(() => _method = m),
+                            ),
+                        ],
+                      ),
+                    if (!_target && !_transfer && _method == 'credit_card')
+                      DropdownButtonFormField<int>(
+                        initialValue: _cards.any((c) => c['id'] == _cardId) ? _cardId : null,
+                        decoration: const InputDecoration(
+                          labelText: 'Thẻ',
+                          prefixIcon: Icon(Icons.credit_card_rounded),
+                        ),
+                        items: [
+                          for (final c in _cards) DropdownMenuItem(value: c['id'] as int, child: Text(c['card_name'])),
+                        ],
+                        onChanged: (v) => setState(() => _cardId = v),
+                        validator: (v) => v == null ? 'Chọn thẻ' : null,
+                      )
+                    else if (widget.kind != 'card')
+                      DropdownButtonFormField<int>(
+                        initialValue: _accounts.any((a) => a['id'] == _accountId) ? _accountId : null,
+                        decoration: InputDecoration(
+                          labelText: _target ? 'Trả từ tài khoản' : (_transfer ? 'Chuyển từ tài khoản' : 'Tài khoản'),
+                          prefixIcon: Icon(_transfer ? Icons.logout_rounded : paymentMethodIcons[_method]),
+                        ),
+                        items: [
+                          for (final a in _accounts) DropdownMenuItem(value: a['id'] as int, child: Text(a['name'])),
+                        ],
+                        onChanged: (v) => setState(() => _accountId = v),
+                        validator: (v) => v == null ? 'Chọn tài khoản' : null,
+                      ),
+                    TextFormField(
+                      controller: _note,
+                      decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
                     ),
-                  TextFormField(
-                    controller: _note,
-                    decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
-                  ),
-                  DetailsEditor(_details, hint: 'không ảnh hưởng số tiền kế hoạch'),
-                  const SizedBox(height: 12),
-                  InfoNote(switch (widget.kind) {
-                    'income' =>
-                      'Số tiền được cộng vào Kế hoạch thu mỗi tháng. Mỗi tháng tích ✓ khi đã nhận để ghi nhận Thực tế.',
-                    'card' =>
-                      'Kế hoạch thẻ mỗi tháng: thay cho số tự tính từ sao kê. Thực tế = số sao kê (chi tiêu đã quẹt). '
-                          'Tích "Đã thanh toán" ở tab Thẻ khi trả thẻ.',
-                    'saving' =>
-                      'Kế hoạch gửi tích lũy mỗi tháng. Tích ✓ sẽ chuyển tiền từ tài khoản vào tài sản tích lũy.',
-                    _ =>
-                      'Số tiền được cộng vào Kế hoạch chi mỗi tháng. Mỗi tháng tích ✓ khi đã chi để ghi nhận Thực tế.',
-                  }),
-                ],
+                    DetailsEditor(_details, hint: 'không ảnh hưởng số tiền kế hoạch'),
+                    const SizedBox(height: 12),
+                    InfoNote(switch (widget.kind) {
+                      'income' => 'Số tiền được cộng vào Kế hoạch thu mỗi tháng. Mỗi tháng tích ✓ khi đã nhận để ghi nhận Thực tế.',
+                      'card' =>
+                        'Kế hoạch thẻ mỗi tháng: thay cho số tự tính từ sao kê. Thực tế = số sao kê (chi tiêu đã quẹt). '
+                            'Tích "Đã thanh toán" ở tab Thẻ khi trả thẻ.',
+                      'saving' =>
+                        'Kế hoạch gửi tích lũy mỗi tháng. Tích ✓ sẽ chuyển tiền từ tài khoản vào tài sản tích lũy.',
+                      _ => 'Số tiền được cộng vào Kế hoạch chi mỗi tháng. Mỗi tháng tích ✓ khi đã chi để ghi nhận Thực tế.',
+                    }),
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 
 class FamilySelectScreen extends StatelessWidget {
   const FamilySelectScreen({super.key});
@@ -15,38 +16,40 @@ class FamilySelectScreen extends StatelessWidget {
         title: const Text('Chọn gia đình'),
         actions: [IconButton(onPressed: s.logout, icon: const Icon(Icons.logout), tooltip: 'Đăng xuất')],
       ),
-      body: AsyncView(
-        watchMonth: false,
-        load: () => s.api.get('finance/families'),
-        builder: (context, data, reload) {
-          final list = List<Map<String, dynamic>>.from((data as List).map((e) => Map<String, dynamic>.from(e)));
-          return ListView(
-            children: [
-              if (list.isEmpty)
-                const EmptyState('Bạn chưa thuộc gia đình nào. Hãy tạo mới.', icon: Icons.family_restroom),
-              for (final f in list)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-                  child: Card(
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.all(12),
-                      leading: const IconBubble(Icons.home_rounded, size: 48),
-                      title: Text(f['name'], style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Row(
-                        children: [
-                          IconText(Icons.group_rounded, '${f['memberships_count']}'),
-                          const SizedBox(width: 12),
-                          if (f['role'] == 'owner') const IconText(Icons.verified_user_rounded, 'Chủ hộ'),
-                        ],
+      body: ContentWidth(
+        child: AsyncView(
+          watchMonth: false,
+          load: () => s.api.get('finance/families'),
+          builder: (context, data, reload) {
+            final list = List<Map<String, dynamic>>.from((data as List).map((e) => Map<String, dynamic>.from(e)));
+            return ListView(
+              children: [
+                if (list.isEmpty)
+                  const EmptyState('Bạn chưa thuộc gia đình nào. Hãy tạo mới.', icon: Icons.family_restroom),
+                for (final f in list)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                    child: Card(
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.all(12),
+                        leading: const IconBubble(Icons.home_rounded, size: 48),
+                        title: Text(f['name'], style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Row(
+                          children: [
+                            IconText(Icons.group_rounded, '${f['memberships_count']}'),
+                            const SizedBox(width: 12),
+                            if (f['role'] == 'owner') const IconText(Icons.verified_user_rounded, 'Chủ hộ'),
+                          ],
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => s.selectFamily(f),
                       ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => s.selectFamily(f),
                     ),
                   ),
-                ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         icon: const Icon(Icons.add),

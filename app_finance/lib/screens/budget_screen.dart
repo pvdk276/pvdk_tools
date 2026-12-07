@@ -6,6 +6,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 import '../widgets/details_editor.dart';
 import '../widgets/pay_dialog.dart';
 import '../widgets/year_goal.dart';
@@ -67,16 +68,18 @@ class BudgetScreen extends StatelessWidget {
             ),
           ),
         ),
-        body: const TabBarView(
-          children: [
-            _RemainingTab(),
-            _BudgetTab('expense'),
-            _BudgetTab('income'),
-            _ObligationTab('card'),
-            _ObligationTab('loan'),
-            _SavingTab(),
-            _GoalTab(),
-          ],
+        body: ContentWidth(
+          child: const TabBarView(
+            children: [
+              _RemainingTab(),
+              _BudgetTab('expense'),
+              _BudgetTab('income'),
+              _ObligationTab('card'),
+              _ObligationTab('loan'),
+              _SavingTab(),
+              _GoalTab(),
+            ],
+          ),
         ),
       ),
     );

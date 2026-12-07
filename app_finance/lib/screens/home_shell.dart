@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
+import '../widgets/responsive.dart';
 import 'budget_screen.dart';
 import 'dashboard_screen.dart';
 import 'plan_timeline_screen.dart';
@@ -71,24 +72,80 @@ class _HomeShellState extends State<HomeShell> {
     ];
     final destinations = [_dashboard, _transactions, if (!ownOnly) _plan, _wallets, _more];
     final index = _index.clamp(0, pages.length - 1);
+    // Tab ẩn: tắt TickerMode để AsyncView trong đó hoãn tải lại tới khi tab được mở.
+    final body = IndexedStack(
+      index: index,
+      children: [for (var i = 0; i < pages.length; i++) TickerMode(enabled: i == index, child: pages[i])],
+    );
+    // Tab Kế hoạch không có nút nổi: thêm từng mục bằng nút + trong từng phần.
+    final showAdd = index <= 1;
+    void add() => Navigator.push(context, MaterialPageRoute(builder: (_) => const TransactionFormScreen()));
+    void select(int i) => setState(() => _index = i);
+
+    final width = MediaQuery.sizeOf(context).width;
+    // iPad / màn hình rộng: thanh điều hướng dọc bên trái, nút thêm giao dịch nằm đầu thanh.
+    if (width >= Breakpoints.rail) {
+      final extended = width >= Breakpoints.extendedRail;
+      return Scaffold(
+        body: Row(
+          children: [
+            NavigationRail(
+              extended: extended,
+              selectedIndex: index,
+              onDestinationSelected: select,
+              labelType: extended ? NavigationRailLabelType.none : NavigationRailLabelType.all,
+              groupAlignment: -0.85,
+              leading: Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 8),
+                child: AnimatedOpacity(
+                  opacity: showAdd ? 1 : 0,
+                  duration: const Duration(milliseconds: 150),
+                  child: IgnorePointer(
+                    ignoring: !showAdd,
+                    child: extended
+                        ? FloatingActionButton.extended(
+                            heroTag: 'rail-add',
+                            elevation: 0,
+                            onPressed: add,
+                            icon: const Icon(Icons.add_rounded),
+                            label: const Text('Thêm giao dịch'),
+                          )
+                        : FloatingActionButton(
+                            heroTag: 'rail-add',
+                            elevation: 0,
+                            tooltip: 'Thêm giao dịch',
+                            onPressed: add,
+                            child: const Icon(Icons.add_rounded, size: 30),
+                          ),
+                  ),
+                ),
+              ),
+              destinations: [
+                for (final d in destinations)
+                  NavigationRailDestination(icon: d.icon, selectedIcon: d.selectedIcon, label: Text(d.label)),
+              ],
+            ),
+            // Lề an toàn bên trái đã do thanh điều hướng chiếm.
+            Expanded(
+              child: MediaQuery.removePadding(context: context, removeLeft: true, child: body),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Scaffold(
-      // Tab ẩn: tắt TickerMode để AsyncView trong đó hoãn tải lại tới khi tab được mở.
-      body: IndexedStack(
-        index: index,
-        children: [for (var i = 0; i < pages.length; i++) TickerMode(enabled: i == index, child: pages[i])],
-      ),
-      // Tab Kế hoạch không có nút nổi: thêm từng mục bằng nút + trong từng phần.
-      floatingActionButton: index <= 1
+      body: body,
+      floatingActionButton: showAdd
           ? FloatingActionButton(
               tooltip: 'Thêm giao dịch',
-              onPressed: () =>
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => const TransactionFormScreen())),
+              onPressed: add,
               child: const Icon(Icons.add_rounded, size: 30),
             )
           : null,
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        onDestinationSelected: select,
         destinations: destinations,
       ),
     );

@@ -7,6 +7,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 
 /// Chỉ số trong báo cáo năm: key trong JSON, nhãn, màu, và chênh lệch dương có phải là tốt không.
 class _Metric {
@@ -104,19 +105,21 @@ class _YearReportScreenState extends State<YearReportScreen> {
           ),
         ),
       ),
-      body: AsyncView(
-        key: ValueKey(_year),
-        watchMonth: false,
-        load: () => s.api.get(s.api.f('reports/year'), query: {'year': _year}),
-        builder: (context, d, reload) => ListView(
-          padding: const EdgeInsets.only(top: 8, bottom: 32),
-          children: [
-            _summary(context, d),
-            _chart(context, d),
-            _monthly(context, d),
-            _categories(context, d),
-            if (d['by_member'] != null) _members(context, d['by_member']),
-          ],
+      body: ContentWidth(
+        child: AsyncView(
+          key: ValueKey(_year),
+          watchMonth: false,
+          load: () => s.api.get(s.api.f('reports/year'), query: {'year': _year}),
+          builder: (context, d, reload) => ListView(
+            padding: const EdgeInsets.only(top: 8, bottom: 32),
+            children: [
+              _summary(context, d),
+              _chart(context, d),
+              _monthly(context, d),
+              _categories(context, d),
+              if (d['by_member'] != null) _members(context, d['by_member']),
+            ],
+          ),
         ),
       ),
     );

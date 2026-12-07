@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../core/format.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 import '../widgets/style_mark.dart';
 import 'wallets_screen.dart';
 
@@ -69,111 +70,113 @@ class _CardFormScreenState extends State<CardFormScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.existing == null ? 'Thêm thẻ tín dụng' : 'Sửa thẻ')),
-      body: Form(
-        key: _form,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            TextFormField(
-              controller: _name,
-              decoration: const InputDecoration(labelText: 'Tên thẻ'),
-              validator: _req,
-            ),
-            TextFormField(
-              controller: _bank,
-              decoration: const InputDecoration(labelText: 'Ngân hàng phát hành'),
-              validator: _req,
-            ),
-            DropdownButtonFormField<String>(
-              initialValue: _network,
-              decoration: const InputDecoration(labelText: 'Mạng lưới'),
-              items: const [
-                DropdownMenuItem(value: 'visa', child: Text('Visa')),
-                DropdownMenuItem(value: 'mastercard', child: Text('Mastercard')),
-                DropdownMenuItem(value: 'jcb', child: Text('JCB')),
-                DropdownMenuItem(value: 'amex', child: Text('Amex')),
-                DropdownMenuItem(value: 'napas', child: Text('Napas')),
-                DropdownMenuItem(value: 'other', child: Text('Khác')),
-              ],
-              onChanged: (v) => setState(() => _network = v!),
-            ),
-            TextFormField(
-              controller: _last4,
-              keyboardType: TextInputType.number,
-              maxLength: 4,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: const InputDecoration(
-                labelText: '4 số cuối (không bắt buộc)',
-                helperText: 'Không nhập số thẻ đầy đủ, CVV hoặc PIN',
+      body: ContentWidth(
+        child: Form(
+          key: _form,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              TextFormField(
+                controller: _name,
+                decoration: const InputDecoration(labelText: 'Tên thẻ'),
+                validator: _req,
               ),
-              validator: (v) => (v ?? '').isNotEmpty && v!.length != 4 ? 'Nhập đúng 4 số' : null,
-            ),
-            MoneyField(controller: _limit, label: 'Hạn mức'),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _statementDay,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(labelText: 'Ngày chốt sao kê'),
-                    validator: (v) {
-                      final n = int.tryParse(v ?? '');
-                      return n == null || n < 1 || n > 31 ? '1–31' : null;
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: _dueDay,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(labelText: 'Ngày thanh toán sao kê'),
-                    validator: (v) {
-                      final n = int.tryParse(v ?? '');
-                      return n == null || n < 1 || n > 31 ? '1–31' : null;
-                    },
-                  ),
-                ),
-              ],
-            ),
-            TextFormField(
-              controller: _rate,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Lãi suất (%/năm, không bắt buộc)'),
-            ),
-            MoneyField(
-              controller: _openingDebt,
-              label: 'Dư nợ hiện có khi bắt đầu theo dõi',
-              required: false,
-              helper: 'Dư nợ chưa thanh toán trước khi dùng app',
-            ),
-            if (widget.existing != null)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Đang sử dụng'),
-                value: _active,
-                onChanged: (v) => setState(() => _active = v),
+              TextFormField(
+                controller: _bank,
+                decoration: const InputDecoration(labelText: 'Ngân hàng phát hành'),
+                validator: _req,
               ),
-            MarkPicker(
-              color: _color,
-              pattern: _pattern,
-              icon: Icons.credit_card_rounded,
-              autoColor: CreditCardVisual.baseColor({'network': _network}),
-              onChanged: (c, p) => setState(() {
-                _color = c;
-                _pattern = p;
-              }),
-            ),
-            const SizedBox(height: 12),
-            const InfoNote('Giao dịch sau ngày chốt sẽ thuộc kỳ sao kê tháng tiếp theo.'),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: _busy ? null : _save,
-              child: const Padding(padding: EdgeInsets.all(12), child: Text('Lưu')),
-            ),
-          ],
+              DropdownButtonFormField<String>(
+                initialValue: _network,
+                decoration: const InputDecoration(labelText: 'Mạng lưới'),
+                items: const [
+                  DropdownMenuItem(value: 'visa', child: Text('Visa')),
+                  DropdownMenuItem(value: 'mastercard', child: Text('Mastercard')),
+                  DropdownMenuItem(value: 'jcb', child: Text('JCB')),
+                  DropdownMenuItem(value: 'amex', child: Text('Amex')),
+                  DropdownMenuItem(value: 'napas', child: Text('Napas')),
+                  DropdownMenuItem(value: 'other', child: Text('Khác')),
+                ],
+                onChanged: (v) => setState(() => _network = v!),
+              ),
+              TextFormField(
+                controller: _last4,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: '4 số cuối (không bắt buộc)',
+                  helperText: 'Không nhập số thẻ đầy đủ, CVV hoặc PIN',
+                ),
+                validator: (v) => (v ?? '').isNotEmpty && v!.length != 4 ? 'Nhập đúng 4 số' : null,
+              ),
+              MoneyField(controller: _limit, label: 'Hạn mức'),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _statementDay,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(labelText: 'Ngày chốt sao kê'),
+                      validator: (v) {
+                        final n = int.tryParse(v ?? '');
+                        return n == null || n < 1 || n > 31 ? '1–31' : null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _dueDay,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(labelText: 'Ngày thanh toán sao kê'),
+                      validator: (v) {
+                        final n = int.tryParse(v ?? '');
+                        return n == null || n < 1 || n > 31 ? '1–31' : null;
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              TextFormField(
+                controller: _rate,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Lãi suất (%/năm, không bắt buộc)'),
+              ),
+              MoneyField(
+                controller: _openingDebt,
+                label: 'Dư nợ hiện có khi bắt đầu theo dõi',
+                required: false,
+                helper: 'Dư nợ chưa thanh toán trước khi dùng app',
+              ),
+              if (widget.existing != null)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Đang sử dụng'),
+                  value: _active,
+                  onChanged: (v) => setState(() => _active = v),
+                ),
+              MarkPicker(
+                color: _color,
+                pattern: _pattern,
+                icon: Icons.credit_card_rounded,
+                autoColor: CreditCardVisual.baseColor({'network': _network}),
+                onChanged: (c, p) => setState(() {
+                  _color = c;
+                  _pattern = p;
+                }),
+              ),
+              const SizedBox(height: 12),
+              const InfoNote('Giao dịch sau ngày chốt sẽ thuộc kỳ sao kê tháng tiếp theo.'),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: _busy ? null : _save,
+                child: const Padding(padding: EdgeInsets.all(12), child: Text('Lưu')),
+              ),
+            ],
+          ),
         ),
       ),
     );

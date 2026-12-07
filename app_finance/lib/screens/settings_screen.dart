@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/responsive.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -17,100 +18,108 @@ class SettingsScreen extends StatelessWidget {
     final roles = {'owner': 'Chủ hộ', 'admin': 'Quản trị', 'member': 'Thành viên'};
     return Scaffold(
       appBar: AppBar(title: const Text('Khác')),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: Card(
-              color: cs.primaryContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    const IconBubble(Icons.home_rounded, size: 52, filled: true),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            s.family?['name'] ?? '',
-                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: cs.onPrimaryContainer),
-                          ),
-                          const SizedBox(height: 2),
-                          IconText(
-                            Icons.verified_user_rounded,
-                            roles[s.family?['role']] ?? '',
-                            color: cs.onPrimaryContainer,
-                          ),
-                        ],
+      body: ContentWidth(
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Card(
+                color: cs.primaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      const IconBubble(Icons.home_rounded, size: 52, filled: true),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              s.family?['name'] ?? '',
+                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: cs.onPrimaryContainer),
+                            ),
+                            const SizedBox(height: 2),
+                            IconText(
+                              Icons.verified_user_rounded,
+                              roles[s.family?['role']] ?? '',
+                              color: cs.onPrimaryContainer,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    IconButton.filledTonal(
-                      tooltip: 'Đổi gia đình',
-                      onPressed: s.clearFamily,
-                      icon: const Icon(Icons.swap_horiz_rounded),
-                    ),
-                  ],
+                      IconButton.filledTonal(
+                        tooltip: 'Đổi gia đình',
+                        onPressed: s.clearFamily,
+                        icon: const Icon(Icons.swap_horiz_rounded),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          _group(context, [
-            // Thành viên: chỉ xem thành viên và ngày bắt đầu tháng.
-            if (!s.isMember) ...[
-              _tile(
-                Icons.bar_chart_rounded,
-                const Color(0xFF3B82F6),
-                'Báo cáo',
-                null,
-                () => open(const ReportScreen()),
-              ),
-              _tile(
-                Icons.category_rounded,
-                const Color(0xFFF59E0B),
-                'Danh mục',
-                null,
-                () => open(const CategoriesScreen()),
-              ),
-            ],
-            _tile(Icons.group_rounded, const Color(0xFF10B981), 'Thành viên', null, () => open(const MembersScreen())),
-            _tile(
-              Icons.event_repeat_rounded,
-              const Color(0xFF8B5CF6),
-              'Ngày bắt đầu tháng tài chính',
-              'Ngày ${s.monthStartDay}',
-              s.isMember ? null : () => _editStartDay(context, s),
-            ),
-          ]),
-          if (s.family?['role'] == 'owner')
             _group(context, [
+              // Thành viên: chỉ xem thành viên và ngày bắt đầu tháng.
+              if (!s.isMember) ...[
+                _tile(
+                  Icons.bar_chart_rounded,
+                  const Color(0xFF3B82F6),
+                  'Báo cáo',
+                  null,
+                  () => open(const ReportScreen()),
+                ),
+                _tile(
+                  Icons.category_rounded,
+                  const Color(0xFFF59E0B),
+                  'Danh mục',
+                  null,
+                  () => open(const CategoriesScreen()),
+                ),
+              ],
               _tile(
-                Icons.delete_forever_rounded,
-                AppColors.expense,
-                'Xóa gia đình',
+                Icons.group_rounded,
+                const Color(0xFF10B981),
+                'Thành viên',
                 null,
-                () => _deleteFamily(context, s),
+                () => open(const MembersScreen()),
+              ),
+              _tile(
+                Icons.event_repeat_rounded,
+                const Color(0xFF8B5CF6),
+                'Ngày bắt đầu tháng tài chính',
+                'Ngày ${s.monthStartDay}',
+                s.isMember ? null : () => _editStartDay(context, s),
               ),
             ]),
-          _group(context, [
-            _tile(
-              Icons.palette_rounded,
-              cs.primary,
-              'Giao diện',
-              '${themeSeeds.firstWhere((t) => t.$2.toARGB32() == (s.themeColor ?? AppColors.seed.toARGB32()), orElse: () => themeSeeds.first).$1} · '
-                  '${const {'light': 'Sáng', 'dark': 'Tối'}[s.themeMode] ?? 'Theo máy'}',
-              () => showThemePicker(context),
-            ),
-          ]),
-          _group(context, [
-            _tile(Icons.dns_rounded, cs.outline, 'Máy chủ', s.api.baseUrl, null),
-            _tile(Icons.logout_rounded, AppColors.expense, 'Đăng xuất', null, () async {
-              if (await confirm(context, 'Đăng xuất?', 'Bạn sẽ cần đăng nhập lại.')) s.logout();
-            }),
-          ]),
-        ],
+            if (s.family?['role'] == 'owner')
+              _group(context, [
+                _tile(
+                  Icons.delete_forever_rounded,
+                  AppColors.expense,
+                  'Xóa gia đình',
+                  null,
+                  () => _deleteFamily(context, s),
+                ),
+              ]),
+            _group(context, [
+              _tile(
+                Icons.palette_rounded,
+                cs.primary,
+                'Giao diện',
+                '${themeSeeds.firstWhere((t) => t.$2.toARGB32() == (s.themeColor ?? AppColors.seed.toARGB32()), orElse: () => themeSeeds.first).$1} · '
+                    '${const {'light': 'Sáng', 'dark': 'Tối'}[s.themeMode] ?? 'Theo máy'}',
+                () => showThemePicker(context),
+              ),
+            ]),
+            _group(context, [
+              _tile(Icons.dns_rounded, cs.outline, 'Máy chủ', s.api.baseUrl, null),
+              _tile(Icons.logout_rounded, AppColors.expense, 'Đăng xuất', null, () async {
+                if (await confirm(context, 'Đăng xuất?', 'Bạn sẽ cần đăng nhập lại.')) s.logout();
+              }),
+            ]),
+          ],
+        ),
       ),
     );
   }
@@ -272,20 +281,22 @@ class CategoriesScreen extends StatelessWidget {
             ],
           ),
         ),
-        body: AsyncView(
-          watchMonth: false,
-          load: () => s.api.get(s.api.f('categories'), query: {'include_hidden': 1}),
-          builder: (context, data, reload) {
-            final all = List.from(data);
-            Widget tab(String type) => _CategoryTab(
-              key: ValueKey('$type:${all.length}'),
-              type: type,
-              items: all.where((c) => c['type'] == type).toList(),
-              onAdd: () => _add(context, type),
-              onRename: (c) => _rename(context, c),
-            );
-            return TabBarView(children: [tab('expense'), tab('income')]);
-          },
+        body: ContentWidth(
+          child: AsyncView(
+            watchMonth: false,
+            load: () => s.api.get(s.api.f('categories'), query: {'include_hidden': 1}),
+            builder: (context, data, reload) {
+              final all = List.from(data);
+              Widget tab(String type) => _CategoryTab(
+                key: ValueKey('$type:${all.length}'),
+                type: type,
+                items: all.where((c) => c['type'] == type).toList(),
+                onAdd: () => _add(context, type),
+                onRename: (c) => _rename(context, c),
+              );
+              return TabBarView(children: [tab('expense'), tab('income')]);
+            },
+          ),
         ),
       ),
     );
@@ -436,94 +447,96 @@ class MembersScreen extends StatelessWidget {
     final s = context.read<AppState>();
     return Scaffold(
       appBar: AppBar(title: const Text('Thành viên')),
-      body: AsyncView(
-        watchMonth: false,
-        load: () => s.api.get(s.api.f('')),
-        builder: (context, f, reload) {
-          final isAdmin = ['owner', 'admin'].contains(f['role']);
-          const roles = {'owner': 'Chủ hộ', 'admin': 'Quản trị', 'member': 'Thành viên'};
-          return ListView(
-            children: [
-              for (final m in List.from(f['members']))
-                ListTile(
-                  leading: CircleAvatar(
-                    child: Text((m['name'] as String).isNotEmpty ? m['name'][0].toUpperCase() : '?'),
-                  ),
-                  title: Text(m['name']),
-                  subtitle: Text('${m['email']} · ${roles[m['pivot']['role']]}'),
-                  trailing: isAdmin && m['pivot']['role'] != 'owner'
-                      ? Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            // Chủ hộ: cho thành viên xem toàn bộ gia đình hay chỉ của mình.
-                            if (f['role'] == 'owner' && m['pivot']['role'] == 'member')
-                              Tooltip(
-                                message: 'Xem toàn bộ gia đình',
-                                child: Switch(
-                                  value: m['pivot']['can_view_family'] != false && m['pivot']['can_view_family'] != 0,
-                                  onChanged: (v) => runAction(
-                                    context,
-                                    () => s.api.put(s.api.f('members/${m['id']}'), {'can_view_family': v}),
-                                    success: v
-                                        ? '${m['name']} xem được toàn bộ gia đình'
-                                        : '${m['name']} chỉ xem dữ liệu của mình',
+      body: ContentWidth(
+        child: AsyncView(
+          watchMonth: false,
+          load: () => s.api.get(s.api.f('')),
+          builder: (context, f, reload) {
+            final isAdmin = ['owner', 'admin'].contains(f['role']);
+            const roles = {'owner': 'Chủ hộ', 'admin': 'Quản trị', 'member': 'Thành viên'};
+            return ListView(
+              children: [
+                for (final m in List.from(f['members']))
+                  ListTile(
+                    leading: CircleAvatar(
+                      child: Text((m['name'] as String).isNotEmpty ? m['name'][0].toUpperCase() : '?'),
+                    ),
+                    title: Text(m['name']),
+                    subtitle: Text('${m['email']} · ${roles[m['pivot']['role']]}'),
+                    trailing: isAdmin && m['pivot']['role'] != 'owner'
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // Chủ hộ: cho thành viên xem toàn bộ gia đình hay chỉ của mình.
+                              if (f['role'] == 'owner' && m['pivot']['role'] == 'member')
+                                Tooltip(
+                                  message: 'Xem toàn bộ gia đình',
+                                  child: Switch(
+                                    value: m['pivot']['can_view_family'] != false && m['pivot']['can_view_family'] != 0,
+                                    onChanged: (v) => runAction(
+                                      context,
+                                      () => s.api.put(s.api.f('members/${m['id']}'), {'can_view_family': v}),
+                                      success: v
+                                          ? '${m['name']} xem được toàn bộ gia đình'
+                                          : '${m['name']} chỉ xem dữ liệu của mình',
+                                    ),
                                   ),
                                 ),
+                              IconButton(
+                                icon: const Icon(Icons.person_remove),
+                                onPressed: () async {
+                                  final ok = await confirm(
+                                    context,
+                                    'Xóa thành viên?',
+                                    '${m['name']} sẽ không còn truy cập dữ liệu gia đình.',
+                                  );
+                                  if (!ok) return;
+                                  if (!context.mounted) return;
+                                  await runAction(context, () => s.api.delete(s.api.f('members/${m['id']}')));
+                                },
                               ),
-                            IconButton(
-                              icon: const Icon(Icons.person_remove),
-                              onPressed: () async {
-                                final ok = await confirm(
-                                  context,
-                                  'Xóa thành viên?',
-                                  '${m['name']} sẽ không còn truy cập dữ liệu gia đình.',
-                                );
-                                if (!ok) return;
-                                if (!context.mounted) return;
-                                await runAction(context, () => s.api.delete(s.api.f('members/${m['id']}')));
-                              },
-                            ),
-                          ],
-                        )
-                      : null,
-                ),
-              if (isAdmin)
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.person_add),
-                    label: const Text('Thêm thành viên'),
-                    onPressed: () async {
-                      final ctrl = TextEditingController();
-                      final email = await showDialog<String>(
-                        context: context,
-                        builder: (c) => AppDialog(
-                          title: const Text('Thêm thành viên'),
-                          content: TextField(
-                            controller: ctrl,
-                            keyboardType: TextInputType.emailAddress,
-                            decoration: const InputDecoration(labelText: 'Email người dùng đã đăng ký'),
-                          ),
-                          actions: [
-                            FilledButton(
-                              onPressed: () => Navigator.pop(c, ctrl.text.trim()),
-                              child: const Text('Thêm'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (email == null || email.isEmpty || !context.mounted) return;
-                      await runAction(
-                        context,
-                        () => s.api.post(s.api.f('members'), {'email': email}),
-                        success: 'Đã thêm thành viên',
-                      );
-                    },
+                            ],
+                          )
+                        : null,
                   ),
-                ),
-            ],
-          );
-        },
+                if (isAdmin)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.person_add),
+                      label: const Text('Thêm thành viên'),
+                      onPressed: () async {
+                        final ctrl = TextEditingController();
+                        final email = await showDialog<String>(
+                          context: context,
+                          builder: (c) => AppDialog(
+                            title: const Text('Thêm thành viên'),
+                            content: TextField(
+                              controller: ctrl,
+                              keyboardType: TextInputType.emailAddress,
+                              decoration: const InputDecoration(labelText: 'Email người dùng đã đăng ký'),
+                            ),
+                            actions: [
+                              FilledButton(
+                                onPressed: () => Navigator.pop(c, ctrl.text.trim()),
+                                child: const Text('Thêm'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (email == null || email.isEmpty || !context.mounted) return;
+                        await runAction(
+                          context,
+                          () => s.api.post(s.api.f('members'), {'email': email}),
+                          success: 'Đã thêm thành viên',
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -562,57 +575,59 @@ class _ReportScreenState extends State<ReportScreen> {
           ),
         ),
       ),
-      body: AsyncView(
-        key: ValueKey(_yearly),
-        load: () => s.api.get(s.api.f('reports/period'), query: {'year': s.year, if (!_yearly) 'month': s.monthNo}),
-        builder: (context, r, reload) => ListView(
-          children: [
-            SectionCard(
-              title: _yearly ? 'Năm ${s.year}' : 'Tháng ${s.monthNo}/${s.year}',
-              child: Column(
-                children: [
-                  KV('Thu nhập', money(r['income']), color: const Color(0xFF2E7D32)),
-                  KV('Chi phí tiêu dùng', money(r['consumption_expense'])),
-                  KV('Chi phí tài chính (lãi, phí)', money(r['financial_expense'])),
-                  const Divider(),
-                  KV('Trả nợ gốc', money(r['loan_principal_paid'])),
-                  KV('Thanh toán thẻ tín dụng', money(r['card_payments'])),
-                  Text(
-                    'Trả nợ gốc và thanh toán thẻ là dòng tiền trả nợ, không phải chi phí.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const Divider(),
-                  KV('Dòng tiền vào', money(r['cash_flow']['inflow'])),
-                  KV('Dòng tiền ra', money(r['cash_flow']['outflow'])),
-                  KV(
-                    'Dòng tiền thuần',
-                    money(r['cash_flow']['net']),
-                    bold: true,
-                    color: moneyColor(context, toNum(r['cash_flow']['net'])),
-                  ),
-                ],
-              ),
-            ),
-            SectionCard(
-              title: 'Chi theo danh mục',
-              child: Column(
-                children: [
-                  if (List.from(r['expense_by_category']).isEmpty) const EmptyState('Không có dữ liệu.'),
-                  for (final c in List.from(r['expense_by_category'])) KV(c['name'], money(c['total'])),
-                ],
-              ),
-            ),
-            if (r['monthly'] != null)
+      body: ContentWidth(
+        child: AsyncView(
+          key: ValueKey(_yearly),
+          load: () => s.api.get(s.api.f('reports/period'), query: {'year': s.year, if (!_yearly) 'month': s.monthNo}),
+          builder: (context, r, reload) => ListView(
+            children: [
               SectionCard(
-                title: 'Theo tháng',
+                title: _yearly ? 'Năm ${s.year}' : 'Tháng ${s.monthNo}/${s.year}',
                 child: Column(
                   children: [
-                    for (final m in List.from(r['monthly']))
-                      KV('Tháng ${m['month']}', 'Thu ${moneyShort(m['income'])} · Chi ${moneyShort(m['expense'])}'),
+                    KV('Thu nhập', money(r['income']), color: const Color(0xFF2E7D32)),
+                    KV('Chi phí tiêu dùng', money(r['consumption_expense'])),
+                    KV('Chi phí tài chính (lãi, phí)', money(r['financial_expense'])),
+                    const Divider(),
+                    KV('Trả nợ gốc', money(r['loan_principal_paid'])),
+                    KV('Thanh toán thẻ tín dụng', money(r['card_payments'])),
+                    Text(
+                      'Trả nợ gốc và thanh toán thẻ là dòng tiền trả nợ, không phải chi phí.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const Divider(),
+                    KV('Dòng tiền vào', money(r['cash_flow']['inflow'])),
+                    KV('Dòng tiền ra', money(r['cash_flow']['outflow'])),
+                    KV(
+                      'Dòng tiền thuần',
+                      money(r['cash_flow']['net']),
+                      bold: true,
+                      color: moneyColor(context, toNum(r['cash_flow']['net'])),
+                    ),
                   ],
                 ),
               ),
-          ],
+              SectionCard(
+                title: 'Chi theo danh mục',
+                child: Column(
+                  children: [
+                    if (List.from(r['expense_by_category']).isEmpty) const EmptyState('Không có dữ liệu.'),
+                    for (final c in List.from(r['expense_by_category'])) KV(c['name'], money(c['total'])),
+                  ],
+                ),
+              ),
+              if (r['monthly'] != null)
+                SectionCard(
+                  title: 'Theo tháng',
+                  child: Column(
+                    children: [
+                      for (final m in List.from(r['monthly']))
+                        KV('Tháng ${m['month']}', 'Thu ${moneyShort(m['income'])} · Chi ${moneyShort(m['expense'])}'),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

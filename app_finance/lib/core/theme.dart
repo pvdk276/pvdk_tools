@@ -121,6 +121,18 @@ ThemeData buildTheme(Brightness brightness, {Color seed = AppColors.seed}) {
         (s) => IconThemeData(color: s.contains(WidgetState.selected) ? cs.onPrimaryContainer : cs.onSurfaceVariant),
       ),
     ),
+    // iPad / màn hình rộng: thanh điều hướng dọc, cùng phong cách với thanh dưới.
+    navigationRailTheme: NavigationRailThemeData(
+      elevation: 0,
+      backgroundColor: dark ? cs.surfaceContainer : Colors.white,
+      indicatorColor: cs.primaryContainer,
+      minWidth: 88,
+      minExtendedWidth: 220,
+      selectedIconTheme: IconThemeData(color: cs.onPrimaryContainer),
+      unselectedIconTheme: IconThemeData(color: cs.onSurfaceVariant),
+      selectedLabelTextStyle: base.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700, color: cs.onSurface),
+      unselectedLabelTextStyle: base.textTheme.labelMedium?.copyWith(color: cs.onSurfaceVariant),
+    ),
     tabBarTheme: TabBarThemeData(
       dividerColor: Colors.transparent,
       indicatorSize: TabBarIndicatorSize.tab,
