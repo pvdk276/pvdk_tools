@@ -198,7 +198,7 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
     case WM_GETMINMAXINFO: {
-      // Kích thước tối thiểu để layout desktop không bị vỡ.
+      // Minimum window size so the desktop layout does not break.
       HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
       double scale = FlutterDesktopGetDpiForMonitor(monitor) / 96.0;
       auto info = reinterpret_cast<MINMAXINFO*>(lparam);
