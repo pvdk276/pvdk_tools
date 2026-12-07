@@ -235,6 +235,21 @@ class PlanObligationService
                 ];
             }
         }
+        // Kế hoạch trả vay thêm (khoản lẻ của tháng): tích "Đã thanh toán" ghi khoản chi "Trả nợ vay".
+        $planItems = $family->planItems()->with('liability:id,name')->where('kind', 'loan')->whereDate('period', $key)->orderBy('id')->get();
+        foreach (app(PlanItemService::class)->presentRecords($planItems) as $p) {
+            $items[] = [
+                'plan_item_id' => $p['id'],
+                'liability_id' => $p['liability_id'],
+                'liability' => $p['liability'],
+                'name' => $p['name'],
+                'note' => $p['note'],
+                'due_date' => $start->toDateString(),
+                'amount' => (float) $p['amount'],
+                'paid' => $p['paid'],
+                'payment' => $p['record'],
+            ];
+        }
         $extra = LiabilityPayment::with('liability:id,name')->where('family_id', $family->id)->where('status', 'confirmed')
             ->whereNull('recurring_period')->whereBetween('payment_date', [$start->toDateString(), $end->toDateString()])->get()
             ->map(fn ($p) => ['name' => ($p->payment_type === 'regular' ? 'Trả nợ ' : 'Trả trước ').$p->liability?->name,

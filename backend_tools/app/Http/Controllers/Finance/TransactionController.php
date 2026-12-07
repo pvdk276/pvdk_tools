@@ -126,6 +126,16 @@ class TransactionController extends Controller
         if ($transaction->transfer_pair_id) {
             return $this->transfers->update($transaction, $data);
         }
+        // Ghi từ kế hoạch tích lũy / vay: chỉ sửa được mô tả, danh mục…, không đổi số tiền / loại / tài khoản / ngày.
+        $differs = fn (string $k) => array_key_exists($k, $data) && match ($k) {
+            'amount' => abs((float) $data[$k] - (float) $transaction->amount) > 0.001,
+            'transaction_date' => substr((string) $data[$k], 0, 10) !== $transaction->transaction_date->toDateString(),
+            default => (string) $data[$k] !== (string) $transaction->$k,
+        };
+        if ($transaction->plan_record_id
+            && collect(['kind', 'amount', 'financial_account_id', 'transaction_date', 'payment_method', 'status'])->contains($differs)) {
+            $this->notPlanRecord($transaction);
+        }
 
         return $this->service->update($transaction, collect($data)->except(['receiver_id', 'to_credit_card_id'])->all());
     }
@@ -135,6 +145,7 @@ class TransactionController extends Controller
     {
         $data = $request->validate(['amount' => 'required|numeric|gt:0|max:9999999999999999']);
         $this->notAssetIncome($transaction);
+        $this->notPlanRecord($transaction);
         if ($transaction->transfer_pair_id) {
             return $this->transfers->update($transaction, ['amount' => (float) $data['amount']]);
         }
@@ -164,6 +175,7 @@ class TransactionController extends Controller
     public function unpay(Family $family, Transaction $transaction)
     {
         $this->notTransfer($transaction);
+        $this->notPlanRecord($transaction);
 
         return $this->service->unpay($transaction);
     }
@@ -173,6 +185,7 @@ class TransactionController extends Controller
     {
         $this->notTransfer($transaction);
         $this->notAssetIncome($transaction);
+        $this->notPlanRecord($transaction);
 
         return $this->service->unconfirm($transaction);
     }
@@ -180,6 +193,7 @@ class TransactionController extends Controller
     public function cancel(Request $request, Family $family, Transaction $transaction)
     {
         $this->notAssetIncome($transaction);
+        $this->notPlanRecord($transaction);
         if ($transaction->transfer_pair_id) {
             // Hủy chuyển tiền = bỏ tích: chỉ người chuyển (người thực hiện bên chi).
             [$out] = $this->transfers->pairOf($transaction);
@@ -196,6 +210,14 @@ class TransactionController extends Controller
     {
         if ($tx->transfer_pair_id) {
             throw ValidationException::withMessages(['status' => 'Chuyển tiền: sửa hoặc hủy ở giao dịch (áp dụng cho cả hai bên).']);
+        }
+    }
+
+    /** Khoản thu/chi ghi khi tích kế hoạch tích lũy / vay: số tiền và trạng thái đi theo ô tích ở Kế hoạch. */
+    private function notPlanRecord(Transaction $tx): void
+    {
+        if ($tx->plan_record_id) {
+            throw ValidationException::withMessages(['status' => 'Khoản này ghi từ kế hoạch tích lũy / vay: bỏ tích ở Kế hoạch để hoàn tác.']);
         }
     }
 

@@ -171,6 +171,13 @@ class AssetController extends Controller
                     ->merge($asset->trades()->where('status', 'confirmed')->get());
                 $transactions = app(\App\Services\Finance\TransactionService::class);
                 foreach ($records as $r) {
+                    // Gửi / rút theo kế hoạch tích lũy thêm: hủy khoản thu/chi đã ghi, khoản kế hoạch về chưa thanh toán.
+                    if ($r instanceof AssetContribution && $r->plan_item_id) {
+                        $plan = \App\Models\Finance\PlanItem::find($r->plan_item_id);
+                        $plan?->records()->where('status', '!=', 'cancelled')->get()
+                            ->each(fn ($tx) => $transactions->cancel($tx, 'Xoá tài sản '.$asset->name));
+                        $plan?->update(['paid_at' => null]);
+                    }
                     // Khoản thu trong lịch sử từ bán / rút tiền.
                     match (true) {
                         $r instanceof AssetSale => $transactions->cancelAssetIncome('asset_sale_id', $r->id),

@@ -972,7 +972,8 @@ class RecurringExpenseService
         [$start, $end] = $family->periodRange($year, $month);
         $range = [$start->toDateString(), $end->toDateString()];
         $rows = AssetContribution::with('asset:id,name')->where('family_id', $family->id)->where('status', 'confirmed')
-            ->whereNull('recurring_expense_id')->whereBetween('contribution_date', $range)->get()
+            // Gửi / rút theo kế hoạch tích lũy lẻ hiện ở chính khoản kế hoạch.
+            ->whereNull('recurring_expense_id')->whereNull('plan_item_id')->whereBetween('contribution_date', $range)->get()
             ->map(fn ($p) => ['name' => 'Gửi thêm '.$p->asset?->name] + $this->recordView($p));
 
         return ['items' => $rows->values()->all(), 'total' => round((float) $rows->sum('amount'), 2)];
@@ -1000,8 +1001,11 @@ class RecurringExpenseService
     /**
      * Gửi thêm tiền vào tài sản tích lũy: tài khoản giảm, giá trị (và giá vốn) tài sản tăng đúng số tiền;
      * ghi một lần định giá để tích lũy các tháng tính đúng.
+     * Số âm = rút / giảm (kế hoạch tích lũy lẻ). $post = false: không ghi bút toán tài khoản
+     * (tiền đi qua khoản thu/chi gắn với kế hoạch).
      */
-    public function contribute(Asset $asset, int $accountId, float $amount, string $date, array $link = [], ?string $note = null): AssetContribution
+    public function contribute(Asset $asset, int $accountId, float $amount, string $date, array $link = [], ?string $note = null,
+        bool $post = true): AssetContribution
     {
         $account = FinancialAccount::where('family_id', $asset->family_id)->find($accountId);
         if (! $account) {
@@ -1011,13 +1015,18 @@ class RecurringExpenseService
         if ($qty <= 0 && ! $asset->isPortfolio()) {
             throw ValidationException::withMessages(['asset_id' => 'Tài sản đã bán hết, không gửi thêm được.']);
         }
+        if ($amount < 0 && ! $asset->isPortfolio() && -$amount > (float) $asset->current_value + 0.01) {
+            throw ValidationException::withMessages(['amount' => 'Số rút vượt giá trị hiện có của '.$asset->name
+                .' ('.number_format((float) $asset->current_value, 0, ',', '.').').']);
+        }
+        $label = $amount < 0 ? 'Rút ' : 'Gửi thêm ';
 
-        return DB::transaction(function () use ($asset, $account, $amount, $date, $link, $note, $qty) {
+        return DB::transaction(function () use ($asset, $account, $amount, $date, $link, $note, $qty, $post, $label) {
             if ($asset->isPortfolio()) {
-                // Tài khoản chứng khoán: tiền nạp vào mặc định vào phần tiền mặt.
+                // Tài khoản chứng khoán: tiền nạp vào mặc định vào phần tiền mặt (rút: lấy từ tiền mặt).
                 $portfolio = app(StockPortfolioService::class);
                 $portfolio->moveCash($asset, $amount);
-                $valuation = $portfolio->sync($asset, $date, 'Nạp tiền '.number_format($amount, 0, ',', '.'));
+                $valuation = $portfolio->sync($asset, $date, ($amount < 0 ? 'Rút tiền ' : 'Nạp tiền ').number_format(abs($amount), 0, ',', '.'));
             } else {
                 $per = $amount / $qty;
                 $asset->update([
@@ -1029,7 +1038,7 @@ class RecurringExpenseService
                     'quantity' => $asset->quantity,
                     'unit_price' => $asset->current_unit_price,
                     'total_value' => $asset->current_value,
-                    'note' => 'Gửi thêm '.number_format($amount, 0, ',', '.'),
+                    'note' => $label.number_format(abs($amount), 0, ',', '.'),
                 ]);
             }
             $c = AssetContribution::create($link + [
@@ -1041,7 +1050,9 @@ class RecurringExpenseService
                 'amount' => $amount,
                 'note' => $note,
             ]);
-            $this->ledger->post($account, -$amount, $date, 'asset_contribution', $c, 'Gửi tích lũy '.$asset->name);
+            if ($post) {
+                $this->ledger->post($account, -$amount, $date, 'asset_contribution', $c, 'Gửi tích lũy '.$asset->name);
+            }
 
             return $c;
         });

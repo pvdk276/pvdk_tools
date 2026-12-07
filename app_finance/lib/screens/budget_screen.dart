@@ -902,7 +902,11 @@ class _ObligationTab extends StatelessWidget {
     return AsyncView(
       load: () => s.api.get(s.api.f(_card ? 'plan/cards' : 'plan/loans'), query: {'year': s.year, 'month': s.monthNo}),
       builder: (context, data, reload) {
-        final items = List.from(data['items']);
+        final all = List.from(data['items']);
+        // Vay: kỳ theo lịch trả nợ + kế hoạch trả vay thêm (khoản lẻ của tháng, có plan_item_id).
+        final items = all.where((i) => i['plan_item_id'] == null).toList();
+        final planItems = all.where((i) => i['plan_item_id'] != null).toList();
+        final paidItems = items.where((i) => i['paid'] == true);
         final extra = data['extra'];
         final extraItems = List.from(extra['items']);
         final planned = toNum(data['planned_total']);
@@ -920,7 +924,8 @@ class _ObligationTab extends StatelessWidget {
                   ? 'Kế hoạch = kế hoạch thẻ cố định (nút +); thẻ chưa có kế hoạch thì tự tính = chi tiêu của kỳ sao kê '
                         'đến hạn trong tháng + khoản chi cố định trả bằng thẻ chưa chi. Thực tế = số sao kê (chi tiêu đã quẹt). '
                         'Chi bằng thẻ không trừ Còn lại lúc chi; tích "Đã thanh toán" thẻ mới trừ Còn lại và tài khoản.'
-                  : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ. Tích "Đã thanh toán" ghi trả kỳ vay (lãi, phí tính vào Chi). '
+                  : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ + kế hoạch trả vay thêm. '
+                        'Tích "Đã thanh toán" ghi trả kỳ vay (lãi, phí tính vào Chi); kế hoạch trả vay thêm ghi một khoản Chi. '
                         'Menu ⋮ của từng kỳ: lập kế hoạch trả trước thêm (xem lịch dự kiến trước khi áp dụng) hoặc xem lịch trả.',
             ),
             if (!_card && List.from(data['balances'] ?? []).isNotEmpty)
@@ -955,9 +960,13 @@ class _ObligationTab extends StatelessWidget {
               title: _card ? 'Thanh toán thẻ' : 'Trả vay',
               icon: _card ? Icons.credit_card_rounded : Icons.account_balance_rounded,
               color: color,
-              badge: items.isEmpty ? null : '${data['paid_count']}/${items.length}',
-              actual: items.isEmpty ? null : (_card ? actual : data['paid_total']),
-              planned: items.isEmpty ? null : planned,
+              badge: items.isEmpty ? null : '${paidItems.length}/${items.length}',
+              actual: items.isEmpty
+                  ? null
+                  : (_card ? actual : paidItems.fold<double>(0, (a, i) => a + toNum(i['payment']?['amount'] ?? i['amount']))),
+              planned: items.isEmpty
+                  ? null
+                  : (_card ? planned : items.fold<double>(0, (a, i) => a + toNum(i['amount']))),
               actions: [
                 if (_card) ...[
                   IconButton(
@@ -987,6 +996,7 @@ class _ObligationTab extends StatelessWidget {
                     ),
               children: [for (final i in items) _item(context, i)],
             ),
+            if (!_card) _LoanPlanItems(planItems, color: color),
             if (extraItems.isNotEmpty)
               PlanSection(
                 title: _card ? 'Thanh toán thẻ thêm' : 'Trả vay thêm',
@@ -1561,6 +1571,190 @@ class _ObligationTab extends StatelessWidget {
   }
 }
 
+/// Kế hoạch trả vay thêm của tháng (khoản lẻ ngoài lịch trả nợ): như các khoản khác, có ô "Đã thanh toán";
+/// tích → ghi khoản chi "Trả nợ vay" (trừ tài khoản, Còn lại), bỏ tích → hủy khoản chi đó.
+class _LoanPlanItems extends StatelessWidget {
+  const _LoanPlanItems(this.items, {required this.color});
+
+  final List items;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final paid = items.where((i) => i['paid'] == true);
+    return PlanSection(
+      title: 'Kế hoạch trả vay thêm',
+      icon: Icons.playlist_add_rounded,
+      color: color,
+      badge: items.isEmpty ? null : '${paid.length}/${items.length}',
+      actual: items.isEmpty ? null : paid.fold<double>(0, (a, i) => a + toNum(i['payment']?['amount'] ?? i['amount'])),
+      planned: items.isEmpty ? null : items.fold<double>(0, (a, i) => a + toNum(i['amount'])),
+      actions: [
+        IconButton(
+          tooltip: 'Thêm kế hoạch trả vay',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.add_rounded, size: 22),
+          onPressed: () => _edit(context, null),
+        ),
+      ],
+      empty: 'Chưa có. Bấm + để thêm khoản trả vay ngoài lịch (vd trả nợ người quen).',
+      children: [for (final i in items) _row(context, i)],
+    );
+  }
+
+  Widget _row(BuildContext context, dynamic i) {
+    final paid = i['paid'] == true;
+    final view = {...Map.from(i), 'id': i['plan_item_id'], 'record': i['payment']};
+    return InkWell(
+      onTap: () => _edit(context, i),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
+        child: Row(
+          children: [
+            PlanCheck(done: paid, onTap: () => togglePlanRecord(context, view, kind: 'loan')),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    i['name'] ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  ),
+                  const SizedBox(height: 2),
+                  planMeta(context, [
+                    if (i['liability'] != null) (i['liability']['name'], null),
+                    if ((i['note'] ?? '').toString().isNotEmpty) (i['note'], null),
+                    ...recordMeta(view),
+                  ]),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              money(i['payment']?['amount'] ?? i['amount'], symbol: false),
+              style: TextStyle(fontWeight: FontWeight.w800, color: paid ? AppColors.income : null),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Thêm / sửa / xóa kế hoạch trả vay thêm (tên, số tiền, khoản vay liên quan, ghi chú).
+  Future<void> _edit(BuildContext context, dynamic i) async {
+    final s = context.read<AppState>();
+    List loans = [];
+    try {
+      loans = List.from(await s.api.get(s.api.f('loans'))).where((l) => l['status'] != 'settled').toList();
+    } catch (_) {}
+    if (!context.mounted) return;
+    final paid = i?['paid'] == true;
+    final name = TextEditingController(text: i?['name'] ?? '');
+    final amount = TextEditingController(text: i == null ? '' : moneyInput(i['amount']));
+    final note = TextEditingController(text: i?['note'] ?? '');
+    int? loanId = i?['liability_id'];
+    if (loanId != null && !loans.any((l) => l['id'] == loanId)) {
+      loans = [...loans, if (i['liability'] != null) {'id': loanId, 'name': i['liability']['name']}];
+    }
+    final key = GlobalKey<FormState>();
+    final res = await showDialog<String>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AppDialog(
+          icon: const Icon(Icons.account_balance_rounded),
+          title: Text(i == null ? 'Thêm kế hoạch trả vay' : 'Sửa kế hoạch trả vay'),
+          content: SingleChildScrollView(
+            child: Form(
+              key: key,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextFormField(
+                    controller: name,
+                    decoration: const InputDecoration(labelText: 'Tên khoản', prefixIcon: Icon(Icons.label_rounded)),
+                    validator: (v) => (v ?? '').trim().isEmpty ? 'Nhập tên' : null,
+                  ),
+                  IgnorePointer(
+                    ignoring: paid,
+                    child: MoneyField(controller: amount, label: 'Số tiền dự kiến trả'),
+                  ),
+                  DropdownButtonFormField<int?>(
+                    initialValue: loanId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Khoản vay (không bắt buộc)',
+                      prefixIcon: Icon(Icons.account_balance_rounded),
+                    ),
+                    items: [
+                      const DropdownMenuItem<int?>(value: null, child: Text('— Không chọn —')),
+                      for (final l in loans) DropdownMenuItem<int?>(value: l['id'] as int, child: Text(l['name'])),
+                    ],
+                    onChanged: (v) => set(() => loanId = v),
+                  ),
+                  TextFormField(
+                    controller: note,
+                    decoration: const InputDecoration(labelText: 'Ghi chú', prefixIcon: Icon(Icons.notes_rounded)),
+                  ),
+                  const SizedBox(height: 8),
+                  InfoNote(
+                    paid
+                        ? 'Đã thanh toán: bỏ tích trước khi sửa số tiền.'
+                        : 'Cộng vào kế hoạch Vay và trừ Còn lại kế hoạch. Tích "Đã thanh toán" để ghi khoản chi vào Giao dịch.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            if (i != null)
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: AppColors.expense),
+                onPressed: () => Navigator.pop(c, 'delete'),
+                child: const Text('Xóa'),
+              ),
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
+            FilledButton(
+              onPressed: () => key.currentState!.validate() ? Navigator.pop(c, 'save') : null,
+              child: const Text('Lưu'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (res == null || !context.mounted) return;
+    if (res == 'delete') {
+      if (paid) {
+        final ok = await confirm(
+          context,
+          'Xóa khoản đã thanh toán?',
+          'Khoản chi đã ghi cho "${i['name']}" sẽ bị hủy, tài khoản và Còn lại được hoàn lại.',
+          ok: 'Xóa',
+        );
+        if (!ok || !context.mounted) return;
+      }
+      await runAction(context, () => s.api.delete(s.api.f('plan-items/${i['plan_item_id']}')), success: 'Đã xóa');
+      return;
+    }
+    final body = {
+      'name': name.text.trim(),
+      'amount': parseMoney(amount.text) ?? 0,
+      'liability_id': loanId,
+      'note': note.text.trim().isEmpty ? null : note.text.trim(),
+    };
+    await runAction(
+      context,
+      () => i == null
+          ? s.api.post(s.api.f('plan-items'), {...body, 'kind': 'loan', 'year': s.year, 'month': s.monthNo})
+          : s.api.put(s.api.f('plan-items/${i['plan_item_id']}'), body),
+      success: 'Đã lưu kế hoạch trả vay',
+    );
+  }
+}
+
 /// Tích lũy: phía trên là khoản cố định hàng tháng (tích ✓ ghi giao dịch thật),
 /// phía dưới là các khoản thực hiện thêm trong tháng.
 /// Tích lũy: thẻ tổng + kế hoạch tích lũy thêm (±) + gửi tích lũy cố định + gửi thêm ngoài kế hoạch.
@@ -1690,7 +1884,7 @@ class _SavingPlanItems extends StatelessWidget {
       title: 'Kế hoạch tích lũy thêm',
       icon: Icons.playlist_add_rounded,
       color: color,
-      badge: items.isEmpty ? null : '${items.length}',
+      badge: items.isEmpty ? null : '${items.where((i) => i['paid'] == true).length}/${items.length}',
       actions: [
         IconButton(
           tooltip: 'Thêm kế hoạch tích lũy',
@@ -1735,28 +1929,44 @@ class _SavingPlanItems extends StatelessWidget {
 
   Widget _row(BuildContext context, dynamic i) {
     final up = toNum(i['amount']) >= 0;
+    final paid = i['paid'] == true;
     return InkWell(
       onTap: () => _edit(context, i),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 9, 16, 9),
+        padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
         child: Row(
           children: [
-            Icon(
-              up ? Icons.trending_up_rounded : Icons.trending_down_rounded,
-              size: 20,
-              color: up ? AppColors.income : AppColors.expense,
-            ),
-            const SizedBox(width: 10),
+            // Như các khoản khác: tích "Đã thanh toán" → ghi khoản chi (gửi) / thu (rút) và đổi giá trị tài sản.
+            PlanCheck(done: paid, onTap: () => togglePlanRecord(context, i, kind: 'saving')),
+            const SizedBox(width: 6),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(i['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                  Row(
+                    children: [
+                      Icon(
+                        up ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                        size: 16,
+                        color: up ? AppColors.income : AppColors.expense,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          i['name'] ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 2),
                   planMeta(context, [
                     (up ? 'Gửi thêm' : 'Rút / giảm', null),
-                    if (i['asset'] != null) (i['asset']['name'], null),
+                    if (i['asset'] != null) (i['asset']['name'], null) else ('Chưa chọn tài sản', AppColors.warning),
                     if ((i['note'] ?? '').toString().isNotEmpty) (i['note'], null),
+                    ...recordMeta(i, income: !up),
                   ]),
                 ],
               ),
@@ -1844,9 +2054,9 @@ class _SavingPlanItems extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   InfoNote(
-                    up
-                        ? 'Tăng kế hoạch Tích lũy cuối tháng và giảm Còn lại kế hoạch.'
-                        : 'Giảm kế hoạch Tích lũy cuối tháng và tăng Còn lại kế hoạch (tiền rút về).',
+                    '${up ? 'Tăng kế hoạch Tích lũy cuối tháng và giảm Còn lại kế hoạch.' : 'Giảm kế hoạch Tích lũy cuối tháng và tăng Còn lại kế hoạch (tiền rút về).'} '
+                    'Tích "Đã thanh toán" để ghi khoản ${up ? 'chi' : 'thu'} vào Giao dịch và '
+                    '${up ? 'cộng vào' : 'trừ khỏi'} giá trị tài sản (cần chọn tài sản).',
                   ),
                 ],
               ),
@@ -1870,6 +2080,15 @@ class _SavingPlanItems extends StatelessWidget {
     );
     if (res == null || !context.mounted) return;
     if (res == 'delete') {
+      if (i['paid'] == true) {
+        final ok = await confirm(
+          context,
+          'Xóa khoản đã thanh toán?',
+          'Khoản ${up ? 'chi' : 'thu'} đã ghi và phần ${up ? 'gửi vào' : 'rút từ'} tài sản sẽ được hoàn tác.',
+          ok: 'Xóa',
+        );
+        if (!ok || !context.mounted) return;
+      }
       await runAction(context, () => s.api.delete(s.api.f('plan-items/${i['id']}')), success: 'Đã xóa');
       return;
     }
@@ -1887,6 +2106,124 @@ class _SavingPlanItems extends StatelessWidget {
       success: 'Đã lưu kế hoạch tích lũy',
     );
   }
+}
+
+/// Thông tin đã ghi của khoản kế hoạch tích lũy / vay đã tích: "Đã chi 05/01 · Vietcombank".
+List<(String, Color?)> recordMeta(dynamic i, {bool income = false}) {
+  final r = i['record'];
+  if (i['paid'] != true || r == null) return const [];
+  return [
+    (
+      '${income ? 'Đã thu' : 'Đã chi'} ${dateVn(r['transaction_date']).substring(0, 5)}'
+          '${(r['account'] ?? '').toString().isNotEmpty ? ' · ${r['account']}' : ''}',
+      AppColors.income,
+    ),
+  ];
+}
+
+/// Tích / bỏ tích khoản kế hoạch tích lũy / vay thêm:
+///  - tích: nhập số tiền, ngày, tài khoản → ghi khoản chi (gửi tích lũy, trả vay) hoặc thu (rút tích lũy)
+///    vào Giao dịch; tích lũy còn cộng / trừ giá trị tài sản;
+///  - bỏ tích: hủy khoản thu/chi đã ghi (hoàn tài khoản, Còn lại) và hoàn tác phần gửi/rút tài sản.
+Future<void> togglePlanRecord(BuildContext context, dynamic i, {required String kind}) async {
+  final s = context.read<AppState>();
+  final saving = kind == 'saving';
+  final income = saving && toNum(i['amount']) < 0; // rút tích lũy về → khoản thu
+  final what = income ? 'thu' : 'chi';
+  final id = i['id'];
+  if (i['paid'] == true) {
+    final ok = await confirm(
+      context,
+      'Bỏ đánh dấu đã thanh toán?',
+      'Khoản $what "${i['name']}" đã ghi sẽ bị hủy, tài khoản và Còn lại được hoàn lại'
+          '${saving ? '; giá trị tài sản trở lại như trước' : ''}.',
+      ok: 'Bỏ đánh dấu',
+    );
+    if (!ok || !context.mounted) return;
+    await runAction(context, () => s.api.post(s.api.f('plan-items/$id/unpay')));
+    return;
+  }
+  if (saving && i['asset_id'] == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Chọn tài sản cho khoản tích lũy này (bấm vào khoản để sửa) trước khi tích.')),
+    );
+    return;
+  }
+  List accounts = [];
+  try {
+    accounts = List.from(await s.api.get(s.api.f('accounts'))).where((a) => a['status'] != 'closed').toList();
+  } catch (_) {}
+  if (!context.mounted) return;
+  int? accountId = accounts.isNotEmpty ? accounts.first['id'] : null;
+  final amount = TextEditingController(text: moneyInput(toNum(i['amount']).abs()));
+  // Ngày mặc định: hôm nay nếu thuộc tháng đang xem, không thì ngày đầu tháng đó.
+  final (start, end) = s.periodRange;
+  final today = DateUtils.dateOnly(DateTime.now());
+  var date = today.isBefore(start) || today.isAfter(end) ? start : today;
+  final key = GlobalKey<FormState>();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AppDialog(
+        icon: Icon(saving ? Icons.diamond_rounded : Icons.account_balance_rounded),
+        title: Text('${income ? 'Đã nhận' : 'Đã thanh toán'} ${i['name']}?'),
+        content: Form(
+          key: key,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (saving)
+                  KV(income ? 'Rút từ' : 'Gửi vào', i['asset']?['name'] ?? '', icon: Icons.diamond_rounded)
+                else if (i['liability'] != null)
+                  KV('Khoản vay', i['liability']['name'] ?? '', icon: Icons.account_balance_rounded),
+                MoneyField(controller: amount, label: income ? 'Số tiền rút về' : 'Số tiền', icon: Icons.payments_rounded),
+                DateField(label: income ? 'Ngày nhận' : 'Ngày chi', value: date, onChanged: (d) => set(() => date = d)),
+                DropdownButtonFormField<int>(
+                  initialValue: accountId,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: income ? 'Nhận vào tài khoản' : 'Trả từ tài khoản',
+                    prefixIcon: const Icon(Icons.account_balance_wallet_rounded),
+                  ),
+                  items: [for (final a in accounts) DropdownMenuItem(value: a['id'] as int, child: Text(a['name']))],
+                  onChanged: (v) => set(() => accountId = v),
+                  validator: (v) => v == null ? 'Chọn tài khoản' : null,
+                ),
+                const SizedBox(height: 8),
+                InfoNote(
+                  saving
+                      ? (income
+                            ? 'Ghi khoản thu "Bán/rút tích lũy" (tài khoản tăng) và trừ giá trị tài sản.'
+                            : 'Ghi khoản chi "Gửi tích lũy" (trừ tài khoản và Còn lại) và cộng vào giá trị tài sản.')
+                      : 'Ghi khoản chi "Trả nợ vay" (trừ tài khoản và Còn lại). '
+                            'Trả gốc trước hạn có tính lại lịch trả nợ: dùng "Thêm trả trước".',
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+          FilledButton(
+            onPressed: () => key.currentState!.validate() ? Navigator.pop(c, true) : null,
+            child: Text(income ? 'Đã nhận' : 'Đã thanh toán'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  await runAction(
+    context,
+    () => s.api.post(s.api.f('plan-items/$id/pay'), {
+      'amount': parseMoney(amount.text),
+      'transaction_date': dateIso(date),
+      'financial_account_id': accountId,
+    }),
+    success: '${income ? 'Đã nhận' : 'Đã thanh toán'} ${i['name']}',
+  );
 }
 
 /// Dòng khoản thực hiện thêm ngoài kế hoạch (thẻ, vay, tích lũy).

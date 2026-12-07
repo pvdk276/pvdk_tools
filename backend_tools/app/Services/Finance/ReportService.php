@@ -500,7 +500,7 @@ class ReportService
                 $extra = PlanItem::where('family_id', $family->id)->where('kind', 'saving')
                     ->when($memberId, fn ($q) => $q->where(fn ($q) => $q->where('assignee_id', $memberId)
                         ->orWhere(fn ($q) => $q->whereNull('assignee_id')->whereIn('asset_id', $memberAssets))))
-                    ->whereDate('period', RecurringExpense::periodKey($y, $m))->orderBy('id')->get(['id', 'name', 'amount', 'asset_id']);
+                    ->whereDate('period', RecurringExpense::periodKey($y, $m))->orderBy('id')->get(['id', 'name', 'amount', 'asset_id', 'paid_at']);
                 if ($current) {
                     [$fixed, $extra] = $this->savingLeft($family, $y, $m, $fixed, $extra);
                 }
@@ -569,11 +569,15 @@ class ReportService
         });
         [$start, $end] = $family->periodRange($y, $m);
         $loose = AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
-            ->whereNull('recurring_expense_id')->whereBetween('contribution_date', [$start->toDateString(), $end->toDateString()])
+            ->whereNull('recurring_expense_id')->whereNull('plan_item_id')
+            ->whereBetween('contribution_date', [$start->toDateString(), $end->toDateString()])
             ->get()->groupBy('asset_id')->map(fn ($g) => (float) $g->sum('amount'))->all();
         $extra = $extra->map(function ($p) use (&$loose) {
             $p = clone $p;
-            if ($p->amount > 0 && $p->asset_id) {
+            if ($p->paid_at) {
+                // Đã tích "Đã thanh toán": tiền đã đi qua khoản thu/chi (đã nằm trong thực tế).
+                $p->amount = 0.0;
+            } elseif ($p->amount > 0 && $p->asset_id) {
                 $used = min((float) $p->amount, $loose[$p->asset_id] ?? 0);
                 $loose[$p->asset_id] = ($loose[$p->asset_id] ?? 0) - $used;
                 $p->amount = round((float) $p->amount - $used, 2);
@@ -828,7 +832,9 @@ class ReportService
             $ie = $this->incomeExpense($family, $start, $end);
             $expense = $ie['expense_non_card'];
             $loan = round($ie['loan_principal_paid'] + $ie['loan_costs'], 2);
+            // Gửi / rút theo kế hoạch tích lũy thêm: tiền đã tính ở khoản thu/chi tương ứng → không trừ lại.
             $saving = round((float) AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')
+                ->whereNull('plan_item_id')
                 ->whereBetween('contribution_date', [$start->toDateString(), $end->toDateString()])->sum('amount'), 2);
             $computed = round($opening + $ie['income'] - $expense - $ie['card_payments'] - $loan - $saving, 2);
             $input = $inputs[$k] ?? null;
@@ -872,7 +878,9 @@ class ReportService
         $assetIds = $this->memberAssetIds($family, $memberId);
         $cardPay = fn () => $family->creditCardPayments()->where('status', 'confirmed')->whereIn('credit_card_id', $cardIds);
         $loanPay = fn () => $family->liabilityPayments()->where('status', 'confirmed')->whereIn('liability_id', $loanIds);
-        $saving = fn () => AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')->whereIn('asset_id', $assetIds);
+        // Gửi / rút theo kế hoạch tích lũy thêm đã tính ở khoản thu/chi → không trừ lại.
+        $saving = fn () => AssetContribution::where('family_id', $family->id)->where('status', 'confirmed')->whereNull('plan_item_id')
+            ->whereIn('asset_id', $assetIds);
 
         $firstDates = array_filter([
             $txs()->min('report_date'),
@@ -1057,7 +1065,7 @@ class ReportService
         $fixed = $recurring->itemsFor($family, $y, $m, kind: 'saving')->where('assignee_id', $memberId);
         $extra = PlanItem::where('family_id', $family->id)->where('kind', 'saving')
             ->where(fn ($q) => $q->where('assignee_id', $memberId)->orWhere(fn ($q) => $q->whereNull('assignee_id')->whereIn('asset_id', $memberAssets)))
-            ->whereDate('period', RecurringExpense::periodKey($y, $m))->orderBy('id')->get(['id', 'name', 'amount', 'asset_id']);
+            ->whereDate('period', RecurringExpense::periodKey($y, $m))->orderBy('id')->get(['id', 'name', 'amount', 'asset_id', 'paid_at']);
         [$fixed, $extra] = $this->savingLeft($family, $y, $m, $fixed, $extra);
         $savingLeft = (float) $fixed->sum('amount') + (float) $extra->sum('amount');
         $unpaid = fn (array $items) => (float) collect($items)->where('paid', false)->sum(fn ($i) => (float) ($i['planned'] ?? $i['amount']));
@@ -1279,10 +1287,16 @@ class ReportService
                     'Ngày '.$i['day_of_month'], in_array($i['id'], $paidIds));
             }
             // Số gửi lẻ (không theo khoản cố định), theo tài sản; trừ dần vào kế hoạch lẻ cùng tài sản.
-            $loose = $done->reject(fn ($c) => in_array($c->recurring_expense_id, $fixedIds))
+            // Gửi / rút theo kế hoạch tích lũy thêm đã tích: tiền nằm ở khoản thu/chi → dòng đã thanh toán, không cộng lại.
+            $loose = $done->reject(fn ($c) => in_array($c->recurring_expense_id, $fixedIds) || $c->plan_item_id)
                 ->groupBy('asset_id')->map(fn ($g) => (float) $g->sum('amount'))->all();
             foreach (PlanItem::where('family_id', $family->id)->where('kind', 'saving')
                 ->whereDate('period', RecurringExpense::periodKey($year, $month))->orderBy('id')->get() as $p) {
+                if ($p->paid_at) {
+                    $rows[] = $row($p->name, null, (float) $p->amount, (float) $p->amount, 'extra', 'Đã ghi vào thu/chi', true);
+
+                    continue;
+                }
                 $used = $p->amount > 0 ? min((float) $p->amount, $loose[$p->asset_id] ?? 0) : 0;
                 if ($p->asset_id && $used > 0) {
                     $loose[$p->asset_id] -= $used;

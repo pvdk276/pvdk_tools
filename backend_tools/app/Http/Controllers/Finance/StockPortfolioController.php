@@ -40,6 +40,9 @@ class StockPortfolioController extends Controller
         if ($contribution->recurring_expense_id) {
             throw ValidationException::withMessages(['contribution' => 'Khoản nạp này từ mục tích lũy cố định: bỏ tick ở Kế hoạch để hoàn tác.']);
         }
+        if ($contribution->plan_item_id) {
+            throw ValidationException::withMessages(['contribution' => 'Khoản này từ kế hoạch tích lũy thêm: bỏ tick ở Kế hoạch để hoàn tác.']);
+        }
         $recurring->cancelContribution($contribution);
 
         return $this->detail($asset);
