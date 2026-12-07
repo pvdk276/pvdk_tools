@@ -899,8 +899,14 @@ class _ObligationTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
     final color = _card ? const Color(0xFFF59E0B) : const Color(0xFFEF4444);
+    // Lọc thành viên: thẻ do người đó tạo / khoản vay giao cho người đó.
+    final filter = context.select<AppState, int?>((s) => s.memberFilter);
     return AsyncView(
-      load: () => s.api.get(s.api.f(_card ? 'plan/cards' : 'plan/loans'), query: {'year': s.year, 'month': s.monthNo}),
+      key: ValueKey(filter),
+      load: () => s.api.get(
+        s.api.f(_card ? 'plan/cards' : 'plan/loans'),
+        query: {'year': s.year, 'month': s.monthNo, 'member_id': ?filter},
+      ),
       builder: (context, data, reload) {
         final all = List.from(data['items']);
         // Vay: kỳ theo lịch trả nợ + kế hoạch trả vay thêm (khoản lẻ của tháng, có plan_item_id).

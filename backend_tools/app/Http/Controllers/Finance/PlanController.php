@@ -76,7 +76,7 @@ class PlanController extends Controller
         return $this->presentGoal($family, (int) $data['year'], $memberId, $reports);
     }
 
-    /** Thành viên của mục tiêu (null = chung); thành viên chỉ xem của mình → luôn là chính họ. */
+    /** Thành viên đang lọc (null = cả nhà / chung); thành viên chỉ xem của mình → luôn là chính họ. */
     private function goalMember(Request $request, Family $family, $memberId): ?int
     {
         if (EnsureFamilyMember::ownOnly($request)) {
@@ -107,7 +107,7 @@ class PlanController extends Controller
     {
         $p = $this->period($request);
 
-        return $this->service->cards($family, $p['year'], $p['month']);
+        return $this->service->cards($family, $p['year'], $p['month'], $this->goalMember($request, $family, $request->query('member_id')));
     }
 
     public function payCard(Request $request, Family $family, CreditCard $creditCard)
@@ -129,7 +129,7 @@ class PlanController extends Controller
     {
         $p = $this->period($request);
 
-        return $this->service->loans($family, $p['year'], $p['month']);
+        return $this->service->loans($family, $p['year'], $p['month'], $this->goalMember($request, $family, $request->query('member_id')));
     }
 
     /** Đổi lãi suất khoản vay từ tháng đang xem (chỉ tháng này hoặc cả các tháng tới), tính lại và áp dụng lịch. */

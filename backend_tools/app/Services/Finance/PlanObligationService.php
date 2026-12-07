@@ -25,7 +25,8 @@ class PlanObligationService
 {
     public function __construct(private CreditCardService $cards, private LoanService $loans) {}
 
-    public function cards(Family $family, int $year, int $month): array
+    /** [memberId]: chỉ thẻ do thành viên đó tạo (cùng cách lọc với báo cáo theo thành viên). */
+    public function cards(Family $family, int $year, int $month, ?int $memberId = null): array
     {
         [$start, $end] = $family->periodRange($year, $month);
         $key = RecurringExpense::periodKey($year, $month);
@@ -37,7 +38,8 @@ class PlanObligationService
         $cardExpenses = collect(app(RecurringExpenseService::class)->forPeriod($family, $year, $month, 'expense')['items'])
             ->where('is_skipped', false)->where('payment_method', 'credit_card')->whereNotNull('credit_card_id')
             ->groupBy(fn ($i) => (int) $i['credit_card_id']);
-        foreach ($family->creditCards()->get() as $card) {
+        $cardList = $family->creditCards()->when($memberId, fn ($q) => $q->where('user_id', $memberId))->get();
+        foreach ($cardList as $card) {
             $plan = $fixed->get($card->id);
             $expensePlan = $cardExpenses->get($card->id);
             $fixedInfo = collect([...($plan ?? []), ...($expensePlan ?? [])])
@@ -112,6 +114,7 @@ class PlanObligationService
             }
         }
         $extra = CreditCardPayment::with('card:id,card_name')->where('family_id', $family->id)->where('status', 'confirmed')
+            ->when($memberId, fn ($q) => $q->whereIn('credit_card_id', $cardList->pluck('id')))
             ->whereNull('recurring_period')->whereBetween('payment_date', [$start->toDateString(), $end->toDateString()])->get()
             ->map(fn ($p) => ['name' => 'Thanh toán '.$p->card?->card_name, 'amount' => (float) $p->amount,
                 'transaction_date' => $p->payment_date->toDateString()]);
@@ -181,13 +184,16 @@ class PlanObligationService
         return $out;
     }
 
-    public function loans(Family $family, int $year, int $month): array
+    /** [memberId]: chỉ khoản vay giao cho thành viên đó. */
+    public function loans(Family $family, int $year, int $month, ?int $memberId = null): array
     {
         [$start, $end] = $family->periodRange($year, $month);
         $key = RecurringExpense::periodKey($year, $month);
         $items = [];
         $balances = [];
-        foreach ($family->liabilities()->whereIn('status', ['active', 'paused', 'settled'])->with('appliedVersion')->get() as $loan) {
+        $loanList = $family->liabilities()->whereIn('status', ['active', 'paused', 'settled'])
+            ->when($memberId, fn ($q) => $q->assignedTo($memberId))->with('appliedVersion')->get();
+        foreach ($loanList as $loan) {
             if (! $loan->appliedVersion) {
                 continue;
             }
@@ -251,6 +257,7 @@ class PlanObligationService
             ];
         }
         $extra = LiabilityPayment::with('liability:id,name')->where('family_id', $family->id)->where('status', 'confirmed')
+            ->when($memberId, fn ($q) => $q->whereIn('liability_id', $family->liabilities()->assignedTo($memberId)->pluck('id')))
             ->whereNull('recurring_period')->whereBetween('payment_date', [$start->toDateString(), $end->toDateString()])->get()
             ->map(fn ($p) => ['name' => ($p->payment_type === 'regular' ? 'Trả nợ ' : 'Trả trước ').$p->liability?->name,
                 'amount' => (float) $p->total_paid, 'transaction_date' => $p->payment_date->toDateString()]);
