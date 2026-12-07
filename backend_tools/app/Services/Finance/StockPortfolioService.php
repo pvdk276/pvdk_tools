@@ -164,7 +164,9 @@ class StockPortfolioService
                 'financial_account_id' => $account->id,
                 'note' => $data['note'] ?? null,
             ]);
-            $this->ledger->post($account, $amount, $date, 'asset_withdraw', $trade, 'Rút tiền từ '.$asset->name);
+            // Tiền rút về tài khoản: ghi khoản thu trong lịch sử (tài khoản tăng qua khoản thu này).
+            app(TransactionService::class)->recordAssetIncome($asset->family, $account, $amount, $date,
+                'Rút tiền từ '.$asset->name, ['asset_trade_id' => $trade->id]);
             $this->sync($asset, $date, 'Rút tiền');
 
             return $trade;
@@ -223,7 +225,8 @@ class StockPortfolioService
                 }
             }
             $this->moveCash($asset, -(float) $trade->cash_change, 'Tiền mặt không đủ để hoàn tác');
-            $this->ledger->voidFor($trade);
+            app(TransactionService::class)->cancelAssetIncome('asset_trade_id', $trade->id);
+            $this->ledger->voidFor($trade); // lần rút cũ ghi thẳng vào tài khoản
             $trade->update(['status' => 'cancelled', 'cancelled_at' => now()]);
             $this->sync($asset, now()->toDateString(), 'Hoàn tác '.$this->typeLabel($trade->type).($h ? ' '.$h->symbol : ''));
         });

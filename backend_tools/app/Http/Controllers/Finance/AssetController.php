@@ -169,7 +169,14 @@ class AssetController extends Controller
                     ->merge($asset->contributions()->where('status', 'confirmed')->get())
                     ->merge($asset->sales()->where('status', 'confirmed')->get())
                     ->merge($asset->trades()->where('status', 'confirmed')->get());
+                $transactions = app(\App\Services\Finance\TransactionService::class);
                 foreach ($records as $r) {
+                    // Khoản thu trong lịch sử từ bán / rút tiền.
+                    match (true) {
+                        $r instanceof AssetSale => $transactions->cancelAssetIncome('asset_sale_id', $r->id),
+                        $r instanceof \App\Models\Finance\AssetTrade => $transactions->cancelAssetIncome('asset_trade_id', $r->id),
+                        default => null,
+                    };
                     $ledger->voidFor($r);
                     $r->update(['status' => 'cancelled', 'cancelled_at' => now()]);
                 }

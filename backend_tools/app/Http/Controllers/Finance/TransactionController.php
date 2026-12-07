@@ -134,6 +134,7 @@ class TransactionController extends Controller
     public function changeAmount(Request $request, Family $family, Transaction $transaction)
     {
         $data = $request->validate(['amount' => 'required|numeric|gt:0|max:9999999999999999']);
+        $this->notAssetIncome($transaction);
         if ($transaction->transfer_pair_id) {
             return $this->transfers->update($transaction, ['amount' => (float) $data['amount']]);
         }
@@ -171,12 +172,14 @@ class TransactionController extends Controller
     public function unconfirm(Family $family, Transaction $transaction)
     {
         $this->notTransfer($transaction);
+        $this->notAssetIncome($transaction);
 
         return $this->service->unconfirm($transaction);
     }
 
     public function cancel(Request $request, Family $family, Transaction $transaction)
     {
+        $this->notAssetIncome($transaction);
         if ($transaction->transfer_pair_id) {
             // Hủy chuyển tiền = bỏ tích: chỉ người chuyển (người thực hiện bên chi).
             [$out] = $this->transfers->pairOf($transaction);
@@ -193,6 +196,14 @@ class TransactionController extends Controller
     {
         if ($tx->transfer_pair_id) {
             throw ValidationException::withMessages(['status' => 'Chuyển tiền: sửa hoặc hủy ở giao dịch (áp dụng cho cả hai bên).']);
+        }
+    }
+
+    /** Khoản thu từ bán tài sản / rút tiền tích lũy: số tiền và trạng thái đi theo lần bán/rút. */
+    private function notAssetIncome(Transaction $tx): void
+    {
+        if ($tx->asset_sale_id || $tx->asset_trade_id) {
+            throw ValidationException::withMessages(['status' => 'Khoản thu từ bán/rút tích lũy: hoàn tác ở tài sản tích lũy.']);
         }
     }
 

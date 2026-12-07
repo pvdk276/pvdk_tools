@@ -62,7 +62,9 @@ class AssetSaleService
             ]);
 
             if ($account) {
-                $this->ledger->post($account, $total, $date, 'asset_sale', $sale, 'Bán '.$asset->name);
+                // Tiền bán về tài khoản: ghi khoản thu trong lịch sử (tài khoản tăng qua khoản thu này).
+                app(TransactionService::class)->recordAssetIncome($asset->family, $account, $total, $date,
+                    'Bán '.$asset->name, ['asset_sale_id' => $sale->id]);
             }
 
             return $sale->fresh('account:id,name');
@@ -83,7 +85,8 @@ class AssetSaleService
                 'status' => 'holding',
                 'sold_at' => null,
             ]);
-            $this->ledger->voidFor($sale);
+            app(TransactionService::class)->cancelAssetIncome('asset_sale_id', $sale->id);
+            $this->ledger->voidFor($sale); // lần bán cũ ghi thẳng vào tài khoản
             $sale->update(['status' => 'cancelled', 'cancelled_at' => now()]);
 
             return $sale->fresh();

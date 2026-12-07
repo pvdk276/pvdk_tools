@@ -625,6 +625,94 @@ class LoanService
         });
     }
 
+    /**
+     * Xoá một bản trong lịch sử tính toán (không phải bản đang áp dụng).
+     * Không xoá được bản là "lịch gốc" của kế hoạch trả trước còn hiệu lực (cần để hủy kế hoạch đó).
+     */
+    public function deleteVersion(LoanScheduleVersion $version): void
+    {
+        if ($version->status === 'applied') {
+            throw ValidationException::withMessages(['version' => 'Không xoá được lịch đang áp dụng.']);
+        }
+        $loan = $version->liability;
+        $current = $loan->appliedVersion()->first();
+        if ($current) {
+            $planned = $current->rows()->where('prepay_principal', '>', 0)->whereNotIn('status', ['paid', 'locked'])->pluck('period_no');
+            $protected = $loan->versions()->where('version_number', '<=', $current->version_number)
+                ->whereIn('status', ['applied', 'superseded'])->get()
+                ->filter(fn (LoanScheduleVersion $v) => $planned->contains($v->input_snapshot['prepay_plan']['schedule_period_no'] ?? null))
+                ->map(fn (LoanScheduleVersion $v) => $v->input_snapshot['base_version_id'] ?? null);
+            if ($protected->contains($version->id)) {
+                throw ValidationException::withMessages(['version' => 'Đây là lịch gốc của kế hoạch trả trước đang có: hãy hủy kế hoạch đó trước.']);
+            }
+        }
+
+        DB::transaction(function () use ($version, $current) {
+            $rowIds = LiabilitySchedule::where('schedule_version_id', $version->id)->pluck('period_no', 'id');
+            // Thanh toán còn gắn kỳ của bản này → chuyển sang kỳ cùng số của lịch đang áp dụng.
+            $currentRows = $current ? LiabilitySchedule::where('schedule_version_id', $current->id)->pluck('id', 'period_no') : collect();
+            LiabilityPayment::whereIn('liability_schedule_id', $rowIds->keys())->get()
+                ->each(fn (LiabilityPayment $p) => $p->update(['liability_schedule_id' => $currentRows[$rowIds[$p->liability_schedule_id]] ?? null]));
+            LiabilityPayment::where('schedule_version_id', $version->id)->where('status', 'draft')->update(['status' => 'cancelled']);
+            LiabilityPayment::where('schedule_version_id', $version->id)->update(['schedule_version_id' => null]);
+            DB::table('liability_schedule_edits')->whereIn('liability_schedule_id', $rowIds->keys())->delete();
+            LiabilitySchedule::where('schedule_version_id', $version->id)->delete();
+            $version->delete();
+        });
+    }
+
+    /**
+     * Áp dụng lại một bản cũ vào hiện tại: giữ các kỳ đã thanh toán của lịch đang áp dụng,
+     * các kỳ sau lấy theo bản cũ. Tạo bản xem trước mới để so sánh rồi xác nhận áp dụng.
+     *
+     * @return array{version: LoanScheduleVersion, comparison: array, warnings: array}
+     */
+    public function restoreVersion(LoanScheduleVersion $version): array
+    {
+        if (! in_array($version->status, ['superseded', 'cancelled'], true)) {
+            throw ValidationException::withMessages(['version' => $version->status === 'applied'
+                ? 'Lịch này đang được áp dụng.' : 'Bản xem trước: dùng "Xác nhận áp dụng".']);
+        }
+        $loan = $version->liability;
+        $current = $loan->appliedVersion()->firstOrFail();
+        $kept = $current->rows()->get()->filter->isLocked();
+        $startNo = ($kept->max('period_no') ?? 0) + 1;
+        $restore = $version->rows()->where('period_no', '>=', $startNo)->get();
+        if ($restore->isEmpty()) {
+            throw ValidationException::withMessages(['version' => 'Bản v'.$version->version_number.' không còn kỳ nào sau kỳ đã thanh toán gần nhất.']);
+        }
+
+        $warnings = [];
+        $outstanding = $loan->outstandingPrincipal();
+        $opening = (float) $restore->first()->opening_principal;
+        if (abs($opening - $outstanding) >= 1) {
+            $warnings[] = 'Dư nợ đầu kỳ '.$restore->first()->period_no.' của bản v'.$version->version_number.' ('
+                .number_format($opening, 0, ',', '.').' đ) khác dư nợ gốc hiện tại ('.number_format($outstanding, 0, ',', '.')
+                .' đ). Lịch có thể không khớp thực tế.';
+        }
+
+        $new = DB::transaction(function () use ($loan, $version, $current, $kept, $restore) {
+            $rows = array_merge(
+                $kept->map(fn ($r) => $this->rowAttrs($r))->values()->all(),
+                $restore->map(fn ($r) => array_merge($this->rowAttrs($r), [
+                    'status' => 'unpaid', 'actual_principal' => 0, 'actual_interest' => 0, 'actual_fee' => 0, 'paid_date' => null,
+                ]))->values()->all(),
+            );
+            $snap = collect($version->input_snapshot ?? [])->except('prepay_plan')->all();
+            $new = $this->storeVersion($loan, $rows, [
+                'reason' => 'Áp dụng lại lịch v'.$version->version_number,
+                'calculation_method' => $version->calculation_method,
+                'effective_date' => now()->toDateString(),
+                'input_snapshot' => ['base_version_id' => $current->id, 'restored_from' => $version->id] + $snap,
+            ]);
+            $new->update(['is_bank_official' => $version->is_bank_official]);
+
+            return $new;
+        });
+
+        return ['version' => $new->load('rows'), 'comparison' => $this->compare($current, $new), 'warnings' => $warnings];
+    }
+
     /** Chỉnh sửa thủ công một kỳ chưa thanh toán của lịch đang áp dụng (có lưu lịch sử). */
     public function editRow(LiabilitySchedule $row, array $data): LiabilitySchedule
     {

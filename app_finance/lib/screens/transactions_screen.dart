@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -34,9 +32,6 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   String? _method;
   int? _categoryId;
   String _search = '';
-  bool _searching = false;
-  final _searchCtrl = TextEditingController();
-  Timer? _debounce;
   List _categories = [];
 
   @override
@@ -51,54 +46,165 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         .catchError((_) {});
   }
 
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _searchCtrl.dispose();
-    super.dispose();
-  }
-
-  void _onSearch(String v) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 400), () {
-      if (mounted && v.trim() != _search) setState(() => _search = v.trim());
-    });
-  }
-
   /// Danh mục theo tab đang chọn (Chi gồm cả "Chuyển tiền").
   List get _kindCategories =>
       _categories.where((c) => _kind == null || c['type'] == _kind).toList()
         ..sort((a, b) => '${a['type']}${a['name']}'.compareTo('${b['type']}${b['name']}'));
 
-  Widget _categoryButton(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final selected = _categories.cast<dynamic>().firstWhere((c) => c['id'] == _categoryId, orElse: () => null);
-    return PopupMenuButton<int>(
-      tooltip: 'Lọc theo loại',
-      icon: Icon(
-        selected != null ? categoryIcon(selected['name'], type: selected['type']) : Icons.category_rounded,
-        color: selected != null ? cs.primary : null,
-      ),
-      onSelected: (v) => setState(() => _categoryId = v == 0 ? null : v),
-      itemBuilder: (_) => [
-        const PopupMenuItem(
-          value: 0,
-          child: ListTile(leading: Icon(Icons.all_inclusive), title: Text('Tất cả loại')),
-        ),
-        for (final c in _kindCategories)
-          PopupMenuItem(
-            value: c['id'] as int,
-            child: ListTile(
-              leading: Icon(
-                categoryIcon(c['name'], type: c['type']),
-                color: c['type'] == 'income' ? AppColors.income : AppColors.expense,
+  dynamic get _category => _categories.cast<dynamic>().firstWhere((c) => c['id'] == _categoryId, orElse: () => null);
+
+  int get _filterCount =>
+      [_search.isNotEmpty, _categoryId != null, _method != null, _status != null].where((b) => b).length;
+
+  /// Popup tìm kiếm + lọc (loại, phương thức, trạng thái). Bấm "Áp dụng" mới lọc lại danh sách.
+  Future<void> _openFilter() async {
+    final searchCtrl = TextEditingController(text: _search);
+    var category = _categoryId, method = _method, status = _status;
+    final applied = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) {
+          final cs = Theme.of(c).colorScheme;
+          Widget title(String t) => Padding(
+            padding: const EdgeInsets.only(top: 16, bottom: 8),
+            child: Text(t, style: const TextStyle(fontWeight: FontWeight.w700)),
+          );
+          Widget chip(String label, bool selected, VoidCallback onTap, {IconData? icon}) => ChoiceChip(
+            avatar: icon == null ? null : Icon(icon, size: 18),
+            label: Text(label),
+            selected: selected,
+            onSelected: (_) => set(onTap),
+          );
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom),
+            child: SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.85),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Tìm kiếm & lọc', style: Theme.of(c).textTheme.titleMedium),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: searchCtrl,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: 'Tìm theo mô tả, ghi chú, danh mục…',
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: IconButton(
+                            tooltip: 'Xóa',
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: () => set(searchCtrl.clear),
+                          ),
+                        ),
+                        onSubmitted: (_) => Navigator.pop(c, true),
+                      ),
+                      title('Loại'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          chip('Tất cả', category == null, () => category = null, icon: Icons.all_inclusive),
+                          for (final cat in _kindCategories)
+                            ChoiceChip(
+                              avatar: Icon(
+                                categoryIcon(cat['name'], type: cat['type']),
+                                size: 18,
+                                color: cat['type'] == 'income' ? AppColors.income : AppColors.expense,
+                              ),
+                              label: Text(cat['name']),
+                              selected: category == cat['id'],
+                              onSelected: (_) => set(() => category = cat['id'] as int),
+                            ),
+                        ],
+                      ),
+                      title('Phương thức'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          chip('Tất cả', method == null, () => method = null, icon: Icons.all_inclusive),
+                          for (final e in paymentMethodLabels.entries)
+                            chip(e.value, method == e.key, () => method = e.key, icon: paymentMethodIcons[e.key]),
+                        ],
+                      ),
+                      title('Trạng thái'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          chip('Tất cả', status == null, () => status = null, icon: Icons.all_inclusive),
+                          chip('Đã xác nhận', status == 'confirmed', () => status = 'confirmed',
+                              icon: Icons.check_circle_rounded),
+                          chip('Nháp', status == 'draft', () => status = 'draft', icon: Icons.edit_note_rounded),
+                          chip('Đã hủy', status == 'cancelled', () => status = 'cancelled', icon: Icons.block_rounded),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => set(() {
+                                searchCtrl.clear();
+                                category = null;
+                                method = null;
+                                status = null;
+                              }),
+                              child: const Text('Xóa lọc'),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(backgroundColor: cs.primary),
+                              onPressed: () => Navigator.pop(c, true),
+                              child: const Text('Áp dụng'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              title: Text(c['name']),
-              trailing: c['id'] == _categoryId ? Icon(Icons.check_rounded, color: cs.primary) : null,
             ),
-          ),
-      ],
+          );
+        },
+      ),
     );
+    final text = searchCtrl.text.trim();
+    searchCtrl.dispose();
+    if (applied != true || !mounted) return;
+    setState(() {
+      _search = text;
+      _categoryId = category;
+      _method = method;
+      _status = status;
+    });
+  }
+
+  /// Các bộ lọc đang áp dụng: chip nhỏ, bấm ✕ để bỏ.
+  List<Widget> _activeFilters() {
+    Widget chip(String label, VoidCallback clear) => Padding(
+      padding: const EdgeInsets.only(right: 8, bottom: 6),
+      child: InputChip(
+        label: Text(label, overflow: TextOverflow.ellipsis),
+        onPressed: _openFilter,
+        onDeleted: () => setState(clear),
+      ),
+    );
+    const statusLabels = {'confirmed': 'Đã xác nhận', 'draft': 'Nháp', 'cancelled': 'Đã hủy'};
+    return [
+      if (_search.isNotEmpty) chip('"$_search"', () => _search = ''),
+      if (_category != null) chip(_category['name'], () => _categoryId = null),
+      if (_method != null) chip(paymentMethodLabels[_method] ?? _method!, () => _method = null),
+      if (_status != null) chip(statusLabels[_status] ?? _status!, () => _status = null),
+    ];
   }
 
   @override
@@ -106,85 +212,23 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final s = context.read<AppState>();
     // Lọc thành viên dùng chung với các màn khác (nút góc phải): giao dịch người đó nhập hoặc thực hiện.
     final member = context.select<AppState, int?>((s) => s.memberFilter);
-    final filtered = _status != null || _method != null;
     return Scaffold(
       appBar: AppBar(
-        title: _searching
-            ? TextField(
-                controller: _searchCtrl,
-                autofocus: true,
-                textInputAction: TextInputAction.search,
-                decoration: const InputDecoration(
-                  hintText: 'Tìm theo mô tả…',
-                  border: InputBorder.none,
-                  filled: false,
-                  isDense: true,
-                ),
-                onChanged: _onSearch,
-                onSubmitted: (v) => setState(() => _search = v.trim()),
-              )
-            : const Text('Giao dịch'),
+        title: const Text('Giao dịch'),
         actions: [
           IconButton(
-            tooltip: _searching ? 'Đóng tìm kiếm' : 'Tìm kiếm',
-            icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
-            onPressed: () => setState(() {
-              _searching = !_searching;
-              if (!_searching) {
-                _debounce?.cancel();
-                _searchCtrl.clear();
-                _search = '';
-              }
-            }),
-          ),
-          _categoryButton(context),
-          if (!_searching)
-            IconButton(
-              tooltip: 'Khoản chi có chi tiết',
-              icon: const Icon(Icons.folder_copy_rounded),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseGroupsScreen())),
+            tooltip: 'Tìm kiếm & lọc',
+            icon: Badge(
+              isLabelVisible: _filterCount > 0,
+              label: Text('$_filterCount'),
+              child: const Icon(Icons.search_rounded),
             ),
-          PopupMenuButton<String?>(
-            tooltip: 'Phương thức',
-            icon: Icon(
-              _method != null ? paymentMethodIcons[_method]! : Icons.wallet_rounded,
-              color: _method != null ? Theme.of(context).colorScheme.primary : null,
-            ),
-            onSelected: (v) => setState(() => _method = v),
-            itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: null,
-                child: ListTile(leading: Icon(Icons.all_inclusive), title: Text('Tất cả')),
-              ),
-              for (final e in paymentMethodLabels.entries)
-                PopupMenuItem(
-                  value: e.key,
-                  child: ListTile(leading: Icon(paymentMethodIcons[e.key]), title: Text(e.value)),
-                ),
-            ],
+            onPressed: _openFilter,
           ),
-          PopupMenuButton<String?>(
-            tooltip: 'Trạng thái',
-            icon: Badge(isLabelVisible: filtered, smallSize: 8, child: const Icon(Icons.tune_rounded)),
-            onSelected: (v) => setState(() => _status = v),
-            itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: null,
-                child: ListTile(leading: Icon(Icons.all_inclusive), title: Text('Tất cả')),
-              ),
-              const PopupMenuItem(
-                value: 'confirmed',
-                child: ListTile(leading: Icon(Icons.check_circle_rounded), title: Text('Đã xác nhận')),
-              ),
-              const PopupMenuItem(
-                value: 'draft',
-                child: ListTile(leading: Icon(Icons.edit_note_rounded), title: Text('Nháp')),
-              ),
-              const PopupMenuItem(
-                value: 'cancelled',
-                child: ListTile(leading: Icon(Icons.block_rounded), title: Text('Đã hủy')),
-              ),
-            ],
+          IconButton(
+            tooltip: 'Khoản chi có chi tiết',
+            icon: const Icon(Icons.folder_copy_rounded),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpenseGroupsScreen())),
           ),
           const MemberFilterButton(),
         ],
@@ -202,6 +246,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     _kindChip(null, Icons.all_inclusive_rounded, 'Tất cả'),
                     _kindChip('expense', kindIcons['expense']!, 'Chi'),
                     _kindChip('income', kindIcons['income']!, 'Thu'),
+                    ..._activeFilters(),
                   ],
                 ),
               ),
@@ -248,16 +293,18 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             items: {'expense': List.from(data[3]['items'] ?? []), 'income': List.from(data[6]['items'] ?? [])},
             groups: List.from(data[7]),
           );
+          // Tổng thu, chi, còn lại (thu − chi) nằm trên kế hoạch trong tháng.
+          final header = Column(children: [_Totals(list), plan]);
           if (list.isEmpty) {
             return ListView(
               padding: const EdgeInsets.only(bottom: 96),
               children: [
-                plan,
+                header,
                 const EmptyState('Chưa có giao dịch', icon: Icons.receipt_long_rounded),
               ],
             );
           }
-          return _GroupedList(list, header: plan);
+          return _GroupedList(list, header: header);
         },
       ),
     );
@@ -285,11 +332,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 }
 
-class _GroupedList extends StatelessWidget {
-  const _GroupedList(this.list, {this.header});
+/// Tổng thu, chi (đã thanh toán) và còn lại (thu − chi) của danh sách giao dịch đang xem.
+class _Totals extends StatelessWidget {
+  const _Totals(this.list);
 
   final List list;
-  final Widget? header;
 
   @override
   Widget build(BuildContext context) {
@@ -303,7 +350,78 @@ class _GroupedList extends StatelessWidget {
     final pending = confirmed
         .where((t) => t['kind'] == 'expense' && !isPaid(t))
         .fold<double>(0, (a, t) => a + toNum(t['amount']));
+    final left = income - expense;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Row(
+            children: [
+              Expanded(child: _sum(context, Icons.south_west_rounded, 'Thu', income, AppColors.income)),
+              const SizedBox(width: 8),
+              Expanded(child: _sum(context, Icons.north_east_rounded, 'Chi', expense, AppColors.expense)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _sum(
+                  context,
+                  Icons.account_balance_wallet_rounded,
+                  'Còn lại',
+                  left,
+                  left < 0 ? AppColors.expense : Theme.of(context).colorScheme.primary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (pending > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: IconText(
+              Icons.pending_actions_rounded,
+              'Đã nhập, chưa thanh toán: ${money(pending)} — tích ô vuông để tính vào thực tế',
+              color: AppColors.warning,
+            ),
+          ),
+      ],
+    );
+  }
 
+  Widget _sum(BuildContext context, IconData icon, String label, double v, Color color) => Card(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 4),
+              Text(label, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              money(v),
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: color),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _GroupedList extends StatelessWidget {
+  const _GroupedList(this.list, {this.header});
+
+  final List list;
+  final Widget? header;
+
+  @override
+  Widget build(BuildContext context) {
     // Nhóm theo ngày; các chi tiết của cùng một "khoản chi có chi tiết" gộp thành 1 dòng
     // (đặt ở ngày gần nhất của khoản đó).
     final groups = <String, List>{};
@@ -333,25 +451,6 @@ class _GroupedList extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 96),
       children: [
         ?header,
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Row(
-            children: [
-              Expanded(child: _sum(context, Icons.south_west_rounded, income, AppColors.income)),
-              const SizedBox(width: 10),
-              Expanded(child: _sum(context, Icons.north_east_rounded, expense, AppColors.expense)),
-            ],
-          ),
-        ),
-        if (pending > 0)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-            child: IconText(
-              Icons.pending_actions_rounded,
-              'Đã nhập, chưa thanh toán: ${money(pending)} — tích ô vuông để tính vào thực tế',
-              color: AppColors.warning,
-            ),
-          ),
         for (final e in groups.entries) ...[
           GroupHeader(
             _dayLabel(e.key),
@@ -377,28 +476,6 @@ class _GroupedList extends StatelessWidget {
       ],
     );
   }
-
-  Widget _sum(BuildContext context, IconData icon, double v, Color color) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Row(
-        children: [
-          IconBubble(icon, color: color, size: 32),
-          const SizedBox(width: 10),
-          Expanded(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                money(v),
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: color),
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 
   String _daySum(List items) {
     var net = 0.0;
@@ -1092,6 +1169,14 @@ class TransactionDetailScreen extends StatelessWidget {
                     'Sửa hoặc hủy sẽ áp dụng cho cả hai.',
                   ),
                 ),
+              if (tx['asset_sale_id'] != null || tx['asset_trade_id'] != null)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: InfoNote(
+                    'Khoản thu từ bán/rút tích lũy: số tiền và tài khoản đi theo lần bán/rút. '
+                    'Muốn hủy, hãy hoàn tác lần bán/rút ở mục tài sản tích lũy.',
+                  ),
+                ),
               if (periodNote(tx) != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1131,27 +1216,29 @@ class TransactionDetailScreen extends StatelessWidget {
                           reload();
                         },
                       ),
-                      const SizedBox(width: 8),
-                      IconButton.filledTonal(
-                        tooltip: 'Hủy giao dịch',
-                        style: IconButton.styleFrom(foregroundColor: AppColors.expense),
-                        icon: const Icon(Icons.block_rounded),
-                        onPressed: () async {
-                          final ok = await confirm(
-                            context,
-                            'Hủy giao dịch?',
-                            'Đảo lại số dư/dư nợ. Lịch sử vẫn được giữ.',
-                            ok: 'Hủy giao dịch',
-                          );
-                          if (!ok || !context.mounted) return;
-                          await runAction(
-                            context,
-                            () => s.api.post(s.api.f('transactions/$id/cancel')),
-                            success: 'Đã hủy',
-                          );
-                          reload();
-                        },
-                      ),
+                      if (tx['asset_sale_id'] == null && tx['asset_trade_id'] == null) ...[
+                        const SizedBox(width: 8),
+                        IconButton.filledTonal(
+                          tooltip: 'Hủy giao dịch',
+                          style: IconButton.styleFrom(foregroundColor: AppColors.expense),
+                          icon: const Icon(Icons.block_rounded),
+                          onPressed: () async {
+                            final ok = await confirm(
+                              context,
+                              'Hủy giao dịch?',
+                              'Đảo lại số dư/dư nợ. Lịch sử vẫn được giữ.',
+                              ok: 'Hủy giao dịch',
+                            );
+                            if (!ok || !context.mounted) return;
+                            await runAction(
+                              context,
+                              () => s.api.post(s.api.f('transactions/$id/cancel')),
+                              success: 'Đã hủy',
+                            );
+                            reload();
+                          },
+                        ),
+                      ],
                     ],
                   ],
                 ),

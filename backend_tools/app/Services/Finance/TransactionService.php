@@ -74,6 +74,37 @@ class TransactionService
             ->firstOrCreate(['type' => $type, 'name' => self::TRANSFER_CATEGORY], ['icon' => 'swap_horiz', 'sort_order' => 900])->id;
     }
 
+    /** Danh mục thu cho tiền bán tài sản / rút tiền từ tích lũy về tài khoản. */
+    public const ASSET_INCOME_CATEGORY = 'Bán/rút tích lũy';
+
+    /**
+     * Tiền bán tài sản / rút từ tích lũy về tài khoản: ghi một khoản thu (đã nhận) trong lịch sử,
+     * gắn với lần bán/rút ($link: ['asset_sale_id' => …] hoặc ['asset_trade_id' => …]). Tài khoản tăng qua khoản thu này.
+     */
+    public function recordAssetIncome(Family $family, FinancialAccount $account, float $amount, string $date, string $description, array $link): Transaction
+    {
+        $categoryId = $family->categories()->firstOrCreate(
+            ['type' => 'income', 'name' => self::ASSET_INCOME_CATEGORY], ['icon' => 'savings', 'sort_order' => 910],
+        )->id;
+        [$tx] = $this->create($family, $link + [
+            'kind' => 'income',
+            'category_id' => $categoryId,
+            'financial_account_id' => $account->id,
+            'transaction_date' => $date,
+            'amount' => round($amount, 2),
+            'description' => $description,
+        ]);
+
+        return $tx;
+    }
+
+    /** Hoàn tác bán/rút: hủy khoản thu gắn với lần bán/rút đó (đảo bút toán tài khoản). */
+    public function cancelAssetIncome(string $column, int $sourceId): void
+    {
+        Transaction::where($column, $sourceId)->where('status', '!=', 'cancelled')->get()
+            ->each(fn (Transaction $tx) => $this->cancel($tx, 'Hoàn tác bán/rút tích lũy'));
+    }
+
     /** Tích "Đã thanh toán" cho khoản chi: tính là thực tế đã chi. */
     public function pay(Transaction $tx, bool $deductAccount = true, bool $deductRemaining = true): Transaction
     {

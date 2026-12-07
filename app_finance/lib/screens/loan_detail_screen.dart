@@ -1073,6 +1073,46 @@ class LoanPreviewScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+              // Bản cũ (đã thay thế / đã hủy): áp dụng lại vào hiện tại hoặc xoá khỏi lịch sử.
+              if (!isPreview && v['status'] != 'applied' && !context.read<AppState>().isMember)
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(foregroundColor: AppColors.expense),
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          label: const Text('Xoá bản này'),
+                          onPressed: () async {
+                            if (await deleteLoanVersion(context, loanId, v) && context.mounted) Navigator.pop(context);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton.icon(
+                          icon: const Icon(Icons.restore_rounded),
+                          label: const Text('Áp dụng bản này'),
+                          onPressed: () async {
+                            final r = await runAction(
+                              context,
+                              () => s.api.post(s.api.f('loans/$loanId/versions/$versionId/restore')),
+                            );
+                            if (r == null || !context.mounted) return;
+                            // Bản xem trước mới: giữ các kỳ đã thanh toán, các kỳ sau theo bản này → so sánh rồi xác nhận.
+                            Navigator.pushReplacement(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => LoanPreviewScreen(loanId: loanId, versionId: r['version']['id'], result: r),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
             ],
           );
         },
@@ -1151,6 +1191,23 @@ class LoanPreviewScreen extends StatelessWidget {
   }
 }
 
+/// Xoá một bản trong lịch sử tính toán (không phải bản đang áp dụng). Trả về true nếu đã xoá.
+Future<bool> deleteLoanVersion(BuildContext context, int loanId, dynamic v) async {
+  final ok = await confirm(
+    context,
+    'Xoá bản v${v['version_number']}?',
+    'Bản này bị xoá khỏi lịch sử tính toán. Lịch đang áp dụng không thay đổi.',
+    ok: 'Xoá',
+  );
+  if (!ok || !context.mounted) return false;
+  final s = context.read<AppState>();
+  final r = await runAction(context, () async {
+    await s.api.delete(s.api.f('loans/$loanId/versions/${v['id']}'));
+    return true;
+  }, success: 'Đã xoá');
+  return r == true;
+}
+
 class LoanVersionsScreen extends StatelessWidget {
   const LoanVersionsScreen({super.key, required this.loanId});
 
@@ -1182,12 +1239,24 @@ class LoanVersionsScreen extends StatelessWidget {
                   '${v['creator'] != null ? ' · ${v['creator']['name']}' : ''}',
                 ),
                 isThreeLine: true,
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => LoanPreviewScreen(loanId: loanId, versionId: v['id']),
-                  ),
-                ),
+                trailing: v['status'] == 'applied' || s.isMember
+                    ? null
+                    : IconButton(
+                        tooltip: 'Xoá bản này',
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        onPressed: () async {
+                          if (await deleteLoanVersion(context, loanId, v)) reload();
+                        },
+                      ),
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => LoanPreviewScreen(loanId: loanId, versionId: v['id']),
+                    ),
+                  );
+                  reload();
+                },
               ),
           ],
         ),

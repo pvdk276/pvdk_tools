@@ -247,6 +247,23 @@ class LoanController extends Controller
         return $this->service->cancelVersion($version);
     }
 
+    /** Xoá một bản trong lịch sử tính toán (không phải bản đang áp dụng). */
+    public function destroyVersion(Family $family, Liability $liability, LoanScheduleVersion $version)
+    {
+        abort_unless((int) $version->liability_id === (int) $liability->id, 404);
+        $this->service->deleteVersion($version);
+
+        return response()->noContent();
+    }
+
+    /** Áp dụng lại một bản cũ vào hiện tại: tạo bản xem trước mới (giữ các kỳ đã thanh toán). */
+    public function restoreVersion(Family $family, Liability $liability, LoanScheduleVersion $version)
+    {
+        abort_unless((int) $version->liability_id === (int) $liability->id, 404);
+
+        return response()->json($this->service->restoreVersion($version), 201);
+    }
+
     public function updateSchedule(Request $request, Family $family, Liability $liability, LiabilitySchedule $schedule)
     {
         return $this->service->editRow($schedule, $request->validate([

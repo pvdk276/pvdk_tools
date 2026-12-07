@@ -33,7 +33,8 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
   /// Thẻ mục tiêu + ghi chú năm ở đầu mỗi năm (chiều cao cố định để tính vị trí cuộn).
   static const _goalH = 168.0;
   static const _yearH = _headerH + _goalH + 12 * _itemH;
-  static const _futureYears = 3;
+  /// Mặc định hiện năm nay + 4 năm tới; năm trước (có dữ liệu) mở thêm bằng nút "Năm trước".
+  static const _futureYears = 4;
 
   late final TabController _tab = TabController(length: 2, vsync: this)..addListener(_onTab);
   final Map<int, Map> _data = {};
@@ -44,6 +45,9 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
   final ValueNotifier<int> _visibleYear = ValueNotifier(DateTime.now().year);
   ScrollController? _scroll;
   List<int> _years = [];
+
+  /// Năm có dữ liệu sớm nhất (để mở thêm năm trước).
+  int? _firstYear;
   DateTime? _current;
   Object? _error;
   int? _revision;
@@ -95,13 +99,14 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
       final cy = cur['year'] as int;
       final cm = cur['month'] as int;
       final firstYear = (d['first_year'] as int?) ?? cy;
-      final years = [for (var y = firstYear < cy ? firstYear : cy; y <= cy + _futureYears; y++) y];
+      final years = [for (var y = cy; y <= cy + _futureYears; y++) y];
       _data[p.year] = d;
       _visibleYear.value = cy;
       _scroll = ScrollController(initialScrollOffset: _offsetOf(years, cy, cm))..addListener(_onScroll);
       setState(() {
         _current = DateTime(cy, cm);
         _years = years;
+        _firstYear = firstYear;
       });
     } catch (e) {
       if (mounted) setState(() => _error = e);
@@ -180,6 +185,17 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
 
   void _addYear() => setState(() => _years = [..._years, _years.last + 1]);
 
+  /// Mở thêm năm trước ở đầu danh sách; giữ nguyên vị trí đang xem.
+  void _addPastYear() {
+    final c = _scroll;
+    setState(() => _years = [_years.first - 1, ..._years]);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (c != null && c.hasClients) c.jumpTo(c.offset + _yearH);
+    });
+  }
+
+  bool get _hasPastYear => _firstYear != null && _years.isNotEmpty && _firstYear! < _years.first;
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -240,6 +256,17 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                     children: [
+                      if (_hasPastYear)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ActionChip(
+                            avatar: const Icon(Icons.history_rounded, size: 18),
+                            label: Text('${_years.first - 1}'),
+                            tooltip: 'Xem năm trước',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _addPastYear,
+                          ),
+                        ),
                       for (final y in _years)
                         Padding(
                           padding: const EdgeInsets.only(right: 8),

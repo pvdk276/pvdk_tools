@@ -178,6 +178,8 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::get('loans/{liability}/versions/{version}', [LoanController::class, 'showVersion']);
         Route::post('loans/{liability}/versions/{version}/apply', [LoanController::class, 'applyVersion']);
         Route::post('loans/{liability}/versions/{version}/cancel', [LoanController::class, 'cancelVersion']);
+        Route::post('loans/{liability}/versions/{version}/restore', [LoanController::class, 'restoreVersion']);
+        Route::delete('loans/{liability}/versions/{version}', [LoanController::class, 'destroyVersion']);
         Route::put('loans/{liability}/schedules/{schedule}', [LoanController::class, 'updateSchedule']);
     });
 });

@@ -83,9 +83,9 @@ class AppState extends ChangeNotifier {
   bool _memberFilterSet = false;
 
   /// Bộ lọc thành viên dùng chung (Tổng quan, Kế hoạch, Ví & Nợ): null = cả nhà.
-  /// Chưa chọn: thành viên mặc định xem của mình, chủ hộ/quản trị xem cả nhà.
+  /// Chưa chọn: mặc định xem của mình (cả chủ hộ/quản trị); chọn "Cả nhà" để xem toàn bộ.
   /// Thành viên bị chủ hộ giới hạn chỉ xem dữ liệu của mình → bộ lọc luôn là chính mình.
-  int? get memberFilter => !canViewFamily ? myId : (_memberFilterSet ? _memberFilter : (isMember ? myId : null));
+  int? get memberFilter => !canViewFamily ? myId : (_memberFilterSet ? _memberFilter : myId);
 
   /// Chủ hộ / quản trị luôn xem toàn bộ; thành viên tùy cài đặt của chủ hộ.
   bool get canViewFamily => !isMember || family?['can_view_family'] != false;
