@@ -517,9 +517,16 @@ class StockPortfolioView extends StatelessWidget {
                     validator: (v) => v == null ? 'Chọn tài khoản' : null,
                     onChanged: (v) => set(() => accountId = v),
                   ),
-                  MoneyField(controller: amount, label: 'Số tiền'),
+                  MoneyField(
+                    controller: amount,
+                    label: 'Số tiền',
+                    // Rút: bấm để rút hết tiền mặt hiện có.
+                    quick: [
+                      if (!deposit && toNum(a['cash_balance']) > 0)
+                        QuickAmount('Tiền mặt hiện có', toNum(a['cash_balance']).toDouble()),
+                    ],
+                  ),
                   DateField(label: 'Ngày', value: date, onChanged: (d) => set(() => date = d)),
-                  if (!deposit) KV('Tiền mặt hiện có', money(a['cash_balance'])),
                   TextField(
                     controller: note,
                     decoration: const InputDecoration(labelText: 'Ghi chú'),

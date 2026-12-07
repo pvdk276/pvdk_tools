@@ -540,7 +540,11 @@ class MoneyField extends StatelessWidget {
     this.icon,
     this.decimal = false,
     this.validate,
+    this.quick = const [],
   });
+
+  /// Nút điền nhanh dưới ô (vd số tiền hiện có): bấm để đưa số đó vào ô.
+  final List<QuickAmount> quick;
 
   /// Kiểm tra thêm (sau kiểm tra bắt buộc / > 0): trả thông báo lỗi hoặc null.
   final String? Function(double? value)? validate;
@@ -557,6 +561,32 @@ class MoneyField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final field = _field();
+    if (quick.isEmpty) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        field,
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final q in quick)
+                QuickAmountButton(
+                  q,
+                  onTap: () => controller.text = decimal ? numberInput(q.value) : moneyInput(q.value),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _field() {
     return TextFormField(
       controller: controller,
       keyboardType: decimal ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.number,
@@ -574,6 +604,54 @@ class MoneyField extends StatelessWidget {
         if (n == 0 && !allowZero && required) return 'Phải lớn hơn 0';
         return validate?.call(n);
       },
+    );
+  }
+}
+
+/// Một số tiền điền nhanh: nhãn ngắn (vd "Số dư ví") + giá trị.
+class QuickAmount {
+  const QuickAmount(this.label, this.value, {this.icon = Icons.account_balance_wallet_rounded});
+
+  final String label;
+  final double value;
+  final IconData icon;
+}
+
+/// Nút viên thuốc hiện "nhãn · số tiền"; bấm để điền số đó vào ô số tiền.
+class QuickAmountButton extends StatelessWidget {
+  const QuickAmountButton(this.amount, {super.key, required this.onTap, this.color});
+
+  final QuickAmount amount;
+  final VoidCallback? onTap;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? Theme.of(context).colorScheme.primary;
+    return Tooltip(
+      message: '${amount.label}: ${money(amount.value)} — bấm để điền vào ô',
+      child: Material(
+        color: c.withValues(alpha: .1),
+        shape: const StadiumBorder(),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(amount.icon, size: 16, color: c),
+                const SizedBox(width: 5),
+                Text(
+                  '${amount.label} ${moneyShort(amount.value)}',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: c),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

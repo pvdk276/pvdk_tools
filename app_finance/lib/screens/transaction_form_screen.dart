@@ -66,6 +66,12 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   int? _toCardId;
   int? _cardId;
   bool _recurring = false;
+
+  /// Khoản chi mới: mặc định "Đã thanh toán" (trừ số dư tài khoản và Còn lại thực tế ngay khi lưu).
+  bool _paid = true;
+
+  /// Còn lại thực tế của tháng tài chính mà giao dịch được tính vào (null = chưa tải / không xem được).
+  double? _remainingActual;
   int? _groupId;
   List _groups = [];
 
@@ -251,6 +257,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     if (period == _parentsPeriod) return;
     _parentsPeriod = period;
     final api = context.read<AppState>().api;
+    _loadRemaining(period);
     try {
       final q = {'year': period.year, 'month': period.month};
       final r = await Future.wait([
@@ -284,6 +291,40 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _parentsPeriod = null;
       if (mounted) showError(context, e);
     }
+  }
+
+  /// Còn lại thực tế của tháng tài chính [period] (cho nút điền nhanh ở ô số tiền).
+  Future<void> _loadRemaining(DateTime period) async {
+    final api = context.read<AppState>().api;
+    try {
+      final r = await api.get(api.f('remaining/plan'), query: {'year': period.year, 'month': period.month});
+      if (!mounted || period != _parentsPeriod) return;
+      final actual = (r as Map)['actual'];
+      setState(() => _remainingActual = actual is Map && actual['actual'] != null ? toNum(actual['actual']) : null);
+    } catch (_) {
+      // Không xem được Còn lại (vd quyền hạn chế): chỉ ẩn nút, không báo lỗi.
+      if (mounted) setState(() => _remainingActual = null);
+    }
+  }
+
+  /// Hiện ô "Đã thanh toán": khoản chi mới, không phải chi bằng thẻ (thẻ tự đã thanh toán).
+  bool get _showPaid => !_isEdit && _kind == 'expense' && _method != 'credit_card';
+
+  /// Số dư tài khoản nguồn đang chọn (chi / chuyển: tài khoản trả; thu: tài khoản nhận).
+  dynamic get _sourceAccount {
+    if (_kind == 'expense' && (_method == 'credit_card' || _method == 'other')) return null;
+    return _accounts.cast<dynamic>().firstWhere((a) => a['id'] == _accountId, orElse: () => null);
+  }
+
+  /// Nút điền nhanh cạnh phép tính: số dư tài khoản đang chọn, Còn lại thực tế của tháng.
+  List<QuickAmount> get _quickAmounts {
+    final acc = _sourceAccount;
+    final bal = acc == null ? 0.0 : toNum(acc['current_balance']).toDouble();
+    final rem = _remainingActual ?? 0;
+    return [
+      if (bal > 0) QuickAmount('Số dư', bal),
+      if (rem > 0) QuickAmount('Còn lại', rem, icon: Icons.savings_rounded),
+    ];
   }
 
   /// Gọi sau khi đổi ngày / cách trả / thẻ / loại: tải lại mục cha nếu tháng tính thay đổi.
@@ -348,6 +389,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       if (_kind == 'transfer') 'receiver_id': _receiverId ?? _performerId,
       if (card) 'credit_card_id': _cardId,
       if (!_isEdit) 'status': 'confirmed',
+      if (_showPaid) 'paid': _paid,
       if (_kind == 'expense') 'expense_group_id': _groupId,
       if (_performerId != null) 'performed_by': _performerId,
       if (!_isEdit && (_kind == 'expense' || _kind == 'income') && _recurring) 'make_recurring': true,
@@ -468,6 +510,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                                   _periodChanged();
                                 },
                               ),
+                              if (_showPaid) _paidSwitch(),
                             ],
                           ),
                         ),
@@ -769,6 +812,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
             : expense && _method == 'credit_card'
             ? 'Chi bằng thẻ: tự động đã thanh toán. ${_nextPeriod ? 'Sau ngày chốt sao kê → tính vào' : 'Tính vào'} '
                   'khoản cha tháng ${mm(period)}'
+            : expense && _showPaid && _paid
+            ? 'Đã thanh toán: tính vào thực tế khoản cha tháng ${mm(period)}'
             : 'Chỉ ghi nhận số thực tế; tích "${expense ? 'Đã thanh toán' : 'Đã nhận'}" để xác nhận',
         prefixIcon: Icon(Icons.account_tree_rounded, color: cs.primary),
       ),
@@ -884,6 +929,28 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     );
   }
 
+  /// "Đã thanh toán" (mặc định bật): lưu xong là trừ số dư tài khoản và Còn lại thực tế.
+  Widget _paidSwitch() {
+    final cs = Theme.of(context).colorScheme;
+    final account = _method != 'other';
+    return SwitchListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      secondary: Icon(
+        _paid ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+        color: _paid ? AppColors.income : cs.outline,
+      ),
+      title: const Text('Đã thanh toán', style: TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text(
+        _paid
+            ? (account ? 'Trừ số dư tài khoản và Còn lại thực tế khi lưu' : 'Trừ Còn lại thực tế khi lưu')
+            : 'Chỉ ghi nhận, tích "Đã thanh toán" sau',
+      ),
+      value: _paid,
+      onChanged: (v) => setState(() => _paid = v),
+    );
+  }
+
   Widget _section(List<Widget> children) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
     child: Card(
@@ -941,19 +1008,36 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               builder: (context, value, _) {
                 final calc = hasCalcOperator(value.text);
                 final result = calc ? evalMoney(value.text) : null;
-                return Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                final quick = calc ? const <QuickAmount>[] : _quickAmounts;
+                return Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: 6,
                   children: [
                     for (final op in const ['+', '−', '×', '÷'])
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 3),
                         child: _OpButton(op, color: _color, onTap: () => _insertOp(op)),
                       ),
+                    // Điền nhanh số dư tài khoản / Còn lại thực tế (ẩn khi đang nhập phép tính).
+                    for (final q in quick)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: QuickAmountButton(
+                          q,
+                          color: _color,
+                          onTap: () {
+                            _amount.text = moneyInput(q.value);
+                            _amountFocus.unfocus();
+                          },
+                        ),
+                      ),
                     if (calc) ...[
                       const SizedBox(width: 6),
                       _OpButton('=', color: _color, filled: true, onTap: _calcAmount),
                       const SizedBox(width: 8),
-                      Flexible(
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 200),
                         child: Text(
                           result == null ? '…' : money(result),
                           maxLines: 1,

@@ -1812,10 +1812,18 @@ class _SavingPlanItems extends StatelessWidget {
                     decoration: const InputDecoration(labelText: 'Tên khoản', prefixIcon: Icon(Icons.label_rounded)),
                     validator: (v) => (v ?? '').trim().isEmpty ? 'Nhập tên' : null,
                   ),
-                  MoneyField(
-                    controller: amount,
-                    label: up ? 'Số tiền gửi thêm' : 'Số tiền rút / giảm',
-                    allowZero: true,
+                  Builder(
+                    builder: (_) {
+                      // Rút / giảm có chọn tài sản: bấm để điền giá trị hiện có của tài sản.
+                      final asset = assets.cast<dynamic>().firstWhere((x) => x['id'] == assetId, orElse: () => null);
+                      final have = asset == null ? 0.0 : toNum(asset['current_value']).toDouble();
+                      return MoneyField(
+                        controller: amount,
+                        label: up ? 'Số tiền gửi thêm' : 'Số tiền rút / giảm',
+                        allowZero: true,
+                        quick: [if (!up && have > 0) QuickAmount('Hiện có', have, icon: Icons.diamond_rounded)],
+                      );
+                    },
                   ),
                   DropdownButtonFormField<int?>(
                     initialValue: assetId,
