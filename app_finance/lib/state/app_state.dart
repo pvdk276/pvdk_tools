@@ -27,6 +27,14 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Trợ lý AI tự hiện gợi ý theo màn hình (lưu trên máy).
+  bool get aiSuggest => _prefs.getBool('ai_suggest') ?? true;
+
+  Future<void> setAiSuggest(bool v) async {
+    await _prefs.setBool('ai_suggest', v);
+    notifyListeners();
+  }
+
   Map<String, dynamic>? user;
   Map<String, dynamic>? family;
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);

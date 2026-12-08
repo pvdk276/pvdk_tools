@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
+import '../widgets/ai_assistant.dart';
 import '../widgets/responsive.dart';
 import 'budget_screen.dart';
 import 'dashboard_screen.dart';
@@ -72,6 +73,8 @@ class _HomeShellState extends State<HomeShell> {
     ];
     final destinations = [_dashboard, _transactions, if (!ownOnly) _plan, _wallets, _more];
     final index = _index.clamp(0, pages.length - 1);
+    // Màn hình hiện tại cho trợ lý AI (gợi ý theo tab đang mở).
+    AiScreen.base = ['dashboard', 'transactions', if (!ownOnly) 'plan', 'wallets', 'settings'][index];
     // Tab ẩn: tắt TickerMode để AsyncView trong đó hoãn tải lại tới khi tab được mở.
     final body = IndexedStack(
       index: index,

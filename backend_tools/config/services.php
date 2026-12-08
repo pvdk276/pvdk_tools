@@ -28,6 +28,18 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    // Trợ lý AI (Ollama chạy cùng máy chủ hoặc máy trong mạng).
+    'ollama' => [
+        'url' => env('OLLAMA_URL', 'http://127.0.0.1:11434'),
+        'model' => env('OLLAMA_MODEL', 'gemma4:e4b'),
+        // Model đọc ảnh hóa đơn (phải hỗ trợ vision).
+        'vision_model' => env('OLLAMA_VISION_MODEL', env('OLLAMA_MODEL', 'gemma4:e4b')),
+        'timeout' => (int) env('OLLAMA_TIMEOUT', 120),
+        // false = tắt chế độ suy nghĩ (trả lời nhanh); để trống nếu model không hỗ trợ "think".
+        'think' => env('OLLAMA_THINK', false),
+        'keep_alive' => env('OLLAMA_KEEP_ALIVE', '30m'),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

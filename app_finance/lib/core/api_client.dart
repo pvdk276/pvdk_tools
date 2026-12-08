@@ -46,8 +46,9 @@ class ApiClient {
   Future<dynamic> get(String path, {Map<String, dynamic>? query}) =>
       _send(() => http.get(_uri(path, query), headers: _headers));
 
-  Future<dynamic> post(String path, [Map<String, dynamic>? body]) =>
-      _send(() => http.post(_uri(path), headers: _headers, body: jsonEncode(body ?? {})));
+  /// [timeout]: thao tác chạy lâu (VD trợ lý AI) cần chờ lâu hơn mặc định 30 giây.
+  Future<dynamic> post(String path, [Map<String, dynamic>? body, Duration? timeout]) =>
+      _send(() => http.post(_uri(path), headers: _headers, body: jsonEncode(body ?? {})), timeout);
 
   Future<dynamic> put(String path, [Map<String, dynamic>? body]) =>
       _send(() => http.put(_uri(path), headers: _headers, body: jsonEncode(body ?? {})));
@@ -55,10 +56,10 @@ class ApiClient {
   Future<dynamic> delete(String path, {Map<String, dynamic>? query}) =>
       _send(() => http.delete(_uri(path, query), headers: _headers));
 
-  Future<dynamic> _send(Future<http.Response> Function() call) async {
+  Future<dynamic> _send(Future<http.Response> Function() call, [Duration? timeout]) async {
     http.Response res;
     try {
-      res = await call().timeout(const Duration(seconds: 30));
+      res = await call().timeout(timeout ?? const Duration(seconds: 30));
     } catch (e) {
       throw ApiException('Không kết nối được máy chủ ($baseUrl).');
     }

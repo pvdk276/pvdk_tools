@@ -9,6 +9,7 @@ import 'screens/family_select_screen.dart';
 import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
 import 'state/app_state.dart';
+import 'widgets/ai_assistant.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,6 +28,10 @@ class FamilyFinanceApp extends StatelessWidget {
     final seed = color != null ? Color(color) : AppColors.seed;
     return MaterialApp(
       title: 'Family Finance',
+      // Trợ lý AI nổi trên mọi màn hình (nằm trên Navigator, mở chat qua aiNavigatorKey).
+      navigatorKey: aiNavigatorKey,
+      navigatorObservers: [AiRouteObserver.instance],
+      builder: (context, child) => AiOverlay(child: child!),
       themeMode: switch (mode) {
         'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,

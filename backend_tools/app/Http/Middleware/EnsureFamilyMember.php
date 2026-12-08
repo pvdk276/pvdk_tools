@@ -36,7 +36,8 @@ class EnsureFamilyMember
         $response = $next($request);
 
         // Có thao tác ghi thành công → đổi phiên bản dữ liệu, các báo cáo cache (timeline) tự hết hiệu lực.
-        if (! $request->isMethodSafe() && $response->isSuccessful()) {
+        // Trợ lý AI dùng POST nhưng chỉ đọc → bỏ qua.
+        if (! $request->isMethodSafe() && $response->isSuccessful() && ! $request->routeIs('finance.ai.*')) {
             Cache::forever(self::versionKey($family->id), (string) microtime(true));
         }
 

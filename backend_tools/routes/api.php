@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\Finance\AccountController;
+use App\Http\Controllers\Finance\AiController;
 use App\Http\Controllers\Finance\AssetController;
 use App\Http\Controllers\Finance\BudgetController;
 use App\Http\Controllers\Finance\CategoryController;
@@ -48,6 +49,13 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
             ->middleware('family.member:owner')->withoutScopedBindings();
         Route::delete('members/{user}', [FamilyController::class, 'removeMember'])
             ->middleware('family.member:admin')->withoutScopedBindings();
+
+        // Trợ lý AI: POST nhưng không ghi dữ liệu (không đổi phiên bản cache, thành viên dùng được).
+        Route::prefix('ai')->name('finance.ai.')->middleware('throttle:30,1')->group(function () {
+            Route::post('suggestions', [AiController::class, 'suggestions'])->name('suggestions');
+            Route::post('chat', [AiController::class, 'chat'])->name('chat');
+            Route::post('receipt', [AiController::class, 'receipt'])->name('receipt');
+        });
 
         Route::get('dashboard', [ReportController::class, 'dashboard'])->middleware('family.cache');
         Route::get('reports/period', [ReportController::class, 'period'])->middleware('family.cache');

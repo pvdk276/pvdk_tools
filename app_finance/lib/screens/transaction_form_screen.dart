@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
+import '../widgets/ai_assistant.dart';
 import '../widgets/common.dart';
 import '../widgets/responsive.dart';
 import '../widgets/details_editor.dart';
@@ -121,6 +122,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
 
   @override
   void dispose() {
+    AiScreen.pop('transaction_form');
     _amountFocus.dispose();
     super.dispose();
   }
@@ -128,6 +130,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   @override
   void initState() {
     super.initState();
+    AiScreen.push('transaction_form');
     // Rời ô số tiền: phép tính → thay bằng kết quả.
     _amountFocus.addListener(() {
       if (!_amountFocus.hasFocus) _calcAmount();
@@ -440,10 +443,59 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     }
   }
 
+  /// Nhận dạng ảnh hóa đơn bằng AI rồi điền số tiền, ngày, nội dung, danh mục, chi tiết các dòng hàng.
+  Future<void> _scanReceipt() async {
+    final r = await scanReceipt(context, kind: _kind == 'income' ? 'income' : 'expense');
+    if (r == null || !mounted) return;
+    final filled = <String>[];
+    setState(() {
+      if (r['total'] != null) {
+        _amount.text = moneyInput(r['total']);
+        filled.add('số tiền');
+      }
+      final d = DateTime.tryParse(r['date']?.toString() ?? '');
+      // Bỏ ngày đọc sai (tương lai hoặc quá xa).
+      if (d != null && !d.isAfter(DateTime.now()) && DateTime.now().difference(d).inDays < 366) {
+        _date = d;
+        filled.add('ngày');
+      }
+      final desc = (r['description'] ?? r['merchant'])?.toString().trim() ?? '';
+      if (desc.isNotEmpty) {
+        _desc.text = desc;
+        filled.add('nội dung');
+      }
+      final cat = r['category_id'];
+      if (cat != null && _catsForKind.any((c) => c['id'] == cat)) {
+        _categoryId = cat as int;
+        _catsExpanded = true;
+        filled.add('danh mục');
+      }
+      final items = List.from(r['items'] ?? []);
+      if (items.isNotEmpty && _details.isEmpty) {
+        for (final i in items) {
+          _addDetail(i['name']?.toString() ?? '', i['amount']);
+        }
+        filled.add('${items.length} dòng chi tiết');
+      }
+    });
+    _periodChanged();
+    if (filled.isNotEmpty) showOk(context, 'Đã điền ${filled.join(', ')} từ hóa đơn — kiểm tra lại trước khi lưu.');
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_isEdit ? 'Sửa giao dịch' : 'Giao dịch mới')),
+      appBar: AppBar(
+        title: Text(_isEdit ? 'Sửa giao dịch' : 'Giao dịch mới'),
+        actions: [
+          if (!_isEdit && _kind != 'transfer')
+            IconButton(
+              tooltip: 'Quét hóa đơn (AI)',
+              icon: const Icon(Icons.document_scanner_outlined),
+              onPressed: _busy || !_loaded ? null : _scanReceipt,
+            ),
+        ],
+      ),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
