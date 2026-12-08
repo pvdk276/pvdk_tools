@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\PlanItem;
 use App\Models\Finance\RecurringExpense;
+use App\Services\Finance\AiHabitService;
 use App\Services\Finance\PlanItemService;
 use App\Services\Finance\RecurringExpenseService;
 use Illuminate\Http\Request;
@@ -57,6 +58,7 @@ class PlanItemController extends Controller
             'period' => RecurringExpense::periodKey($data['year'], $data['month']),
             'assignee_id' => app(RecurringExpenseService::class)->assertAssignee($family, $kind, $data['assignee_id'] ?? null),
         ] + collect($data)->only(['name', 'amount', 'asset_id', 'liability_id', 'category_id', 'note', 'details'])->all());
+        app(AiHabitService::class)->learnCreated($item);
 
         return response()->json($item->load(['asset:id,name', 'category:id,name', 'liability:id,name']), 201);
     }
@@ -82,7 +84,9 @@ class PlanItemController extends Controller
             $data['period'] = RecurringExpense::periodKey($data['year'], $data['month']);
         }
         unset($data['year'], $data['month']);
+        $before = app(AiHabitService::class)->snapshot($planItem);
         $planItem->update($data);
+        app(AiHabitService::class)->learnUpdated($planItem, $before);
 
         return $planItem->load(['asset:id,name', 'category:id,name', 'liability:id,name']);
     }

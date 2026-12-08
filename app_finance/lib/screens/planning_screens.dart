@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/habits.dart';
 import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
@@ -1097,10 +1098,34 @@ class _RecurringFormState extends State<_RecurringForm> {
             _cardId ??= _cards.isNotEmpty ? _cards.first['id'] : null;
             _loaded = true;
           });
+          _loadHabits();
         })
         .catchError((e) {
           if (mounted) showError(context, e);
         });
+  }
+
+  /// Nguồn tiền lúc áp thói quen: người dùng chưa tự đổi thì còn được áp tiếp theo tên khoản.
+  String? _habitSource;
+  String get _sourceTuple => '$_method|$_accountId|$_cardId';
+
+  /// Thêm mới khoản thu/chi cố định: chọn sẵn danh mục (theo tên), cách trả / tài khoản / thẻ quen dùng.
+  Future<void> _loadHabits({String? text}) async {
+    if (_isEdit || _target || !mounted) return;
+    final before = _sourceTuple;
+    final h = await fetchHabits(context.read<AppState>().api, widget.kind, text: text);
+    if (!mounted || h.isEmpty) return;
+    setState(() {
+      final cat = h['category_id'];
+      if (_categoryId == null && cat != null && _cats.any((c) => c['id'] == cat)) _categoryId = cat as int;
+      // Người dùng đã tự đổi nguồn tiền → giữ lựa chọn của họ.
+      if (before != _sourceTuple || (_habitSource != null && _habitSource != before)) return;
+      final method = h['payment_method']?.toString();
+      if (method != null && (method != 'credit_card' || !_income) && method != 'other') _method = method;
+      if (_accounts.any((a) => a['id'] == h['account_id'])) _accountId = h['account_id'];
+      if (_cards.any((c) => c['id'] == h['card_id'])) _cardId = h['card_id'];
+      _habitSource = _sourceTuple;
+    });
   }
 
   Future<void> _save() async {
@@ -1319,18 +1344,21 @@ class _RecurringFormState extends State<_RecurringForm> {
                 child: ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    TextFormField(
-                      controller: _name,
-                      decoration: InputDecoration(
-                        labelText: switch (widget.kind) {
-                          'income' => 'Tên (vd: Lương, Cho thuê nhà)',
-                          'card' => 'Tên (vd: Chi tiêu thẻ Visa)',
-                          'saving' => 'Tên (vd: Gửi tiết kiệm hàng tháng)',
-                          _ => 'Tên (vd: Internet, Học phí)',
-                        },
-                        prefixIcon: const Icon(Icons.label_rounded),
+                    Focus(
+                      onFocusChange: (f) => f || _name.text.trim().isEmpty ? null : _loadHabits(text: _name.text),
+                      child: TextFormField(
+                        controller: _name,
+                        decoration: InputDecoration(
+                          labelText: switch (widget.kind) {
+                            'income' => 'Tên (vd: Lương, Cho thuê nhà)',
+                            'card' => 'Tên (vd: Chi tiêu thẻ Visa)',
+                            'saving' => 'Tên (vd: Gửi tiết kiệm hàng tháng)',
+                            _ => 'Tên (vd: Internet, Học phí)',
+                          },
+                          prefixIcon: const Icon(Icons.label_rounded),
+                        ),
+                        validator: (v) => (v ?? '').trim().isEmpty ? 'Bắt buộc' : null,
                       ),
-                      validator: (v) => (v ?? '').trim().isEmpty ? 'Bắt buộc' : null,
                     ),
                     MoneyField(
                       controller: _amount,
@@ -1362,6 +1390,7 @@ class _RecurringFormState extends State<_RecurringForm> {
                       ),
                     if (!_target && !_transfer)
                       DropdownButtonFormField<int>(
+                        key: ValueKey('cat-$_categoryId'),
                         initialValue: _cats.any((c) => c['id'] == _categoryId) ? _categoryId : null,
                         isExpanded: true,
                         decoration: const InputDecoration(
@@ -1474,6 +1503,7 @@ class _RecurringFormState extends State<_RecurringForm> {
                       ),
                     if (!_target && !_transfer && _method == 'credit_card')
                       DropdownButtonFormField<int>(
+                        key: ValueKey('card-$_cardId'),
                         initialValue: _cards.any((c) => c['id'] == _cardId) ? _cardId : null,
                         decoration: const InputDecoration(
                           labelText: 'Thẻ',
@@ -1487,6 +1517,7 @@ class _RecurringFormState extends State<_RecurringForm> {
                       )
                     else if (widget.kind != 'card')
                       DropdownButtonFormField<int>(
+                        key: ValueKey('acc-$_accountId'),
                         initialValue: _accounts.any((a) => a['id'] == _accountId) ? _accountId : null,
                         decoration: InputDecoration(
                           labelText: _target ? 'Trả từ tài khoản' : (_transfer ? 'Chuyển từ tài khoản' : 'Tài khoản'),

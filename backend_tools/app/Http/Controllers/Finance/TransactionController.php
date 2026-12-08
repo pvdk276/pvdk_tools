@@ -6,6 +6,7 @@ use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\Transaction;
+use App\Services\Finance\AiHabitService;
 use App\Services\Finance\ReceiptImageService;
 use App\Services\Finance\RecurringExpenseService;
 use App\Services\Finance\TransactionService;
@@ -70,9 +71,16 @@ class TransactionController extends Controller
         return $page;
     }
 
-    public function store(Request $request, Family $family, RecurringExpenseService $recurring)
+    public function store(Request $request, Family $family, RecurringExpenseService $recurring, AiHabitService $habits)
     {
         $data = $this->validated($request);
+        // Giao dịch do AI điền sẵn (ghi nhanh / chat / quét hóa đơn): học thói quen từ lựa chọn cuối cùng của người dùng.
+        $ai = $request->validate([
+            'ai_context' => 'nullable|array',
+            'ai_context.source' => 'required_with:ai_context|string|in:'.implode(',', AiHabitService::SOURCES),
+            'ai_context.text' => 'nullable|string|max:255',
+            'ai_context.suggested' => 'nullable|array',
+        ])['ai_context'] ?? null;
         // Chuyển tiền: cặp chi (người chuyển) + thu (người nhận), sửa/hủy cùng nhau.
         if ($data['kind'] === 'transfer') {
             return response()->json(['data' => $this->transfers->create($family, $data), 'warnings' => []], 201);
@@ -90,12 +98,13 @@ class TransactionController extends Controller
         [$tx, $warnings] = $makeRecurring
             ? $recurring->createWithTransaction($family, $data)
             : $this->service->create($family, $data);
+        $habits->learnCreated($tx, $ai);
 
         return response()->json(['data' => $tx, 'warnings' => $warnings], 201);
     }
 
     /** Nhập nhiều dòng một lần. */
-    public function bulkStore(Request $request, Family $family)
+    public function bulkStore(Request $request, Family $family, AiHabitService $habits)
     {
         $request->validate(['items' => 'required|array|min:1|max:100']);
         $results = [];
@@ -104,6 +113,7 @@ class TransactionController extends Controller
             [$tx, $warnings] = $data['kind'] === 'transfer'
                 ? [$this->transfers->create($family, $data), []]
                 : $this->service->create($family, collect($data)->except(['receiver_id', 'to_credit_card_id'])->all());
+            $habits->learnCreated($tx);
             $results[] = ['index' => $i, 'data' => $tx, 'warnings' => $warnings];
         }
 
@@ -120,7 +130,7 @@ class TransactionController extends Controller
         ]);
     }
 
-    public function update(Request $request, Family $family, Transaction $transaction)
+    public function update(Request $request, Family $family, Transaction $transaction, AiHabitService $habits)
     {
         $rules = collect($this->rules())->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
         $data = $request->validate($rules);
@@ -138,7 +148,12 @@ class TransactionController extends Controller
             $this->notPlanRecord($transaction);
         }
 
-        return $this->service->update($transaction, collect($data)->except(['receiver_id', 'to_credit_card_id'])->all());
+        $before = $habits->snapshot($transaction);
+        $result = $this->service->update($transaction, collect($data)->except(['receiver_id', 'to_credit_card_id'])->all());
+        // Sửa danh mục / cách trả / tài khoản → thói quen mới (lần sau gợi ý theo lựa chọn này).
+        $habits->learnUpdated($transaction, $before);
+
+        return $result;
     }
 
     /** Ảnh hóa đơn đính kèm: {image (base64), mime, uploaded_at, expires_at}; 404 nếu không có / đã tự xóa. */

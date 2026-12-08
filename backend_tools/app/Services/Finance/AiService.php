@@ -56,7 +56,53 @@ class AiService
 
     private const SUGGESTION_COUNT = 6;
 
-    public function __construct(private ReportService $reports) {}
+    public function __construct(private ReportService $reports, private AiHabitService $habits) {}
+
+    /**
+     * Gợi ý theo thói quen của người đang dùng (bảng ai_habits), chỉ giữ id còn tồn tại:
+     * {category_id?, payment_method?, account_id?, card_id?}.
+     */
+    private function habitSuggestion(Family $family, string $kind, string $source, ?string $text, $cats, $accounts, $cards): array
+    {
+        $h = $this->habits->suggest($family, auth()->id(), $kind, $source, $text);
+        $out = [
+            'category_id' => $cats->where('type', $kind)->firstWhere('id', $h['category_id'] ?? null)?->id,
+            'payment_method' => $kind === 'expense' ? ($h['payment_method'] ?? null) : null,
+            'account_id' => $accounts->firstWhere('id', $h['financial_account_id'] ?? null)?->id,
+            'card_id' => $cards->firstWhere('id', $h['credit_card_id'] ?? null)?->id,
+        ];
+        if ($out['payment_method'] === 'credit_card' && ! $out['card_id']) {
+            $out['card_id'] = $cards->first()?->id;
+            if (! $out['card_id']) {
+                $out['payment_method'] = null;
+            }
+        }
+
+        return array_filter($out, fn ($v) => $v !== null);
+    }
+
+    /**
+     * Gợi ý mặc định cho form nhập tay (giao dịch, khoản cố định, kế hoạch) theo thói quen của người đang dùng.
+     * Không gọi model.
+     */
+    public function habitDefaults(Family $family, string $kind, ?string $text): array
+    {
+        return $this->habitSuggestion(
+            $family, $kind, AiHabitService::MANUAL, $text,
+            $family->categories()->where('is_hidden', false)->get(['id', 'name', 'type']),
+            $family->accounts()->where('status', 'active')->get(['id', 'name', 'type']),
+            $family->creditCards()->get(['id', 'card_name']),
+        );
+    }
+
+    /** Dòng thói quen cho prompt (rỗng nếu chưa có). */
+    private function habitPrompt(Family $family): string
+    {
+        $hints = $this->habits->hints($family, auth()->id());
+
+        return $hints->isEmpty() ? '' : "\nTHÓI QUEN của người dùng (từ khóa nội dung → lựa chọn hay dùng; ưu tiên khi nội dung khớp): "
+            .$hints->implode('; ');
+    }
 
     /** Tóm tắt tài chính dạng văn bản ngắn (tiền VND) cho tháng tài chính / thành viên. */
     public function context(Family $family, int $year, int $month, ?int $memberId): string
@@ -224,7 +270,9 @@ class AiService
             ],
             'required' => ['reply', 'actions'],
         ];
-        $default = $this->defaultAccount($accounts);
+        // Tài khoản mặc định: theo thói quen ghi bằng chat của người dùng, chưa có thì tiền mặt.
+        $default = $accounts->firstWhere('id', $this->habitSuggestion($family, 'expense', 'chat', null, $cats, $accounts, $cards)['account_id'] ?? null)
+            ?? $this->defaultAccount($accounts);
         $records = collect(self::RECORD_ACTIONS)->map(fn ($d, $k) => "$k = $d")->implode('; ');
         $guide = "\n\nĐỊNH DẠNG TRẢ LỜI: JSON {\"reply\": nội dung trả lời (markdown đơn giản), \"actions\": tối đa 2 nút}.\n"
             .'1) KHI NGƯỜI DÙNG KỂ / YÊU CẦU GHI MỘT KHOẢN TIỀN (vd "chi 10k cho đi chợ", "nhận lương 15tr", "chuyển 2tr từ tiền mặt sang ngân hàng", '
@@ -237,7 +285,8 @@ class AiService
             ."\nDanh mục chi: ".$cats->where('type', 'expense')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ')
             ."\nDanh mục thu: ".$cats->where('type', 'income')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ')
             ."\nTài khoản: ".$accounts->map(fn ($a) => "{$a->id}={$a->name} (".(['cash' => 'tiền mặt', 'bank' => 'ngân hàng', 'ewallet' => 'ví điện tử'][$a->type] ?? $a->type).')')->implode(', ')
-            .($cards->isNotEmpty() ? "\nThẻ tín dụng: ".$cards->map(fn ($c) => "{$c->id}={$c->card_name}")->implode(', ') : '');
+            .($cards->isNotEmpty() ? "\nThẻ tín dụng: ".$cards->map(fn ($c) => "{$c->id}={$c->card_name}")->implode(', ') : '')
+            .$this->habitPrompt($family);
 
         $raw = $this->chat([
             ['role' => 'system', 'content' => $this->systemPrompt($family, $year, $month, $memberId, $screen).$guide],
@@ -312,6 +361,8 @@ class AiService
     public function parse(Family $family, string $text): array
     {
         $cats = $family->categories()->where('is_hidden', false)->ordered()->get(['id', 'name', 'type']);
+        $accounts = $family->accounts()->where('status', 'active')->orderBy('id')->get(['id', 'name', 'type']);
+        $cards = $family->creditCards()->get(['id', 'card_name']);
         $schema = [
             'type' => 'object',
             'properties' => [
@@ -331,7 +382,8 @@ class AiService
             ."- date: ngày phát sinh YYYY-MM-DD ('hôm qua' = hôm qua…), null nếu là hôm nay hoặc không rõ.\n"
             ."- category_id: id phù hợp nhất, đúng loại thu/chi, null nếu không chắc.\n"
             .'Danh mục chi: '.$cats->where('type', 'expense')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ')."\n"
-            .'Danh mục thu: '.$cats->where('type', 'income')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ');
+            .'Danh mục thu: '.$cats->where('type', 'income')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ')
+            .$this->habitPrompt($family);
 
         $data = json_decode($this->chat([['role' => 'user', 'content' => $prompt]], format: $schema, temperature: 0.1), true) ?: [];
         $kind = ($data['kind'] ?? '') === 'income' ? 'income' : 'expense';
@@ -340,12 +392,19 @@ class AiService
             $date = null;
         }
 
+        $description = filled($data['description'] ?? null) ? mb_substr(trim($data['description']), 0, 255) : null;
+        // Thói quen (cùng từ khóa nội dung) thắng đoán của model: người dùng đã từng tự chọn / sửa như vậy.
+        $habit = $this->habitSuggestion($family, $kind, 'parse', $description ?? $text, $cats, $accounts, $cards);
+
         return [
             'kind' => $kind,
             'amount' => is_numeric($data['amount'] ?? null) && $data['amount'] > 0 ? round((float) $data['amount']) : null,
-            'category_id' => $cats->where('type', $kind)->firstWhere('id', $data['category_id'] ?? null)?->id,
-            'description' => filled($data['description'] ?? null) ? mb_substr(trim($data['description']), 0, 255) : null,
+            'category_id' => $habit['category_id'] ?? $cats->where('type', $kind)->firstWhere('id', $data['category_id'] ?? null)?->id,
+            'description' => $description,
             'date' => $date,
+            'payment_method' => $habit['payment_method'] ?? null,
+            'account_id' => $habit['account_id'] ?? null,
+            'card_id' => $habit['card_id'] ?? null,
         ];
     }
 
@@ -450,7 +509,7 @@ class AiService
      */
     public function readReceipt(Family $family, string $imageBase64, string $kind = 'expense'): array
     {
-        $cats = $family->categories()->where('type', $kind)->where('is_hidden', false)->ordered()->get(['id', 'name']);
+        $cats = $family->categories()->where('type', $kind)->where('is_hidden', false)->ordered()->get(['id', 'name', 'type']);
         $schema = [
             'type' => 'object',
             'properties' => [
@@ -525,11 +584,17 @@ class AiService
             ? [$sender, $str($data['sender_bank'] ?? null)]
             : [$receiver, $str($data['receiver_bank'] ?? null)];
         $total = $num($data['total'] ?? null);
+        $merchant = $transfer ? $party : $str($data['merchant'] ?? null);
+        $habit = $this->habitSuggestion(
+            $family, $kind, $transfer ? 'receipt_transfer' : 'receipt', $merchant ?? $str($data['description'] ?? null),
+            $cats, $family->accounts()->where('status', 'active')->orderBy('id')->get(['id', 'name', 'type']),
+            $family->creditCards()->get(['id', 'card_name']),
+        );
 
         return [
             'is_receipt' => (bool) ($data['is_receipt'] ?? false),
             'doc_type' => $docType,
-            'merchant' => $transfer ? $party : $str($data['merchant'] ?? null),
+            'merchant' => $merchant,
             'sender_name' => $transfer ? $sender : null,
             'receiver_name' => $transfer ? $receiver : null,
             // Người chuyển và người nhận cùng tên → chuyển giữa các tài khoản của chính mình.
@@ -539,8 +604,12 @@ class AiService
             'transfer_note' => $transfer ? $str($data['transfer_note'] ?? null, 255) : null,
             'date' => $date,
             'total' => $total > 0 ? round($total) : null,
-            'category_id' => $categoryId,
-            'description' => $str($data['description'] ?? null, 255) ?? ($transfer ? $party : $str($data['merchant'] ?? null)),
+            'category_id' => $habit['category_id'] ?? $categoryId,
+            'description' => $str($data['description'] ?? null, 255) ?? $merchant,
+            // Thói quen: cách trả / tài khoản / thẻ người dùng hay chọn cho loại ảnh này (hoặc cửa hàng này).
+            'payment_method' => $habit['payment_method'] ?? null,
+            'account_id' => $habit['account_id'] ?? null,
+            'card_id' => $habit['card_id'] ?? null,
             'items' => $transfer ? [] : $this->receiptItems($data['items'] ?? []),
         ];
     }

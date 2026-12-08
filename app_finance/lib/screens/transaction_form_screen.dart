@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/habits.dart';
 import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
@@ -30,6 +31,7 @@ class TransactionFormScreen extends StatefulWidget {
     this.initialCategoryId,
     this.initialAmount,
     this.initialDescription,
+    this.aiPrefill,
   });
 
   final dynamic existing;
@@ -47,6 +49,10 @@ class TransactionFormScreen extends StatefulWidget {
   /// Điền sẵn từ trợ lý AI (VD "trưa nay ăn phở 50k"): người dùng kiểm tra rồi tự bấm Lưu.
   final double? initialAmount;
   final String? initialDescription;
+
+  /// Điền sẵn bởi AI (ghi nhanh / chat): {source: parse|chat, text, payment_method?, account_id?, card_id?}.
+  /// Khi lưu, lựa chọn cuối cùng được gửi kèm để máy chủ học thói quen (ai_habits).
+  final Map? aiPrefill;
 
   /// Mở từ màn "Khoản chi có chi tiết": chi tiết mới tự thuộc khoản chi này.
   final int? initialGroupId;
@@ -73,6 +79,9 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
 
   /// Giao dịch đang sửa có ảnh hóa đơn trên máy chủ.
   bool _hasReceipt = false;
+
+  /// Giao dịch do AI điền sẵn: {source, text} + lựa chọn lúc AI điền xong (suggested) để máy chủ biết người dùng sửa gì.
+  Map<String, dynamic>? _aiContext;
   String _nature = 'consumption';
   String _method = 'cash';
   DateTime _date = DateTime.now();
@@ -241,9 +250,12 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           _accountId = p?['financial_account_id'] ?? (_accounts.isNotEmpty ? _accounts.first['id'] : null);
           _cardId = p?['credit_card_id'] ?? (_cards.isNotEmpty ? _cards.first['id'] : null);
           _fixMethod();
+          final ai = widget.aiPrefill;
+          if (ai != null) _applyAi(ai, source: ai['source']?.toString() ?? 'parse', text: ai['text']?.toString());
         }
       });
       await _loadParents();
+      await _loadHabitDefaults();
     } catch (e) {
       if (mounted) showError(context, e);
     }
@@ -433,6 +445,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       if (!_isEdit && (_kind == 'expense' || _kind == 'income') && _recurring) 'make_recurring': true,
       if (_kind != 'transfer' && !_recurring) 'recurring_expense_id': _parentId,
       if (_kind != 'transfer') 'plan_item_id': _recurring ? null : _planItemId,
+      if (!_isEdit && _kind != 'transfer' && _aiContext != null) 'ai_context': _aiContext,
     };
     setState(() => _busy = true);
     try {
@@ -463,6 +476,84 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Lựa chọn được học thành thói quen (cùng cách tính với body khi lưu).
+  Map<String, dynamic> get _habitChoices {
+    final card = _kind == 'expense' && _method == 'credit_card';
+    return {
+      'category_id': _kind == 'transfer' ? null : _categoryId,
+      if (_kind == 'expense') 'payment_method': _method,
+      'financial_account_id': card || (_kind == 'expense' && _method == 'other') ? null : _accountId,
+      'credit_card_id': card ? _cardId : null,
+    }..removeWhere((k, v) => v == null);
+  }
+
+  /// Áp gợi ý cách trả / tài khoản / thẻ theo thói quen (máy chủ đã lọc id còn tồn tại), rồi ghi nhận
+  /// trạng thái lúc AI điền xong làm "gợi ý" — người dùng sửa gì sau đó thì lần sau AI theo lựa chọn mới.
+  void _applyAi(Map r, {required String source, String? text}) {
+    _applySource(r);
+    _aiContext = {
+      'source': source,
+      if ((text ?? '').trim().isNotEmpty)
+        'text': text!.trim().length > 255 ? text.trim().substring(0, 255) : text.trim(),
+      'suggested': _habitChoices,
+    };
+  }
+
+  /// Nguồn tiền (cách trả / tài khoản / thẻ) lúc áp thói quen: người dùng chưa đổi thì còn được áp tiếp theo nội dung.
+  String? _habitSource;
+  String get _sourceTuple => '$_kind|$_method|$_accountId|$_cardId';
+
+  /// Áp cách trả / tài khoản / thẻ từ gợi ý (id đã được máy chủ lọc còn tồn tại).
+  void _applySource(Map r) {
+    final method = r['payment_method']?.toString();
+    final acc = _accounts.cast<dynamic>().firstWhere((a) => a['id'] == r['account_id'], orElse: () => null);
+    if (acc != null) _accountId = acc['id'];
+    if (_cards.any((c) => c['id'] == r['card_id'])) _cardId = r['card_id'];
+    if (_kind == 'expense') {
+      if (method != null) {
+        _method = method;
+      } else if (acc != null && ['cash', 'bank', 'ewallet'].contains(acc['type'])) {
+        _method = acc['type'];
+      }
+      _fixMethod();
+    }
+  }
+
+  /// Nhập tay (thêm mới): chọn sẵn cách trả / tài khoản / thẻ quen dùng của người dùng.
+  Future<void> _loadHabitDefaults() async {
+    if (_isEdit || _kind == 'transfer' || widget.initialParent != null || widget.aiPrefill != null) return;
+    final before = _sourceTuple;
+    final h = await fetchHabits(context.read<AppState>().api, _kind);
+    // Người dùng đã tự đổi nguồn tiền trong lúc chờ → giữ lựa chọn của họ.
+    if (!mounted || before != _sourceTuple || h.isEmpty) return;
+    setState(() {
+      _applySource(h);
+      _habitSource = _sourceTuple;
+    });
+  }
+
+  /// Rời ô nội dung: theo từ khóa (vd "tiền điện") chọn sẵn danh mục nếu chưa chọn, và cách trả / tài khoản
+  /// nếu người dùng chưa tự đổi.
+  Future<void> _habitsForText() async {
+    final text = _desc.text.trim();
+    if (_isEdit || _kind == 'transfer' || text.isEmpty) return;
+    final kind = _kind;
+    final h = await fetchHabits(context.read<AppState>().api, kind, text: text);
+    if (!mounted || kind != _kind || h.isEmpty) return;
+    setState(() {
+      final cat = h['category_id'];
+      if (_categoryId == null && cat != null && _catsForKind.any((c) => c['id'] == cat)) {
+        _categoryId = cat as int;
+        _catsExpanded = true;
+      }
+      if (_habitSource == null || _habitSource == _sourceTuple) {
+        _applySource(h);
+        _habitSource = _sourceTuple;
+      }
+    });
+    _periodChanged();
   }
 
   /// Tải ảnh hóa đơn lên giao dịch vừa lưu. Lỗi không chặn việc lưu giao dịch (chỉ báo).
@@ -555,6 +646,16 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
           _addDetail(i['name']?.toString() ?? '', i['amount']);
         }
       }
+      if (!ok.internalTransfer) {
+        _applyAi(
+          r,
+          source: r['doc_type'] == 'transfer' ? 'receipt_transfer' : 'receipt',
+          text: (r['merchant'] ?? r['description'])?.toString(),
+        );
+        // Danh mục: so với gợi ý gốc của AI (người dùng có thể đã đổi ở màn xác nhận).
+        final suggested = _aiContext!['suggested'] as Map<String, dynamic>;
+        r['category_id'] == null ? suggested.remove('category_id') : suggested['category_id'] = r['category_id'];
+      }
     });
     _periodChanged();
     showOk(
@@ -631,6 +732,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                               _catsExpanded = false;
                             });
                             _periodChanged();
+                            _loadHabitDefaults();
                           },
                         ),
                       ),
@@ -665,10 +767,16 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                           ),
                         ),
                       ),
-                      TextFormField(
-                        controller: _desc,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: const InputDecoration(labelText: 'Nội dung', prefixIcon: Icon(Icons.notes_rounded)),
+                      Focus(
+                        onFocusChange: (f) => f ? null : _habitsForText(),
+                        child: TextFormField(
+                          controller: _desc,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: const InputDecoration(
+                            labelText: 'Nội dung',
+                            prefixIcon: Icon(Icons.notes_rounded),
+                          ),
+                        ),
                       ),
                     ]),
                     if (_kind != 'transfer' || !_isEdit) _categoryGrid(),
@@ -1372,6 +1480,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     IconData icon = Icons.account_balance_wallet_rounded,
   }) {
     return DropdownButtonFormField<int>(
+      key: ValueKey('acc-$label-$value'),
       initialValue: _accounts.any((a) => a['id'] == value) ? value : null,
       isExpanded: true,
       decoration: InputDecoration(labelText: label, prefixIcon: Icon(icon)),
@@ -1487,6 +1596,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         _cards.isEmpty
             ? const InfoNote('Chưa có thẻ tín dụng — thêm ở Ví & Nợ.', warning: true)
             : DropdownButtonFormField<int>(
+                key: ValueKey('card-$_cardId'),
                 initialValue: _cards.any((c) => c['id'] == _cardId) ? _cardId : null,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Thẻ', prefixIcon: Icon(Icons.credit_card_rounded)),

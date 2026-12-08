@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/format.dart';
+import '../core/habits.dart';
 import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
@@ -596,6 +597,7 @@ Future<void> showPlanItemForm(BuildContext context, String type, {dynamic existi
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<int?>(
+                  key: ValueKey('cat-$catId'),
                   initialValue: catId,
                   isExpanded: true,
                   menuMaxHeight: 360,
@@ -629,13 +631,22 @@ Future<void> showPlanItemForm(BuildContext context, String type, {dynamic existi
                   ],
                   onChanged: (v) => set(() => month = v!),
                 ),
-                TextFormField(
-                  controller: content,
-                  decoration: InputDecoration(
-                    labelText: expense ? 'Nội dung chi' : 'Nội dung thu',
-                    prefixIcon: const Icon(Icons.notes_rounded),
+                Focus(
+                  // Thêm mới: rời ô nội dung mà chưa chọn loại → chọn sẵn loại quen dùng cho nội dung này.
+                  onFocusChange: (f) async {
+                    if (f || existing != null || catId != null || content.text.trim().isEmpty) return;
+                    final h = await fetchHabits(s.api, type, text: content.text);
+                    final cat = h['category_id'];
+                    if (c.mounted && catId == null && cats.any((x) => x['id'] == cat)) set(() => catId = cat as int);
+                  },
+                  child: TextFormField(
+                    controller: content,
+                    decoration: InputDecoration(
+                      labelText: expense ? 'Nội dung chi' : 'Nội dung thu',
+                      prefixIcon: const Icon(Icons.notes_rounded),
+                    ),
+                    validator: (v) => (v ?? '').trim().isEmpty ? 'Nhập nội dung' : null,
                   ),
-                  validator: (v) => (v ?? '').trim().isEmpty ? 'Nhập nội dung' : null,
                 ),
                 AssigneeField(value: assigneeId, onChanged: (v) => set(() => assigneeId = v)),
                 TextFormField(

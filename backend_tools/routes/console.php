@@ -1,6 +1,8 @@
 <?php
 
 use Illuminate\Foundation\Inspiring;
+use App\Models\Finance\Family;
+use App\Services\Finance\AiHabitService;
 use App\Services\Finance\ReceiptImageService;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -15,3 +17,25 @@ Artisan::command('finance:prune-receipts', function (ReceiptImageService $receip
 })->purpose('Xóa ảnh hóa đơn đã lưu quá 30 ngày');
 
 Schedule::command('finance:prune-receipts')->dailyAt('03:30')->withoutOverlapping();
+
+// Thói quen nhập liệu (ai_habits): cập nhật trực tiếp mỗi lần lưu; --rebuild dựng lại từ toàn bộ lịch sử
+// (chạy một lần sau khi triển khai), --prune xóa thói quen đã phai (hằng tuần).
+Artisan::command('finance:habits {--rebuild : Dựng lại từ lịch sử giao dịch / kế hoạch} {--prune : Xóa thói quen đã phai} {--family= : Chỉ một gia đình}',
+    function (AiHabitService $habits) {
+        if (! $this->option('rebuild') && ! $this->option('prune')) {
+            $this->error('Chọn --rebuild và/hoặc --prune.');
+
+            return 1;
+        }
+        if ($this->option('rebuild')) {
+            Family::query()->when($this->option('family'), fn ($q, $id) => $q->whereKey($id))
+                ->each(fn (Family $f) => $this->info("Gia đình {$f->id}: ".$habits->rebuild($f).' thói quen.'));
+        }
+        if ($this->option('prune')) {
+            $this->info('Đã xóa '.$habits->prune().' thói quen đã phai.');
+        }
+
+        return 0;
+    })->purpose('Dựng lại / dọn bảng thói quen nhập liệu (ai_habits)');
+
+Schedule::command('finance:habits --prune')->weeklyOn(0, '03:45')->withoutOverlapping();

@@ -6,6 +6,7 @@ use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\RecurringExpense;
+use App\Services\Finance\AiHabitService;
 use App\Services\Finance\RecurringExpenseService;
 use App\Services\Finance\DuplicateGuard;
 use App\Models\Finance\AssetContribution;
@@ -51,6 +52,7 @@ class RecurringExpenseController extends Controller
     public function store(Request $request, Family $family)
     {
         $item = $this->service->create($family, $request->validate($this->rules()));
+        app(AiHabitService::class)->learnCreated($item);
 
         return response()->json($item->toArray() + ['warnings' => app(DuplicateGuard::class)->recurring($family, $item)], 201);
     }
@@ -59,7 +61,9 @@ class RecurringExpenseController extends Controller
     {
         $rules = collect($this->rules())->map(fn ($r) => str_replace('required', 'sometimes', $r))->all();
 
+        $before = app(AiHabitService::class)->snapshot($recurringExpense);
         $item = $this->service->update($recurringExpense, $request->validate($rules));
+        app(AiHabitService::class)->learnUpdated($item, $before);
 
         return $item->toArray() + ['warnings' => app(DuplicateGuard::class)->recurring($family, $item)];
     }

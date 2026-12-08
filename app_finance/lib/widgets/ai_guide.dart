@@ -142,6 +142,7 @@ Future<void> runAiAction(Map action) async {
             initialCategoryId: (action['category_id'] as num?)?.toInt(),
             initialDescription: action['description']?.toString(),
             initialDate: DateTime.tryParse(action['date']?.toString() ?? ''),
+            aiPrefill: action['ai'] as Map?,
           ),
         ),
       );
@@ -1132,7 +1133,19 @@ class _QuickAddSheetState extends State<QuickAddSheet> {
     } catch (_) {
       // AI không khả dụng: dùng kết quả đọc tại máy (chưa có danh mục, người dùng tự chọn).
     }
-    if (mounted) Navigator.pop(context, _toAction(result));
+    if (mounted) {
+      Navigator.pop(context, {
+        ..._toAction(result),
+        // Thói quen: máy chủ gợi ý cách trả / tài khoản / thẻ; lựa chọn cuối khi lưu được học lại.
+        'ai': {
+          'source': 'parse',
+          'text': result['description'] ?? text,
+          'payment_method': result['payment_method'],
+          'account_id': result['account_id'],
+          'card_id': result['card_id'],
+        },
+      });
+    }
   }
 
   @override
@@ -1269,6 +1282,13 @@ Map recordEditAction(Map a) => switch (a['type']) {
     'category_id': a['category_id'],
     'description': a['description'],
     'date': a['date'],
+    'ai': {
+      'source': 'chat',
+      'text': a['description'],
+      'payment_method': a['card_id'] != null ? 'credit_card' : null,
+      'account_id': a['account_id'],
+      'card_id': a['card_id'],
+    },
   },
   _ => {'type': 'open_plan'},
 };
@@ -1304,6 +1324,18 @@ Future<({List<String> warnings, Future<void> Function()? undo})> executeRecord(A
         'status': 'confirmed',
         if (kind == 'expense' && !card) 'paid': true,
         'performed_by': ?s.myId,
+        // Người dùng đồng ý đúng như AI đề xuất → củng cố thói quen.
+        if (kind != 'transfer')
+          'ai_context': {
+            'source': 'chat',
+            'text': ?a['description'],
+            'suggested': {
+              'category_id': ?a['category_id'],
+              if (kind == 'expense') 'payment_method': method,
+              'financial_account_id': ?(card ? null : a['account_id']),
+              'credit_card_id': ?a['card_id'],
+            },
+          },
       });
       final id = (res as Map)['data']?['id'];
       return (

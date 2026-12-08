@@ -50,6 +50,20 @@ class AiController extends Controller
         return $this->ai->parse($family, $data['text']);
     }
 
+    /**
+     * Lựa chọn quen dùng cho form nhập tay: {category_id?, payment_method?, account_id?, card_id?}.
+     * Có text (nội dung / tên khoản) → theo từ khóa; không có → mặc định chung của người dùng. Không gọi model.
+     */
+    public function habits(Request $request, Family $family)
+    {
+        $data = $request->validate([
+            'kind' => 'required|in:expense,income',
+            'text' => 'nullable|string|max:255',
+        ]);
+
+        return (object) $this->ai->habitDefaults($family, $data['kind'], $data['text'] ?? null);
+    }
+
     /** Máy chủ Ollama có kết nối được không — app ẩn trợ lý khi không kết nối được. */
     public function health()
     {
