@@ -9,6 +9,7 @@ import '../screens/plan_timeline_screen.dart';
 import '../screens/transaction_form_screen.dart';
 import '../state/app_state.dart';
 import 'ai_assistant.dart';
+import 'ai_mascot.dart';
 import 'common.dart';
 
 /// Hướng dẫn từng bước cho người mới: hành động trợ lý làm được (mở màn hình / form điền sẵn),
@@ -173,7 +174,7 @@ const _intros = {
   'dashboard': (
     'Đây là Tổng quan 🏠',
     'Xem nhanh tháng này đã thu, chi bao nhiêu và còn lại bao nhiêu. '
-        'Bấm nút + để ghi một khoản tiền, hoặc nhấn giữ nút ✨ để ghi nhanh bằng một câu.',
+        'Bấm nút + để ghi một khoản tiền, hoặc nhấn giữ bé robot trợ lý để ghi nhanh bằng một câu.',
   ),
   'transactions': (
     'Đây là Giao dịch 🧾',
@@ -578,7 +579,6 @@ class _OnboardingSheetState extends State<OnboardingSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final mq = MediaQuery.of(context);
     final steps = _steps;
     final done = _current == 'done';
@@ -594,7 +594,7 @@ class _OnboardingSheetState extends State<OnboardingSheet> {
               padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
               child: Row(
                 children: [
-                  Icon(Icons.auto_awesome_rounded, color: cs.primary),
+                  const AiMascot(size: 32),
                   const SizedBox(width: 8),
                   Expanded(child: Text('Thiết lập ban đầu', style: Theme.of(context).textTheme.titleMedium)),
                   if (!done && !_busy) TextButton(onPressed: () => Navigator.pop(context), child: const Text('Để sau')),
@@ -863,7 +863,7 @@ class _OnboardingSheetState extends State<OnboardingSheet> {
     const _Ask(
       'Xong rồi! 🎉',
       'Từ giờ, mỗi ngày bạn chỉ cần ghi lại các khoản chi — mình sẽ nhắc bạn và cho biết tháng này còn dư bao nhiêu.\n\n'
-          'Bấm nút ✨ ở góc màn hình bất cứ lúc nào để hỏi mình, ví dụ: "trưa nay ăn phở 50k".',
+          'Bấm bé robot ở góc màn hình bất cứ lúc nào để hỏi mình, ví dụ: "trưa nay ăn phở 50k".',
     ),
     for (final c in _created)
       ListTile(
@@ -895,11 +895,7 @@ class _Ask extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: cs.primaryContainer,
-            child: Icon(Icons.auto_awesome_rounded, size: 20, color: cs.onPrimaryContainer),
-          ),
+          const AiMascot(size: 36, animate: false),
           const SizedBox(width: 10),
           Expanded(
             child: Container(

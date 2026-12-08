@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,6 +13,81 @@ class AppState extends ChangeNotifier {
           api ?? ApiClient(baseUrl: _prefs.getString('base_url') ?? defaultBaseUrl, token: _prefs.getString('token')) {
     this.api.familyId ??= _prefs.getInt('family_id');
     this.api.onUnauthorized = () => logout();
+    // Mở app khi đã bật mã khóa → khóa ngay.
+    locked = passcodeOn && loggedIn;
+  }
+
+  // ───────── Mã khóa ứng dụng (lưu trên máy, chỉ lưu bản băm có muối) ─────────
+
+  /// Số chữ số của mã khóa.
+  static const passcodeLength = 4;
+
+  /// Các lựa chọn "tự khóa sau" (giây) khi app chạy nền.
+  static const lockAfterOptions = {0: 'Ngay lập tức', 60: 'Sau 1 phút', 300: 'Sau 5 phút', 900: 'Sau 15 phút'};
+
+  /// App đang bị khóa (che toàn bộ nội dung, trợ lý không hiện).
+  bool locked = false;
+
+  bool get passcodeOn => _prefs.getString('passcode_hash') != null;
+
+  /// Tự khóa khi app ở nền quá số giây này.
+  int get lockAfter => _prefs.getInt('passcode_lock_after') ?? 60;
+
+  Future<void> setLockAfter(int seconds) async {
+    await _prefs.setInt('passcode_lock_after', seconds);
+    notifyListeners();
+  }
+
+  String _hash(String code, String salt) {
+    List<int> h = utf8.encode('$salt:$code');
+    // Băm lặp để dò mã trên bản sao dữ liệu máy chậm hơn.
+    for (var i = 0; i < 5000; i++) {
+      h = sha256.convert(h).bytes;
+    }
+    return base64Encode(h);
+  }
+
+  Future<void> setPasscode(String code) async {
+    final rnd = Random.secure();
+    final salt = base64Encode(List.generate(16, (_) => rnd.nextInt(256)));
+    await _prefs.setString('passcode_salt', salt);
+    await _prefs.setString('passcode_hash', _hash(code, salt));
+    await _prefs.remove('passcode_failed');
+    notifyListeners();
+  }
+
+  bool checkPasscode(String code) {
+    final salt = _prefs.getString('passcode_salt');
+    final hash = _prefs.getString('passcode_hash');
+    return salt != null && hash != null && _hash(code, salt) == hash;
+  }
+
+  Future<void> clearPasscode() async {
+    await _prefs.remove('passcode_hash');
+    await _prefs.remove('passcode_salt');
+    await _prefs.remove('passcode_failed');
+    locked = false;
+    notifyListeners();
+  }
+
+  /// Số lần nhập sai liên tiếp (lưu lại để tắt app mở lại không reset được).
+  int get passcodeFailed => _prefs.getInt('passcode_failed') ?? 0;
+
+  Future<void> setPasscodeFailed(int n) => _prefs.setInt('passcode_failed', n);
+
+  void lock() {
+    if (!passcodeOn || !loggedIn || locked) return;
+    locked = true;
+    notifyListeners();
+  }
+
+  /// Mở khóa bằng mã: đúng → mở, đặt lại số lần sai.
+  bool unlock(String code) {
+    if (!checkPasscode(code)) return false;
+    locked = false;
+    setPasscodeFailed(0);
+    notifyListeners();
+    return true;
   }
 
   /// Có thể ghi đè khi build: flutter run --dart-define=API_URL=http://host:port/api
@@ -220,6 +299,11 @@ class AppState extends ChangeNotifier {
     api.token = null;
     api.familyId = null;
     user = null;
+    // Mã khóa gắn với phiên đăng nhập trên máy: đăng xuất (hoặc "Quên mã") thì bỏ mã.
+    await _prefs.remove('passcode_hash');
+    await _prefs.remove('passcode_salt');
+    await _prefs.remove('passcode_failed');
+    locked = false;
     family = null;
     _memberFilterSet = false;
     await _prefs.remove('token');

@@ -10,6 +10,7 @@ import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
 import 'state/app_state.dart';
 import 'widgets/ai_assistant.dart';
+import 'widgets/app_lock.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,7 +32,8 @@ class FamilyFinanceApp extends StatelessWidget {
       // Trợ lý AI nổi trên mọi màn hình (nằm trên Navigator, mở chat qua aiNavigatorKey).
       navigatorKey: aiNavigatorKey,
       navigatorObservers: [AiRouteObserver.instance],
-      builder: (context, child) => AiOverlay(child: child!),
+      // Khóa bằng mã nằm trên cùng: che cả trợ lý.
+      builder: (context, child) => AppLock(child: AiOverlay(child: child!)),
       themeMode: switch (mode) {
         'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,

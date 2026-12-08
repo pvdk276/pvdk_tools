@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../core/api_client.dart';
 import '../state/app_state.dart';
 import 'ai_guide.dart';
+import 'ai_mascot.dart';
 import 'common.dart';
 
 /// Navigator của app: trợ lý nằm phía trên Navigator nên cần khóa này để mở popup chat.
@@ -141,7 +142,7 @@ class _AiOverlayState extends State<AiOverlay> {
   int? _statusFamily;
   Timer? _firstTick;
 
-  /// Nhấn giữ nút ✨ → Ghi nhanh.
+  /// Nhấn giữ nút trợ lý → Ghi nhanh.
   Timer? _pressTimer;
   bool _longPressed = false;
 
@@ -182,7 +183,7 @@ class _AiOverlayState extends State<AiOverlay> {
 
   bool get _visible {
     final s = context.read<AppState>();
-    return s.loggedIn && s.hasFamily && AiRouteObserver.instance.popups.value == 0;
+    return s.loggedIn && s.hasFamily && !s.locked && AiRouteObserver.instance.popups.value == 0;
   }
 
   Future<void> _refreshStatus(AppState s) async {
@@ -346,7 +347,7 @@ class _AiOverlayState extends State<AiOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    final active = context.select<AppState, bool>((s) => s.loggedIn && s.hasFamily);
+    final active = context.select<AppState, bool>((s) => s.loggedIn && s.hasFamily && !s.locked);
     final mq = MediaQuery.of(context);
     // Bàn phím đang mở (đang nhập liệu): ẩn để không che ô nhập / nút Lưu.
     if (!active || mq.viewInsets.bottom > 0) return widget.child;
@@ -454,37 +455,14 @@ class _AiButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Material(
-            shape: const CircleBorder(),
-            elevation: 6,
-            shadowColor: cs.primary.withValues(alpha: .5),
-            child: Ink(
-              width: size,
-              height: size,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [cs.primary, cs.tertiary],
-                ),
-              ),
-              child: Icon(Icons.auto_awesome_rounded, color: cs.onPrimary, size: 28),
-            ),
-          ),
-          if (busy)
-            SizedBox(
-              width: size - 4,
-              height: size - 4,
-              child: CircularProgressIndicator(strokeWidth: 2, color: cs.onPrimary.withValues(alpha: .8)),
-            ),
-        ],
+    return Tooltip(
+      message: 'Trợ lý — bấm để hỏi, nhấn giữ để ghi nhanh',
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: [BoxShadow(color: cs.primary.withValues(alpha: .35), blurRadius: 12, offset: const Offset(0, 4))],
+        ),
+        child: AiMascot(size: size, busy: busy),
       ),
     );
   }
@@ -666,7 +644,6 @@ class _AiChatSheetState extends State<AiChatSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final mq = MediaQuery.of(context);
     final asked = _messages.where((m) => m.role == 'user').map((m) => m.content).toSet();
     final chips = widget.chips.where((c) => !asked.contains(c)).take(4).toList();
@@ -682,7 +659,7 @@ class _AiChatSheetState extends State<AiChatSheet> {
               padding: const EdgeInsets.fromLTRB(16, 0, 8, 4),
               child: Row(
                 children: [
-                  Icon(Icons.auto_awesome_rounded, color: cs.primary),
+                  AiMascot(size: 32, busy: _busy),
                   const SizedBox(width: 8),
                   Expanded(child: Text('Trợ lý tài chính', style: Theme.of(context).textTheme.titleMedium)),
                   IconButton(

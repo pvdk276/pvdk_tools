@@ -5,6 +5,7 @@ import '../core/format.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/ai_guide.dart';
+import '../widgets/app_lock.dart';
 import '../widgets/common.dart';
 import '../widgets/responsive.dart';
 
@@ -111,6 +112,13 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ]),
             _group(context, [
+              _tile(
+                s.passcodeOn ? Icons.lock_rounded : Icons.lock_open_rounded,
+                const Color(0xFF0EA5E9),
+                'Khóa ứng dụng bằng mã',
+                s.passcodeOn ? 'Đang bật · ${AppState.lockAfterOptions[s.lockAfter] ?? ''}' : 'Đang tắt',
+                () => open(const AppLockSettingsScreen()),
+              ),
               _tile(
                 Icons.palette_rounded,
                 cs.primary,
