@@ -293,12 +293,17 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     }
   }
 
-  /// Còn lại thực tế của tháng tài chính [period] (cho nút điền nhanh ở ô số tiền).
+  /// Còn lại thực tế của tháng tài chính [period] (cho nút điền nhanh ở ô số tiền),
+  /// lọc theo thành viên thực hiện giao dịch (gia đình nhiều thành viên).
   Future<void> _loadRemaining(DateTime period) async {
     final api = context.read<AppState>().api;
+    final member = _members.length > 1 ? _performerId : null;
     try {
-      final r = await api.get(api.f('remaining/plan'), query: {'year': period.year, 'month': period.month});
-      if (!mounted || period != _parentsPeriod) return;
+      final r = await api.get(
+        api.f('remaining/plan'),
+        query: {'year': period.year, 'month': period.month, 'member_id': ?member},
+      );
+      if (!mounted || period != _parentsPeriod || member != (_members.length > 1 ? _performerId : null)) return;
       final actual = (r as Map)['actual'];
       setState(() => _remainingActual = actual is Map && actual['actual'] != null ? toNum(actual['actual']) : null);
     } catch (_) {
@@ -325,6 +330,16 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       if (bal > 0) QuickAmount('Số dư', bal),
       if (rem > 0) QuickAmount('Còn lại', rem, icon: Icons.savings_rounded),
     ];
+  }
+
+  /// Đổi người thực hiện: tải lại Còn lại thực tế của người đó.
+  void _setPerformer(int? id) {
+    if (id == _performerId) return;
+    setState(() {
+      _performerId = id;
+      _remainingActual = null;
+    });
+    if (_loaded && _parentsPeriod != null) _loadRemaining(_parentsPeriod!);
   }
 
   /// Gọi sau khi đổi ngày / cách trả / thẻ / loại: tải lại mục cha nếu tháng tính thay đổi.
@@ -575,7 +590,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                       visualDensity: VisualDensity.compact,
                       selected: _performerId == m['id'],
                       showCheckmark: false,
-                      onSelected: (_) => setState(() => _performerId = m['id'] as int),
+                      onSelected: (_) => _setPerformer(m['id'] as int),
                     ),
                   ),
               ],
@@ -988,12 +1003,12 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               textAlign: TextAlign.center,
               keyboardType: TextInputType.number,
               inputFormatters: [CalcMoneyFormatter()],
-              style: TextStyle(fontSize: 38, fontWeight: FontWeight.w800, color: _color, letterSpacing: -1),
+              style: TextStyle(fontSize: 48, fontWeight: FontWeight.w800, color: _color, letterSpacing: -1),
               decoration: InputDecoration(
                 hintText: '0',
                 hintStyle: TextStyle(color: _color.withValues(alpha: .35)),
                 suffixText: '₫',
-                suffixStyle: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: _color),
+                suffixStyle: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: _color),
                 isDense: true,
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
@@ -1279,10 +1294,10 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
             label: 'Người chuyển',
             icon: Icons.person_pin_rounded,
             selected: _performerId,
-            onSelected: (id) => setState(() {
-              _performerId = id;
+            onSelected: (id) {
               if (_receiverId == id) _receiverId = null;
-            }),
+              _setPerformer(id);
+            },
           ),
         if (!legacy && _members.length > 1)
           _memberChips(
