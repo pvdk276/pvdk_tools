@@ -111,6 +111,14 @@ class SettingsScreen extends StatelessWidget {
                     '${const {'light': 'Sáng', 'dark': 'Tối'}[s.themeMode] ?? 'Theo máy'}',
                 () => showThemePicker(context),
               ),
+              SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                secondary: const IconBubble(Icons.filter_alt_off_rounded, color: Color(0xFF64748B), size: 38),
+                title: const Text('Bỏ Chênh lệch, Chuyển tiền khỏi thống kê', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('Thẻ "Theo danh mục" và tổng Thu/Chi ở màn Giao dịch', style: TextStyle(fontSize: 12.5)),
+                value: s.hideInternalStats,
+                onChanged: s.setHideInternalStats,
+              ),
             ]),
             _group(context, [
               _tile(Icons.dns_rounded, cs.outline, 'Máy chủ', s.api.baseUrl, null),

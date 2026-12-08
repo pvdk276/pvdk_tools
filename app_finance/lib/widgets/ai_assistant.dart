@@ -87,8 +87,13 @@ class _AiOverlayState extends State<AiOverlay> {
   static const _interval = Duration(seconds: 10);
   static const _showFor = Duration(seconds: 8);
 
+  /// Dịch quá ngưỡng này (px) mới tính là kéo; nhỏ hơn = bấm.
+  static const _dragSlop = 4.0;
+
   Offset? _pos;
   bool _dragging = false;
+  Offset? _downAt;
+  Offset _startPos = Offset.zero;
   Timer? _timer;
   Timer? _hideTimer;
   Map? _shown;
@@ -185,6 +190,18 @@ class _AiOverlayState extends State<AiOverlay> {
     if (mounted) setState(() => _chatOpen = false);
   }
 
+  /// Thả tay: dính vào mép trái / phải gần nhất.
+  void _snap(Size screen) {
+    final p = _pos;
+    setState(() {
+      _dragging = false;
+      if (p != null) {
+        final right = p.dx + _size / 2 > screen.width / 2;
+        _pos = Offset(right ? screen.width - _size - _margin : _margin, p.dy);
+      }
+    });
+  }
+
   Offset _clamp(Offset p, Size screen, EdgeInsets pad) => Offset(
     p.dx.clamp(_margin, screen.width - _size - _margin),
     p.dy.clamp(pad.top + _margin, screen.height - pad.bottom - _size - _margin),
@@ -230,19 +247,41 @@ class _AiOverlayState extends State<AiOverlay> {
               curve: Curves.easeOutCubic,
               left: pos.dx,
               top: pos.dy,
-              child: GestureDetector(
-                onPanStart: (_) => setState(() {
-                  _dragging = true;
-                  _shown = null;
-                }),
-                onPanUpdate: (d) => setState(() => _pos = _clamp(pos + d.delta, screen, pad)),
-                // Thả tay: dính vào mép trái / phải gần nhất.
-                onPanEnd: (_) => setState(() {
-                  _dragging = false;
-                  _pos = Offset(onRight ? screen.width - _size - _margin : _margin, pos.dy);
-                }),
-                onTap: () => _openChat(),
-                child: _AiButton(size: _size, busy: _fetching),
+              // Xử lý con trỏ trực tiếp: GestureDetector.onPan cần kéo ~36px mới nhận và tranh với onTap → khó kéo.
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (e) {
+                  _downAt = e.position;
+                  _startPos = pos;
+                },
+                onPointerMove: (e) {
+                  final down = _downAt;
+                  if (down == null) return;
+                  final delta = e.position - down;
+                  if (!_dragging && delta.distance < _dragSlop) return;
+                  setState(() {
+                    _dragging = true;
+                    _shown = null;
+                    _pos = _clamp(_startPos + delta, screen, pad);
+                  });
+                },
+                onPointerUp: (_) {
+                  _downAt = null;
+                  if (!_dragging) {
+                    _openChat();
+                    return;
+                  }
+                  _snap(screen);
+                },
+                onPointerCancel: (_) {
+                  _downAt = null;
+                  if (_dragging) _snap(screen);
+                },
+                child: AnimatedScale(
+                  scale: _dragging ? 1.12 : 1,
+                  duration: const Duration(milliseconds: 120),
+                  child: _AiButton(size: _size, busy: _fetching),
+                ),
               ),
             ),
           ],

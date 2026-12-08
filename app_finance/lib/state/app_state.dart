@@ -35,6 +35,20 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Danh mục nội bộ (không phải thu/chi thật) có thể bỏ khỏi thống kê.
+  static const statsExcludable = {'Chênh lệch', 'Chuyển tiền'};
+
+  /// Bỏ "Chênh lệch", "Chuyển tiền" khỏi thống kê (thẻ Theo danh mục, tổng ở màn Giao dịch) — lưu trên máy.
+  bool get hideInternalStats => _prefs.getBool('stats_hide_internal') ?? false;
+
+  Future<void> setHideInternalStats(bool v) async {
+    await _prefs.setBool('stats_hide_internal', v);
+    notifyListeners();
+  }
+
+  /// Danh mục [name] có bị bỏ khỏi thống kê không (theo cài đặt).
+  bool excludedFromStats(String? name) => hideInternalStats && statsExcludable.contains(name);
+
   Map<String, dynamic>? user;
   Map<String, dynamic>? family;
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);

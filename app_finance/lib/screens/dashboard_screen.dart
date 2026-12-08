@@ -828,8 +828,19 @@ class _ByCategoryState extends State<_ByCategory> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final d = widget.data[_kind] ?? {'items': [], 'total': 0};
-    final items = List.from(d['items'] ?? []);
+    final s = context.watch<AppState>();
+    final raw = widget.data[_kind] ?? {'items': [], 'total': 0};
+    var d = raw;
+    var items = List.from(raw['items'] ?? []);
+    // Tùy chọn: bỏ "Chênh lệch", "Chuyển tiền" → tính lại tổng và tỷ lệ.
+    if (s.hideInternalStats) {
+      items = items.where((i) => !s.excludedFromStats(i['name'])).toList();
+      final total = items.fold<double>(0, (a, i) => a + toNum(i['amount']));
+      items = [
+        for (final i in items) {...i, 'share': total > 0 ? (toNum(i['amount']) / total * 1000).round() / 10 : 0},
+      ];
+      d = {...raw, 'total': total, 'items': items};
+    }
     final shown = _all ? items : items.take(_top).toList();
     final color = _kind == 'income' ? AppColors.income : AppColors.expense;
     return SectionCard(

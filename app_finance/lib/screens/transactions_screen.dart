@@ -362,8 +362,13 @@ class _Totals extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = context.watch<AppState>();
+    final hidden = s.hideInternalStats;
     // Chi bằng thẻ sau ngày chốt sao kê: hiện ở tháng chi nhưng tính vào tổng tháng sau.
-    final confirmed = list.where((t) => t['status'] == 'confirmed' && t['period_shift'] != 'next');
+    // Tùy chọn: bỏ "Chênh lệch", "Chuyển tiền" (không phải thu/chi thật) khỏi tổng.
+    final confirmed = list.where(
+      (t) => t['status'] == 'confirmed' && t['period_shift'] != 'next' && !s.excludedFromStats(t['category']?['name']),
+    );
     final income = confirmed.where((t) => t['kind'] == 'income').fold<double>(0, (a, t) => a + toNum(t['amount']));
     // Chi thực tế = khoản chi đã tích "Đã thanh toán"; khoản đã nhập chưa thanh toán tách riêng.
     final expense = confirmed
@@ -395,6 +400,15 @@ class _Totals extends StatelessWidget {
             ],
           ),
         ),
+        if (hidden)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: IconText(
+              Icons.filter_alt_off_rounded,
+              'Không tính ${AppState.statsExcludable.join(', ')} (đổi trong Khác)',
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
         if (pending > 0)
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
