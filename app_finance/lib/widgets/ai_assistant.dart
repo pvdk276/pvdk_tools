@@ -137,6 +137,9 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
 
   Offset? _pos;
   bool _dragging = false;
+
+  /// Vị trí icon trong lúc kéo: cập nhật qua notifier (chỉ dựng lại icon), không setState cả lớp phủ mỗi khung hình.
+  final _dragPos = ValueNotifier<Offset?>(null);
   Timer? _autoHide;
   String? _lastMessage;
 
@@ -199,6 +202,7 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
     _pressTimer?.cancel();
     _autoHide?.cancel();
     _hold.dispose();
+    _dragPos.dispose();
     super.dispose();
   }
 
@@ -509,7 +513,8 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
 
   /// Thả tay: dính vào mép trái / phải gần nhất.
   void _snap(Size screen) {
-    final p = _pos;
+    final p = _dragPos.value ?? _pos;
+    _dragPos.value = null;
     setState(() {
       _dragging = false;
       if (p != null) {
@@ -549,7 +554,8 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
             onPointerMove: _holdMove,
             onPointerUp: _holdEnd,
             onPointerCancel: _holdEnd,
-            child: child!,
+            // Lớp vẽ riêng: kéo icon trợ lý không bắt vẽ lại cả màn hình app bên dưới.
+            child: RepaintBoundary(child: child!),
           ),
           if (_holdRect != null && _holdAt != null)
             Positioned.fill(
@@ -589,11 +595,15 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
                   },
                 ),
               ),
-            AnimatedPositioned(
-              duration: _dragging ? Duration.zero : const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              left: pos.dx,
-              top: pos.dy,
+            ValueListenableBuilder<Offset?>(
+              valueListenable: _dragPos,
+              builder: (context, drag, icon) => AnimatedPositioned(
+                duration: drag != null ? Duration.zero : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                left: (drag ?? pos).dx,
+                top: (drag ?? pos).dy,
+                child: icon!,
+              ),
               // Xử lý con trỏ trực tiếp: GestureDetector.onPan cần kéo ~36px mới nhận và tranh với onTap → khó kéo.
               child: Listener(
                 behavior: HitTestBehavior.opaque,
@@ -613,12 +623,15 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
                   if (down == null) return;
                   final delta = e.position - down;
                   if (!_dragging && delta.distance < _dragSlop) return;
-                  _pressTimer?.cancel();
-                  setState(() {
-                    _dragging = true;
-                    _shown = null;
-                    _pos = _clamp(_startPos + delta, screen, pad);
-                  });
+                  if (!_dragging) {
+                    // Bắt đầu kéo: dựng lại lớp phủ một lần (ẩn bong bóng, phóng to icon).
+                    _pressTimer?.cancel();
+                    setState(() {
+                      _dragging = true;
+                      _shown = null;
+                    });
+                  }
+                  _dragPos.value = _clamp(_startPos + delta, screen, pad);
                 },
                 onPointerUp: (_) {
                   _downAt = null;
@@ -638,10 +651,12 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
                   _pressTimer?.cancel();
                   if (_dragging) _snap(screen);
                 },
-                child: AnimatedScale(
-                  scale: _dragging ? 1.12 : 1,
-                  duration: const Duration(milliseconds: 120),
-                  child: _AiButton(size: _size, busy: _fetching),
+                child: RepaintBoundary(
+                  child: AnimatedScale(
+                    scale: _dragging ? 1.12 : 1,
+                    duration: const Duration(milliseconds: 120),
+                    child: _AiButton(size: _size, busy: _fetching),
+                  ),
                 ),
               ),
             ),
