@@ -106,6 +106,60 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Nền thẻ "Còn lại" ở Tổng quan: 'gradient' (mặc định), tên hoa văn (stripes, dots… — xem markPatterns) hoặc 'image'.
+  String get heroStyle => _prefs.getString('hero_style') ?? 'gradient';
+
+  /// Ảnh nền thẻ "Còn lại" (JPG đã thu nhỏ, lưu base64 trên máy). Giải mã một lần rồi nhớ.
+  Uint8List? get heroImage {
+    final raw = _prefs.getString('hero_image');
+    if (raw == null) return null;
+    if (_heroImageRaw != raw) {
+      _heroImageRaw = raw;
+      try {
+        _heroImage = base64Decode(raw);
+      } catch (_) {
+        _heroImage = null;
+      }
+    }
+    return _heroImage;
+  }
+
+  String? _heroImageRaw;
+  Uint8List? _heroImage;
+
+  /// Độ đậm lớp phủ trên ảnh nền (0.2–0.85) để chữ trắng luôn đọc rõ.
+  double get heroOverlay => _prefs.getDouble('hero_overlay') ?? .5;
+
+  /// Vị trí ảnh trong thẻ (điểm neo -1…1 theo mỗi chiều) và mức phóng to (1 = vừa khít thẻ).
+  double get heroAlignX => _prefs.getDouble('hero_align_x') ?? 0;
+  double get heroAlignY => _prefs.getDouble('hero_align_y') ?? 0;
+  double get heroZoom => _prefs.getDouble('hero_zoom') ?? 1;
+
+  /// Đổi nền thẻ "Còn lại". [image] chỉ dùng khi chọn ảnh mới.
+  Future<void> setHero({
+    String? style,
+    Uint8List? image,
+    double? overlay,
+    double? alignX,
+    double? alignY,
+    double? zoom,
+  }) async {
+    if (image != null) await _prefs.setString('hero_image', base64Encode(image));
+    if (style != null) await _prefs.setString('hero_style', style);
+    if (overlay != null) await _prefs.setDouble('hero_overlay', overlay.clamp(.2, .85));
+    if (alignX != null) await _prefs.setDouble('hero_align_x', alignX.clamp(-1, 1));
+    if (alignY != null) await _prefs.setDouble('hero_align_y', alignY.clamp(-1, 1));
+    if (zoom != null) await _prefs.setDouble('hero_zoom', zoom.clamp(1, 4));
+    notifyListeners();
+  }
+
+  /// Bỏ ảnh nền (về nền mặc định).
+  Future<void> clearHeroImage() async {
+    await _prefs.remove('hero_image');
+    if (heroStyle == 'image') await _prefs.setString('hero_style', 'gradient');
+    notifyListeners();
+  }
+
   /// Bật / tắt trợ lý AI (lưu trên máy). Tắt: ẩn icon + bong bóng trợ lý, nhấn giữ để hỏi, quét hóa đơn.
   bool get aiEnabled => _prefs.getBool('ai_enabled') ?? true;
 
@@ -164,6 +218,16 @@ class AppState extends ChangeNotifier {
 
   Future<void> setAiSuggest(bool v) async {
     await _prefs.setBool('ai_suggest', v);
+    notifyListeners();
+  }
+
+  /// Bấm ✕ trên bong bóng trợ lý: im lặng bấy nhiêu phút (không hiện gợi ý nào, kể cả hướng dẫn màn hình).
+  static const aiPauseOptions = {1: '1 phút', 5: '5 phút', 15: '15 phút', 30: '30 phút', 60: '1 giờ', 240: '4 giờ'};
+
+  int get aiPauseMinutes => _prefs.getInt('ai_pause_minutes') ?? 5;
+
+  Future<void> setAiPauseMinutes(int minutes) async {
+    await _prefs.setInt('ai_pause_minutes', minutes);
     notifyListeners();
   }
 

@@ -8,6 +8,7 @@ import '../widgets/ai_guide.dart';
 import '../widgets/app_lock.dart';
 import '../widgets/common.dart';
 import '../widgets/responsive.dart';
+import 'theme_settings_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -113,9 +114,8 @@ class SettingsScreen extends StatelessWidget {
                 Icons.palette_rounded,
                 cs.primary,
                 'Giao diện',
-                '${themeSeeds.firstWhere((t) => t.$2.toARGB32() == (s.themeColor ?? AppColors.seed.toARGB32()), orElse: () => themeSeeds.first).$1} · '
-                    '${const {'light': 'Sáng', 'dark': 'Tối'}[s.themeMode] ?? 'Theo máy'}',
-                () => showThemePicker(context),
+                '${themeColorName(s)} · ${const {'light': 'Sáng', 'dark': 'Tối'}[s.themeMode] ?? 'Theo máy'}',
+                () => open(const ThemeSettingsScreen()),
               ),
               SwitchListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
@@ -139,6 +139,14 @@ class SettingsScreen extends StatelessWidget {
                 value: s.aiEnabled,
                 onChanged: s.setAiEnabled,
               ),
+              if (s.aiEnabled)
+                _tile(
+                  Icons.notifications_paused_rounded,
+                  const Color(0xFF5856D6),
+                  'Im lặng khi tắt gợi ý',
+                  AppState.aiPauseOptions[s.aiPauseMinutes] ?? '${s.aiPauseMinutes} phút',
+                  () => _pickAiPause(context, s),
+                ),
               SwitchListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                 secondary: const IconBubble(
@@ -208,6 +216,46 @@ class SettingsScreen extends StatelessWidget {
       ],
     ),
   );
+
+  /// Thời gian trợ lý im lặng sau khi bấm ✕ trên bong bóng gợi ý.
+  Future<void> _pickAiPause(BuildContext context, AppState s) async {
+    final v = await showDialog<int>(
+      context: context,
+      builder: (c) => AppDialog(
+        wide: false,
+        icon: const Icon(Icons.notifications_paused_rounded),
+        title: const Text('Im lặng khi tắt gợi ý'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Bấm ✕ trên bong bóng trợ lý thì không hiện gợi ý nào (kể cả hướng dẫn khi chuyển màn hình) trong:',
+              style: TextStyle(fontSize: 13.5),
+            ),
+            const SizedBox(height: 8),
+            RadioGroup<int>(
+              groupValue: s.aiPauseMinutes,
+              onChanged: (v) => Navigator.pop(c, v),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final e in AppState.aiPauseOptions.entries)
+                    RadioListTile<int>(
+                      value: e.key,
+                      title: Text(e.value),
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (v != null) await s.setAiPauseMinutes(v);
+  }
 
   Widget _tile(IconData icon, Color color, String title, String? value, VoidCallback? onTap) => Builder(
     builder: (context) {
@@ -719,66 +767,3 @@ class _ReportScreenState extends State<ReportScreen> {
 }
 
 /// Chọn màu theme và chế độ sáng/tối (lưu trên máy, áp dụng ngay).
-Future<void> showThemePicker(BuildContext context) => showDialog<void>(
-  context: context,
-  builder: (c) {
-    final s = c.watch<AppState>();
-    final current = s.themeColor ?? AppColors.seed.toARGB32();
-    return AppDialog(
-      icon: const Icon(Icons.palette_rounded),
-      title: const Text('Giao diện'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('Màu chủ đạo', style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              for (final (name, color) in themeSeeds)
-                Tooltip(
-                  message: name,
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => s.setTheme(color: color.toARGB32()),
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: color.toARGB32() == current ? Theme.of(c).colorScheme.onSurface : Colors.transparent,
-                          width: 3,
-                        ),
-                      ),
-                      child: color.toARGB32() == current ? const Icon(Icons.check_rounded, color: Colors.white) : null,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          const Text('Chế độ', style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'system', icon: Icon(Icons.brightness_auto_rounded), label: Text('Theo máy')),
-                ButtonSegment(value: 'light', icon: Icon(Icons.light_mode_rounded), label: Text('Sáng')),
-                ButtonSegment(value: 'dark', icon: Icon(Icons.dark_mode_rounded), label: Text('Tối')),
-              ],
-              selected: {s.themeMode},
-              showSelectedIcon: false,
-              onSelectionChanged: (v) => s.setTheme(mode: v.first),
-            ),
-          ),
-        ],
-      ),
-      actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Xong'))],
-    );
-  },
-);

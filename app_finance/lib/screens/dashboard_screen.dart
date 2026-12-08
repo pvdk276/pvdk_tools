@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +9,7 @@ import '../core/icons.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import '../widgets/common.dart';
+import '../widgets/hero_background.dart';
 import '../widgets/responsive.dart';
 import '../widgets/year_goal.dart';
 import 'transactions_screen.dart';
@@ -220,6 +223,12 @@ class _RemainingHero extends StatelessWidget {
     final diff = toNum(r['difference']);
     // Lọc theo thành viên mà người đó không có kế hoạch nào → chỉ hiện số thực tế.
     final hasPlan = r['planned'] != null;
+    final style = context.select<AppState, String>((s) => s.heroStyle);
+    final image = context.select<AppState, Uint8List?>((s) => s.heroImage);
+    final overlay = context.select<AppState, double>((s) => s.heroOverlay);
+    final align = context.select<AppState, Alignment>((s) => Alignment(s.heroAlignX, s.heroAlignY));
+    final zoom = context.select<AppState, double>((s) => s.heroZoom);
+    final photo = style == 'image' && image != null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
       child: DecoratedBox(
@@ -230,113 +239,118 @@ class _RemainingHero extends StatelessWidget {
         child: Material(
           borderRadius: BorderRadius.circular(28),
           clipBehavior: Clip.antiAlias,
-          child: Ink(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                // Nền đậm (pha tối từ màu theme) để chữ trắng luôn rõ ở mọi màu theme / chế độ.
-                colors: [
-                  Color.lerp(cs.primary, Colors.white, .08)!,
-                  Color.lerp(cs.primary, const Color(0xFF0B1220), .45)!,
-                  Color.lerp(cs.primary, const Color(0xFF0B1220), .72)!,
-                ],
+          color: Colors.transparent,
+          // Nền (chuyển màu / hoa văn / ảnh + lớp phủ) chọn ở Cài đặt › Giao diện.
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: HeroBackground(
+                  style: style,
+                  color: cs.primary,
+                  image: image,
+                  overlay: overlay,
+                  alignment: align,
+                  zoom: zoom,
+                ),
               ),
-            ),
-            child: InkWell(
-              onTap: editActual ? () => _editActual(context) : null,
-              child: Stack(
-                children: [
-                  // Đốm sáng mềm phía sau: tạo chiều sâu cho lớp kính của các viên số liệu.
-                  Positioned(right: -40, top: -50, child: _glow(170, .22)),
-                  Positioned(left: -30, bottom: -70, child: _glow(150, .12)),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: editActual ? () => _editActual(context) : null,
+                  child: Stack(
+                    children: [
+                      // Đốm sáng mềm phía sau: tạo chiều sâu cho lớp kính của các viên số liệu (ảnh nền thì bỏ).
+                      if (!photo) Positioned(right: -40, top: -50, child: _glow(170, .22)),
+                      if (!photo) Positioned(left: -30, bottom: -70, child: _glow(150, .12)),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(Icons.savings_rounded, color: white70, size: 18),
-                            SizedBox(width: 8),
-                            Text(
-                              'Còn lại thực tế',
-                              style: TextStyle(color: white70, fontWeight: FontWeight.w600, fontSize: 15),
+                            Row(
+                              children: [
+                                Icon(Icons.savings_rounded, color: white70, size: 18),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Còn lại thực tế',
+                                  style: TextStyle(color: white70, fontWeight: FontWeight.w600, fontSize: 15),
+                                ),
+                                if (editActual) ...[
+                                  const Spacer(),
+                                  IconButton(
+                                    tooltip: 'Nhập Còn lại thực tế',
+                                    visualDensity: VisualDensity.compact,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                    style: IconButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: .18)),
+                                    icon: const Icon(Icons.edit_rounded, color: Colors.white, size: 18),
+                                    onPressed: () => _editActual(context),
+                                  ),
+                                ],
+                              ],
                             ),
-                            if (editActual) ...[
-                              const Spacer(),
-                              IconButton(
-                                tooltip: 'Nhập Còn lại thực tế',
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                                style: IconButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: .18)),
-                                icon: const Icon(Icons.edit_rounded, color: Colors.white, size: 18),
-                                onPressed: () => _editActual(context),
+                            const SizedBox(height: 8),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                money(r['actual']),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 38,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -1.2,
+                                  height: 1.15,
+                                ),
                               ),
-                            ],
+                            ),
+                            if (hasPlan) const SizedBox(height: 14),
+                            if (hasPlan)
+                              Row(
+                                children: [
+                                  Expanded(
+                                    // Bấm để sửa kế hoạch Còn lại cuối tháng (phản ánh vào kế hoạch các tháng sau).
+                                    child: GestureDetector(
+                                      onTap: readOnly
+                                          ? null
+                                          : () async {
+                                              final s = context.read<AppState>();
+                                              try {
+                                                final plan = await s.api.get(
+                                                  s.api.f('remaining/plan'),
+                                                  query: {'year': s.year, 'month': s.monthNo},
+                                                );
+                                                if (context.mounted) await editRemainingPlan(context, plan);
+                                              } catch (e) {
+                                                if (context.mounted) showError(context, e);
+                                              }
+                                            },
+                                      child: _pill(
+                                        Icons.flag_rounded,
+                                        'Kế hoạch',
+                                        editable: !readOnly,
+                                        money(r['planned'], symbol: false),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: _pill(
+                                      Icons.compare_arrows_rounded,
+                                      'Chênh lệch',
+                                      '${diff > 0 ? '+' : ''}${money(diff, symbol: false)}',
+                                    ),
+                                  ),
+                                ],
+                              ),
                           ],
                         ),
-                        const SizedBox(height: 8),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            money(r['actual']),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 38,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -1.2,
-                              height: 1.15,
-                            ),
-                          ),
-                        ),
-                        if (hasPlan) const SizedBox(height: 14),
-                        if (hasPlan)
-                          Row(
-                            children: [
-                              Expanded(
-                                // Bấm để sửa kế hoạch Còn lại cuối tháng (phản ánh vào kế hoạch các tháng sau).
-                                child: GestureDetector(
-                                  onTap: readOnly
-                                      ? null
-                                      : () async {
-                                          final s = context.read<AppState>();
-                                          try {
-                                            final plan = await s.api.get(
-                                              s.api.f('remaining/plan'),
-                                              query: {'year': s.year, 'month': s.monthNo},
-                                            );
-                                            if (context.mounted) await editRemainingPlan(context, plan);
-                                          } catch (e) {
-                                            if (context.mounted) showError(context, e);
-                                          }
-                                        },
-                                  child: _pill(
-                                    Icons.flag_rounded,
-                                    'Kế hoạch',
-                                    editable: !readOnly,
-                                    money(r['planned'], symbol: false),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: _pill(
-                                  Icons.compare_arrows_rounded,
-                                  'Chênh lệch',
-                                  '${diff > 0 ? '+' : ''}${money(diff, symbol: false)}',
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),

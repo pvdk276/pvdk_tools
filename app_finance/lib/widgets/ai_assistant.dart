@@ -125,8 +125,6 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
   /// Mỗi câu (kể cả giới thiệu màn hình) hiện 10 giây rồi tự đóng.
   static const _visibleFor = Duration(seconds: 10);
 
-  /// Bấm ✕ trên bong bóng: im lặng 5 phút — không hiện câu nào, kể cả hướng dẫn khi chuyển màn hình.
-  static const _pauseAfterClose = Duration(minutes: 5);
   static const _statusMaxAge = Duration(minutes: 10);
 
   /// Nhấn giữ để hỏi: đủ 3 giây mới hỏi; hiệu ứng bắt đầu ở 15% (~0,45 giây) để chạm thường không bị nhấp nháy.
@@ -582,8 +580,10 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
                   onAsk: () => _onNudge(_shown!, ask: true),
                   onClose: () {
                     NudgeLimiter.done(context.read<AppState>(), _shown!);
-                    // Bấm ✕ (cả giới thiệu màn hình): tắt mọi gợi ý 5 phút.
-                    _pausedUntil = DateTime.now().add(_pauseAfterClose);
+                    // Bấm ✕ (cả giới thiệu màn hình): tắt mọi gợi ý, kể cả hướng dẫn khi chuyển màn hình,
+                    // trong thời gian im lặng đặt ở Cài đặt (mặc định 5 phút).
+                    final minutes = context.read<AppState>().aiPauseMinutes;
+                    _pausedUntil = DateTime.now().add(Duration(minutes: minutes));
                     _shown!.onDone?.call();
                     _hide();
                   },
@@ -809,7 +809,11 @@ class _SuggestionBubble extends StatelessWidget {
         child: Material(
           elevation: 4,
           color: cs.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(16),
+          // Viền màu chủ đạo: phân biệt bong bóng trợ lý với thẻ / hộp thoại khác.
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: cs.primary, width: 1.5),
+          ),
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
             onTap: onTap,
