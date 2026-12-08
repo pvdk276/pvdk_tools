@@ -119,12 +119,11 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
   static const _size = 56.0;
   static const _margin = 12.0;
 
-  /// Mỗi 10 giây (tính từ lúc hiện câu trước) hiện một câu mới trên bong bóng.
+  /// Bong bóng đóng xong 10 giây mới hiện câu kế tiếp.
   static const _interval = Duration(seconds: 10);
 
-  /// Bong bóng tự đóng sau 3 giây; giới thiệu màn hình (dài hơn) 5 giây.
-  static const _visibleFor = Duration(seconds: 3);
-  static const _introVisibleFor = Duration(seconds: 5);
+  /// Mỗi câu (kể cả giới thiệu màn hình) hiện 10 giây rồi tự đóng.
+  static const _visibleFor = Duration(seconds: 10);
 
   /// Bấm ✕ trên bong bóng: im lặng một lúc.
   static const _pauseAfterClose = Duration(minutes: 3);
@@ -348,14 +347,13 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
   void _show(AiNudge n) {
     _lastMessage = n.message;
     setState(() => _shown = n);
-    // Hiện 3 giây rồi tự đóng; câu kế tiếp sau 10 giây tính từ lúc hiện câu này.
+    // Hiện 10 giây rồi tự đóng; trong lúc hiện không đổi câu (chu kỳ chạy lại khi bong bóng đóng).
     _autoHide?.cancel();
-    _autoHide = Timer(n.sticky ? _introVisibleFor : _visibleFor, _autoClose);
+    _autoHide = Timer(_visibleFor, _autoClose);
     _timer?.cancel();
-    _timer = Timer.periodic(_interval, (_) => _tick());
   }
 
-  /// Hết 3 giây: đóng bong bóng. Đang chạm / kéo icon thì chờ thêm chút.
+  /// Hết 10 giây: đóng bong bóng. Đang chạm / kéo icon thì chờ thêm chút.
   void _autoClose() {
     if (!mounted || _shown == null) return;
     if (_dragging || _holdPointer != null) {
@@ -365,8 +363,11 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
     _hide();
   }
 
+  /// Đóng bong bóng; câu kế tiếp sau 10 giây tính từ lúc đóng (lượt nào không có câu thì 10 giây sau thử lại).
   void _hide() {
     _autoHide?.cancel();
+    _timer?.cancel();
+    _timer = Timer.periodic(_interval, (_) => _tick());
     setState(() => _shown = null);
   }
 
