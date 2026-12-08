@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
+import '../widgets/ai_guide.dart';
 import '../widgets/common.dart';
 import '../widgets/responsive.dart';
 
@@ -63,6 +64,13 @@ class SettingsScreen extends StatelessWidget {
               // Thành viên: chỉ xem thành viên và ngày bắt đầu tháng.
               if (!s.isMember) ...[
                 _tile(
+                  Icons.rocket_launch_rounded,
+                  const Color(0xFFEC4899),
+                  'Thiết lập nhanh cùng trợ lý',
+                  'Trả lời vài câu để tạo kế hoạch tháng',
+                  () => showOnboarding(context),
+                ),
+                _tile(
                   Icons.bar_chart_rounded,
                   const Color(0xFF3B82F6),
                   'Báo cáo',
@@ -114,8 +122,14 @@ class SettingsScreen extends StatelessWidget {
               SwitchListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                 secondary: const IconBubble(Icons.filter_alt_off_rounded, color: Color(0xFF64748B), size: 38),
-                title: const Text('Bỏ Chênh lệch, Chuyển tiền khỏi thống kê', style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text('Thẻ "Theo danh mục" và tổng Thu/Chi ở màn Giao dịch', style: TextStyle(fontSize: 12.5)),
+                title: const Text(
+                  'Bỏ Chênh lệch, Chuyển tiền khỏi thống kê',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text(
+                  'Thẻ "Theo danh mục" và tổng Thu/Chi ở màn Giao dịch',
+                  style: TextStyle(fontSize: 12.5),
+                ),
                 value: s.hideInternalStats,
                 onChanged: s.setHideInternalStats,
               ),

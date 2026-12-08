@@ -23,6 +23,8 @@ class TransactionFormScreen extends StatefulWidget {
     this.initialParent,
     this.initialDate,
     this.initialCategoryId,
+    this.initialAmount,
+    this.initialDescription,
   });
 
   final dynamic existing;
@@ -36,6 +38,10 @@ class TransactionFormScreen extends StatefulWidget {
 
   /// Mở từ một danh mục có kế hoạch trong tháng.
   final int? initialCategoryId;
+
+  /// Điền sẵn từ trợ lý AI (VD "trưa nay ăn phở 50k"): người dùng kiểm tra rồi tự bấm Lưu.
+  final double? initialAmount;
+  final String? initialDescription;
 
   /// Mở từ màn "Khoản chi có chi tiết": chi tiết mới tự thuộc khoản chi này.
   final int? initialGroupId;
@@ -185,6 +191,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       if (p['payment_method'] != null && _kind == 'expense') _method = p['payment_method'];
     }
     if (e == null && widget.initialCategoryId != null) _categoryId = widget.initialCategoryId;
+    if (e == null && widget.initialAmount != null) _amount.text = moneyInput(widget.initialAmount);
+    if (e == null && (widget.initialDescription ?? '').isNotEmpty) _desc.text = widget.initialDescription!;
     _load();
   }
 

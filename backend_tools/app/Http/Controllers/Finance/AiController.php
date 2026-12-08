@@ -38,7 +38,25 @@ class AiController extends Controller
         ]);
         set_time_limit(180);
 
-        return ['reply' => $this->ai->reply($family, $data['messages'], $data['screen'], ...$this->scope($request, $family, $data))];
+        return $this->ai->reply($family, $data['messages'], $data['screen'], ...$this->scope($request, $family, $data));
+    }
+
+    /** Ghi nhanh bằng một câu: trả {kind, amount, category_id, description, date} để app mở form điền sẵn. */
+    public function parse(Request $request, Family $family)
+    {
+        $data = $request->validate(['text' => 'required|string|max:500']);
+        set_time_limit(120);
+
+        return $this->ai->parse($family, $data['text']);
+    }
+
+    /** Trạng thái để app tự nhắc (ghi chi tiêu hôm nay, lập kế hoạch, thiết lập ban đầu). Không gọi model. */
+    public function status(Request $request, Family $family)
+    {
+        $data = $request->validate(['member_id' => 'nullable|integer']);
+        $memberId = EnsureFamilyMember::ownOnly($request) ? $request->user()->id : ($data['member_id'] ?? null);
+
+        return $this->ai->status($family, $memberId ? (int) $memberId : null);
     }
 
     /** Nhận dạng ảnh hóa đơn (base64, không kèm tiền tố data:). */

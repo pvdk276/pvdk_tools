@@ -23,6 +23,24 @@ class AiService
         'wallets' => 'Ví, thẻ tín dụng, khoản vay: số dư, dư nợ thẻ, lịch trả nợ, lãi vay',
         'settings' => 'Thiết lập chung: thói quen quản lý tài chính, mục tiêu dài hạn',
         'transaction_form' => 'Đang nhập giao dịch: phân loại đúng danh mục, cân nhắc trước khi chi, ngân sách còn lại',
+        'timeline' => 'Timeline theo năm: so sánh kế hoạch và thực tế từng tháng, nhận xét tháng này, tháng sau và các tháng có biến động lớn',
+    ];
+
+    /**
+     * Hành động app làm được khi người dùng bấm gợi ý / nút dưới câu trả lời.
+     * App chỉ mở màn hình hoặc form điền sẵn, người dùng tự bấm Lưu (AI không tự ghi dữ liệu).
+     */
+    public const ACTIONS = [
+        'none' => 'không làm gì, chỉ hỏi thêm trợ lý',
+        'add_expense' => 'mở form thêm khoản chi (có thể điền sẵn amount, category_id, description)',
+        'add_income' => 'mở form thêm khoản thu (có thể điền sẵn amount, category_id, description)',
+        'quick_add' => 'mở ô "Ghi nhanh": người dùng gõ một câu như "trưa ăn phở 50k" để ghi thu/chi',
+        'open_plan' => 'mở màn Kế hoạch tháng (đặt ngân sách, khoản cố định)',
+        'open_timeline' => 'mở Timeline theo năm (xem kế hoạch / thực tế các tháng)',
+        'open_wallets' => 'mở màn Ví & Nợ (ví, thẻ tín dụng, khoản vay)',
+        'open_transactions' => 'mở danh sách giao dịch',
+        'open_dashboard' => 'mở màn Tổng quan',
+        'setup' => 'mở trình thiết lập ban đầu (ngày nhận lương, thu nhập, số tiền đang có, chi cố định)',
     ];
 
     private const SUGGESTION_COUNT = 6;
@@ -113,8 +131,12 @@ class AiService
                     'type' => 'array',
                     'items' => [
                         'type' => 'object',
-                        'properties' => ['message' => ['type' => 'string'], 'question' => ['type' => 'string']],
-                        'required' => ['message', 'question'],
+                        'properties' => [
+                            'message' => ['type' => 'string'],
+                            'question' => ['type' => 'string'],
+                            'action' => ['type' => 'string', 'enum' => array_keys(self::ACTIONS)],
+                        ],
+                        'required' => ['message', 'question', 'action'],
                     ],
                 ],
             ],
@@ -122,9 +144,11 @@ class AiService
         ];
         $prompt = "Người dùng đang ở màn hình: ".(self::SCREENS[$screen] ?? $screen).".\n"
             .'Hãy tạo '.self::SUGGESTION_COUNT.' gợi ý ngắn, khác nhau, dựa trên số liệu thật ở trên và phù hợp màn hình này. '
+            .'Người dùng có thể chưa có kiến thức tài chính: dùng lời lẽ đời thường, tránh thuật ngữ. '
             .'Mỗi gợi ý gồm: "message" — câu nhận xét hoặc câu hỏi gợi mở thật ngắn (tối đa 70 ký tự, có thể kèm 1 emoji) hiển thị trên bong bóng; '
-            .'"question" — câu hỏi đầy đủ người dùng sẽ hỏi trợ lý khi bấm vào bong bóng (viết ở ngôi người dùng, ví dụ "Vì sao tháng này mình chi ăn uống nhiều vậy?"). '
-            .'Ưu tiên cảnh báo (quá hạn, vượt kế hoạch, còn lại âm), rồi đến cơ hội tiết kiệm, rồi câu hỏi khám phá.';
+            .'"question" — câu hỏi đầy đủ người dùng sẽ hỏi trợ lý khi bấm vào bong bóng (viết ở ngôi người dùng, ví dụ "Vì sao tháng này mình chi ăn uống nhiều vậy?"); '
+            .'"action" — việc app làm khi bấm (chọn "none" nếu chỉ cần trò chuyện): '.$this->actionList().'. '
+            .'Ưu tiên cảnh báo (quá hạn, vượt kế hoạch, còn lại âm), rồi đến việc cần làm (chưa có kế hoạch, chưa ghi chi tiêu), rồi cơ hội tiết kiệm, rồi câu hỏi khám phá.';
 
         $raw = $this->chat([
             ['role' => 'system', 'content' => $this->systemPrompt($family, $year, $month, $memberId, $screen)],
@@ -133,7 +157,11 @@ class AiService
 
         $items = collect(json_decode($raw, true)['suggestions'] ?? [])
             ->filter(fn ($s) => is_array($s) && filled($s['message'] ?? null) && filled($s['question'] ?? null))
-            ->map(fn ($s) => ['message' => mb_substr(trim($s['message']), 0, 120), 'question' => trim($s['question'])])
+            ->map(fn ($s) => [
+                'message' => mb_substr(trim($s['message']), 0, 120),
+                'question' => trim($s['question']),
+                'action' => array_key_exists($s['action'] ?? '', self::ACTIONS) ? $s['action'] : 'none',
+            ])
             ->take(self::SUGGESTION_COUNT)->values()->all();
 
         if ($items) {
@@ -143,17 +171,155 @@ class AiService
         return $items;
     }
 
-    /** Trả lời hội thoại. $messages = [{role: user|assistant, content}]. */
-    public function reply(Family $family, array $messages, string $screen, int $year, int $month, ?int $memberId): string
+    /**
+     * Trả lời hội thoại kèm nút hành động. $messages = [{role: user|assistant, content}].
+     *
+     * @return array{reply: string, actions: list<array>}
+     */
+    public function reply(Family $family, array $messages, string $screen, int $year, int $month, ?int $memberId): array
     {
         $history = collect($messages)->take(-16)
             ->map(fn ($msg) => ['role' => $msg['role'] === 'assistant' ? 'assistant' : 'user', 'content' => (string) $msg['content']])
             ->values()->all();
 
-        return trim($this->chat([
-            ['role' => 'system', 'content' => $this->systemPrompt($family, $year, $month, $memberId, $screen)],
+        $cats = $family->categories()->where('is_hidden', false)->ordered()->get(['id', 'name', 'type']);
+        $schema = [
+            'type' => 'object',
+            'properties' => [
+                'reply' => ['type' => 'string'],
+                'actions' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'type' => ['type' => 'string', 'enum' => array_keys(self::ACTIONS)],
+                            'label' => ['type' => 'string'],
+                            'amount' => ['type' => ['number', 'null']],
+                            'category_id' => ['type' => ['integer', 'null']],
+                            'description' => ['type' => ['string', 'null']],
+                        ],
+                        'required' => ['type', 'label'],
+                    ],
+                ],
+            ],
+            'required' => ['reply', 'actions'],
+        ];
+        $guide = "\n\nĐỊNH DẠNG TRẢ LỜI: JSON {\"reply\": nội dung trả lời (markdown đơn giản), \"actions\": tối đa 2 nút}. "
+            .'Thêm nút khi người dùng muốn làm gì đó trong app hoặc khi một bước tiếp theo giúp ích (ví dụ người dùng nói "trưa nay ăn phở 50k" → nút add_expense điền sẵn amount 50000, category_id, description "Ăn phở"). '
+            .'Mỗi nút: type ('.$this->actionList().'), label (chữ trên nút, tối đa 30 ký tự, ví dụ "Ghi khoản chi 50.000đ"), amount/category_id/description chỉ dùng cho add_expense/add_income. '
+            .'Không cần nút thì để actions rỗng. App chỉ mở màn hình / điền sẵn form, người dùng tự bấm Lưu — đừng nói là đã lưu.'
+            ."\nDanh mục chi: ".$cats->where('type', 'expense')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ')
+            ."\nDanh mục thu: ".$cats->where('type', 'income')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ');
+
+        $raw = $this->chat([
+            ['role' => 'system', 'content' => $this->systemPrompt($family, $year, $month, $memberId, $screen).$guide],
             ...$history,
-        ]));
+        ], format: $schema);
+
+        $data = json_decode($raw, true);
+        if (! is_array($data) || ! is_string($data['reply'] ?? null)) {
+            // Model không theo định dạng: dùng nguyên văn.
+            return ['reply' => trim($raw), 'actions' => []];
+        }
+        $actions = collect($data['actions'] ?? [])
+            ->filter(fn ($a) => is_array($a) && array_key_exists($a['type'] ?? '', self::ACTIONS) && $a['type'] !== 'none')
+            ->map(function ($a) use ($cats) {
+                $tx = in_array($a['type'], ['add_expense', 'add_income'], true);
+                $catType = $a['type'] === 'add_income' ? 'income' : 'expense';
+
+                return array_filter([
+                    'type' => $a['type'],
+                    'label' => mb_substr(trim((string) ($a['label'] ?? '')), 0, 40) ?: null,
+                    'amount' => $tx && is_numeric($a['amount'] ?? null) && $a['amount'] > 0 ? round((float) $a['amount']) : null,
+                    // Chỉ nhận danh mục có thật, đúng loại thu/chi.
+                    'category_id' => $tx ? $cats->where('type', $catType)->firstWhere('id', $a['category_id'] ?? null)?->id : null,
+                    'description' => $tx && filled($a['description'] ?? null) ? mb_substr(trim($a['description']), 0, 255) : null,
+                ], fn ($v) => $v !== null);
+            })
+            ->take(2)->values()->all();
+
+        return ['reply' => trim($data['reply']), 'actions' => $actions];
+    }
+
+    /**
+     * Trạng thái để app tự nhắc: hôm nay đã ghi thu/chi chưa, tháng tài chính hiện tại đã có kế hoạch chưa,
+     * gia đình mới (chưa có dữ liệu → mời thiết lập ban đầu). Không gọi model, chạy nhanh.
+     */
+    public function status(Family $family, ?int $memberId): array
+    {
+        $today = now()->toDateString();
+        [$y, $m] = $family->periodOf(now());
+        $mine = fn ($q) => $memberId ? $q->where(fn ($q) => $q->where('user_id', $memberId)->orWhere('performed_by', $memberId)) : $q;
+        $todayKinds = $mine($family->transactions()->where('status', '!=', 'cancelled')->whereDate('transaction_date', $today))
+            ->selectRaw('kind, COUNT(*) as n')->groupBy('kind')->pluck('n', 'kind');
+        $d = $this->reports->dashboard($family, $y, $m, $memberId);
+        $planned = (float) data_get($d, 'income.planned', 0) + (float) data_get($d, 'expense.planned', 0);
+        // Thẻ / vay sắp đến hạn hoặc quá hạn (cả gia đình; thành viên chỉ xem của mình thì bỏ qua).
+        $due = $memberId ? [] : collect(data_get($d, 'due_soon.items', []))
+            ->map(fn ($i) => collect($i)->only(['type', 'parent_id', 'name', 'due_date', 'amount', 'overdue'])->all())
+            ->take(5)->values()->all();
+
+        return [
+            'today' => $today,
+            'period' => ['year' => $y, 'month' => $m],
+            'today_expense' => (int) ($todayKinds['expense'] ?? 0) + (int) ($todayKinds['transfer'] ?? 0),
+            'today_income' => (int) ($todayKinds['income'] ?? 0),
+            'has_plan' => $planned > 0,
+            'transaction_count' => $family->transactions()->count(),
+            'recurring_count' => $family->recurringExpenses()->count(),
+            'is_new' => ! $family->transactions()->exists() && ! $family->recurringExpenses()->exists(),
+            'due' => $due,
+        ];
+    }
+
+    /**
+     * Ghi nhanh: hiểu một câu tự nhiên ("trưa ăn phở 50k", "nhận lương 15 triệu") thành khoản thu/chi để app mở form điền sẵn.
+     *
+     * @return array{kind: string, amount: ?float, category_id: ?int, description: ?string, date: ?string}
+     */
+    public function parse(Family $family, string $text): array
+    {
+        $cats = $family->categories()->where('is_hidden', false)->ordered()->get(['id', 'name', 'type']);
+        $schema = [
+            'type' => 'object',
+            'properties' => [
+                'kind' => ['type' => 'string', 'enum' => ['expense', 'income']],
+                'amount' => ['type' => ['number', 'null']],
+                'category_id' => ['type' => ['integer', 'null']],
+                'description' => ['type' => ['string', 'null']],
+                'date' => ['type' => ['string', 'null'], 'description' => 'YYYY-MM-DD'],
+            ],
+            'required' => ['kind', 'amount', 'category_id', 'description', 'date'],
+        ];
+        $prompt = "Người dùng Việt Nam ghi nhanh một khoản tiền: \"{$text}\".\n"
+            ."Hôm nay là ".now()->toDateString()." (".['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][now()->dayOfWeek].").\n"
+            ."- kind: expense (chi, mua, trả, đóng…) hoặc income (nhận, lương, thưởng, được cho…).\n"
+            ."- amount: số tiền VND, số nguyên ('50k' = 50000, '1tr2' = 1200000, '1,5 triệu' = 1500000); null nếu không có.\n"
+            ."- description: nội dung ngắn gọn viết hoa chữ đầu, bỏ số tiền và thời gian (vd \"Ăn phở\").\n"
+            ."- date: ngày phát sinh YYYY-MM-DD ('hôm qua' = hôm qua…), null nếu là hôm nay hoặc không rõ.\n"
+            ."- category_id: id phù hợp nhất, đúng loại thu/chi, null nếu không chắc.\n"
+            ."Danh mục chi: ".$cats->where('type', 'expense')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ')."\n"
+            ."Danh mục thu: ".$cats->where('type', 'income')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ');
+
+        $data = json_decode($this->chat([['role' => 'user', 'content' => $prompt]], format: $schema, temperature: 0.1), true) ?: [];
+        $kind = ($data['kind'] ?? '') === 'income' ? 'income' : 'expense';
+        $date = $data['date'] ?? null;
+        if ($date && (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || $date > now()->toDateString())) {
+            $date = null;
+        }
+
+        return [
+            'kind' => $kind,
+            'amount' => is_numeric($data['amount'] ?? null) && $data['amount'] > 0 ? round((float) $data['amount']) : null,
+            'category_id' => $cats->where('type', $kind)->firstWhere('id', $data['category_id'] ?? null)?->id,
+            'description' => filled($data['description'] ?? null) ? mb_substr(trim($data['description']), 0, 255) : null,
+            'date' => $date,
+        ];
+    }
+
+    private function actionList(): string
+    {
+        return collect(self::ACTIONS)->map(fn ($d, $k) => "$k = $d")->implode('; ');
     }
 
     /**
@@ -224,7 +390,34 @@ class AiService
             .'Đơn vị tiền là VND, viết dạng 1.250.000đ hoặc 1,25 triệu. '
             ."Thuật ngữ app: \"tháng tài chính\" là tháng tính theo ngày bắt đầu tháng của gia đình; \"Còn lại\" là tiền mặt còn sau thu chi, trả thẻ, trả vay, gửi tích lũy; \"Tích lũy\" là tài sản tiết kiệm/đầu tư.\n\n"
             ."Màn hình hiện tại của người dùng: ".(self::SCREENS[$screen] ?? $screen).".\n\n"
-            ."SỐ LIỆU TÀI CHÍNH:\n".$this->context($family, $year, $month, $memberId);
+            ."SỐ LIỆU TÀI CHÍNH:\n".$this->context($family, $year, $month, $memberId)
+            .(in_array($screen, ['timeline', 'plan'], true) ? "\n\n".$this->timelineContext($family, $memberId) : '');
+    }
+
+    /** Kế hoạch / thực tế từng tháng (từ tháng trước tới 6 tháng sau) để nhận xét tháng này, tháng sau, tháng có biến động. */
+    private function timelineContext(Family $family, ?int $memberId): string
+    {
+        $m = fn ($v) => $v === null ? '-' : number_format((float) $v, 0, ',', '.');
+        [$cy, $cm] = $family->periodOf(now());
+        $from = $cy * 12 + $cm - 2; // khóa năm*12+tháng (tháng 1..12 → trừ 1 khi tách)
+        $rows = [];
+        foreach (array_unique([intdiv($from, 12), intdiv($from + 7, 12)]) as $y) {
+            foreach ($this->reports->cachedTimeline($family, $y, false, $memberId)['months'] ?? [] as $mo) {
+                $key = $mo['year'] * 12 + $mo['month'] - 1;
+                if ($key < $from || $key > $from + 7) {
+                    continue;
+                }
+                $p = $mo['planned'];
+                $a = $mo['actual'];
+                $label = ['past' => 'đã qua', 'current' => 'THÁNG NÀY', 'future' => 'tương lai'][$mo['status']] ?? '';
+                $rows[$key] = sprintf('%02d/%d (%s): KH thu %s, chi %s, trả vay %s, còn lại %s, tích lũy %s%s',
+                    $mo['month'], $mo['year'], $label, $m($p['income']), $m($p['expense']), $m($p['loan']), $m($p['remaining']), $m($p['accumulation']),
+                    $a ? sprintf(' | TT thu %s, chi %s, còn lại %s', $m($a['income']), $m($a['expense']), $m($a['remaining'])) : '');
+            }
+        }
+        ksort($rows);
+
+        return "TIMELINE (KH = kế hoạch, TT = thực tế, đơn vị đồng):\n".implode("\n", $rows);
     }
 
     /** Gọi Ollama /api/chat (không stream), trả nội dung trả lời. */

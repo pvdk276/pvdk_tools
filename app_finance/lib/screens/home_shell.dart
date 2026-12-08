@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../state/app_state.dart';
 import '../widgets/ai_assistant.dart';
+import '../widgets/ai_guide.dart';
 import '../widgets/responsive.dart';
 import 'budget_screen.dart';
 import 'dashboard_screen.dart';
@@ -22,14 +23,33 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
+  /// Tên các tab đang hiện (theo quyền), để trợ lý chuyển tab theo tên.
+  List<String> _tabs = const [];
+
   @override
   void initState() {
     super.initState();
+    AiNav.tab.addListener(_onAiTab);
     // Mở lại app: chỉ còn family_id đã lưu, cần tải thông tin gia đình (tên, ngày bắt đầu tháng).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final s = context.read<AppState>();
       if (s.family == null) s.loadFamily();
     });
+  }
+
+  @override
+  void dispose() {
+    AiNav.tab.removeListener(_onAiTab);
+    super.dispose();
+  }
+
+  /// Trợ lý yêu cầu mở một tab (VD "Lập kế hoạch" → tab Kế hoạch).
+  void _onAiTab() {
+    final tab = AiNav.tab.value;
+    if (tab == null) return;
+    final i = _tabs.indexOf(tab);
+    if (i >= 0 && mounted) setState(() => _index = i);
+    AiNav.tab.value = null;
   }
 
   static const _dashboard = NavigationDestination(
@@ -74,7 +94,8 @@ class _HomeShellState extends State<HomeShell> {
     final destinations = [_dashboard, _transactions, if (!ownOnly) _plan, _wallets, _more];
     final index = _index.clamp(0, pages.length - 1);
     // Màn hình hiện tại cho trợ lý AI (gợi ý theo tab đang mở).
-    AiScreen.base = ['dashboard', 'transactions', if (!ownOnly) 'plan', 'wallets', 'settings'][index];
+    _tabs = ['dashboard', 'transactions', if (!ownOnly) 'plan', 'wallets', 'settings'];
+    AiScreen.base = _tabs[index];
     // Tab ẩn: tắt TickerMode để AsyncView trong đó hoãn tải lại tới khi tab được mở.
     final body = IndexedStack(
       index: index,

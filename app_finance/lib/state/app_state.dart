@@ -35,6 +35,19 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Trạng thái hướng dẫn của trợ lý theo gia đình (đã thiết lập ban đầu, lời nhắc đã hiện hôm nay…) — lưu trên máy.
+  String? guideValue(String key) => _prefs.getString('ai_guide_${api.familyId}_$key');
+
+  Future<void> setGuideValue(String key, String? value) async {
+    final k = 'ai_guide_${api.familyId}_$key';
+    value == null ? await _prefs.remove(k) : await _prefs.setString(k, value);
+  }
+
+  /// Đã xem lời giới thiệu màn hình [screen] lần đầu (theo máy, không theo gia đình).
+  bool introSeen(String screen) => _prefs.getBool('ai_intro_$screen') ?? false;
+
+  Future<void> markIntroSeen(String screen) => _prefs.setBool('ai_intro_$screen', true);
+
   /// Danh mục nội bộ (không phải thu/chi thật) có thể bỏ khỏi thống kê.
   static const statsExcludable = {'Chênh lệch', 'Chuyển tiền'};
 

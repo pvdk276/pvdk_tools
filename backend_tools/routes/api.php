@@ -55,6 +55,8 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
             Route::post('suggestions', [AiController::class, 'suggestions'])->name('suggestions');
             Route::post('chat', [AiController::class, 'chat'])->name('chat');
             Route::post('receipt', [AiController::class, 'receipt'])->name('receipt');
+            Route::get('status', [AiController::class, 'status'])->name('status');
+            Route::post('parse', [AiController::class, 'parse'])->name('parse');
         });
 
         Route::get('dashboard', [ReportController::class, 'dashboard'])->middleware('family.cache');

@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../core/format.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
+import '../widgets/ai_assistant.dart';
+import '../widgets/ai_guide.dart';
 import '../widgets/common.dart';
 import '../widgets/responsive.dart';
 import '../widgets/year_goal.dart';
@@ -59,6 +61,113 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
 
   bool get _actual => _tab.index == 1;
 
+  /// Tên màn hình cho trợ lý: timeline mở riêng, hoặc nằm trong tab Kế hoạch (thành viên).
+  String get _aiScreen => widget.embedded ? 'plan' : 'timeline';
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.embedded) AiScreen.push('timeline');
+    AiNudges.register(_aiScreen, _aiNudges);
+  }
+
+  /// Lời nhắc của trợ lý từ số liệu đang hiện: cảnh báo tháng sắp thiếu tiền, nhận xét tháng này,
+  /// tháng sau, các tháng kế hoạch thay đổi nhiều so với tháng trước. Bấm → cuộn tới tháng đó và hỏi trợ lý.
+  List<AiNudge> _aiNudges() {
+    final cur = _current;
+    if (cur == null) return const [];
+    DateTime add(DateTime d, int n) => DateTime(d.year, d.month + n);
+    String label(DateTime d) => '${d.month}/${d.year}';
+    Map? monthOf(DateTime d) {
+      final y = _data[d.year];
+      if (y == null) {
+        _ensure(d.year);
+        return null;
+      }
+      return Map.from(List.from(y['months'])[d.month - 1] as Map);
+    }
+
+    final out = <AiNudge>[];
+    for (var i = 1; i <= 6; i++) {
+      final d = add(cur, i);
+      final rem = toNum(monthOf(d)?['planned']?['remaining']);
+      if (rem < 0) {
+        out.add(
+          AiNudge(
+            id: 'tl_neg_${d.year}_${d.month}',
+            message: '⚠️ Tháng ${label(d)} dự kiến thiếu ${moneyShort(-rem)}. Xem cách xử lý nhé?',
+            question:
+                'Theo kế hoạch, tháng ${label(d)} mình bị thiếu ${money(-rem)}. Vì sao vậy và mình nên chuẩn bị thế nào?',
+            onTap: () => _jump(d.year, d.month),
+          ),
+        );
+        break;
+      }
+    }
+    final now = monthOf(cur);
+    if (now != null) {
+      final planned = toNum(now['planned']?['expense']);
+      final spent = toNum(now['actual']?['expense']);
+      out.add(
+        AiNudge(
+          id: 'tl_this',
+          message: planned > 0
+              ? 'Tháng này bạn đã chi ${(spent / planned * 100).round()}% kế hoạch. Nghe nhận xét nhé? 📊'
+              : 'Mình nhận xét nhanh tháng ${label(cur)} cho bạn nhé? 📊',
+          question:
+              'Nhận xét giúp mình tháng tài chính ${label(cur)}: thu chi so với kế hoạch thế nào, từ giờ đến cuối tháng mình nên làm gì?',
+          onTap: () => _jump(cur.year, cur.month),
+        ),
+      );
+    }
+    final nextD = add(cur, 1);
+    final next = monthOf(nextD);
+    if (next != null) {
+      out.add(
+        AiNudge(
+          id: 'tl_next',
+          message:
+              'Tháng sau (${label(nextD)}) dự kiến còn lại ${moneyShort(next['planned']?['remaining'])}. Xem trước nhé? 🔭',
+          question: 'Nhận xét kế hoạch tháng sau ${label(nextD)}: thu, chi, còn lại có ổn không, mình cần chuẩn bị gì?',
+          onTap: () => _jump(nextD.year, nextD.month),
+        ),
+      );
+    }
+    // Tháng có kế hoạch thay đổi nhiều so với tháng trước (6 tháng tới, tối đa 2 tháng).
+    const names = {'income': 'thu', 'expense': 'chi', 'loan': 'trả vay'};
+    var changes = 0;
+    for (var i = 1; i <= 6 && changes < 2; i++) {
+      final d = add(cur, i);
+      final m = monthOf(d)?['planned'];
+      final prev = monthOf(add(d, -1))?['planned'];
+      if (m == null || prev == null) continue;
+      final base = [toNum(prev['income']), toNum(prev['expense'])].reduce((a, b) => a > b ? a : b);
+      final threshold = base * .15 > 1e6 ? base * .15 : 1e6;
+      String? key;
+      var diff = 0.0;
+      for (final k in names.keys) {
+        final v = toNum(m[k]) - toNum(prev[k]);
+        if (v.abs() >= threshold && v.abs() > diff.abs()) {
+          key = k;
+          diff = v;
+        }
+      }
+      if (key == null) continue;
+      changes++;
+      final dir = diff > 0 ? 'tăng' : 'giảm';
+      out.add(
+        AiNudge(
+          id: 'tl_chg_${d.year}_${d.month}',
+          message: 'Tháng ${label(d)} kế hoạch ${names[key]} $dir ${moneyShort(diff.abs())} so với tháng trước 👀',
+          question:
+              'Vì sao tháng ${label(d)} kế hoạch ${names[key]} $dir ${money(diff.abs())} so với tháng trước? Mình cần chuẩn bị gì?',
+          onTap: () => _jump(d.year, d.month),
+        ),
+      );
+    }
+    return out;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -80,6 +189,8 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
 
   @override
   void dispose() {
+    if (!widget.embedded) AiScreen.pop('timeline');
+    AiNudges.unregister(_aiScreen, _aiNudges);
     _tab.dispose();
     _scroll?.dispose();
     _visibleYear.dispose();
