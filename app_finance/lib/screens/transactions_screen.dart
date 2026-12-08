@@ -311,10 +311,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           const empty = EmptyState('Chưa có giao dịch', icon: Icons.receipt_long_rounded);
           return SplitView(
             narrow: (_) => list.isEmpty
-                ? ListView(padding: const EdgeInsets.only(bottom: 96), children: [header, empty])
+                ? ListView(padding: const EdgeInsets.only(bottom: 120), children: [header, empty])
                 : _GroupedList(list, header: header),
             start: (_) => ListView(
-              padding: const EdgeInsets.only(top: 8, bottom: 96),
+              padding: const EdgeInsets.only(top: 8, bottom: 120),
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -324,7 +324,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               ],
             ),
             end: (_) => list.isEmpty
-                ? ListView(padding: const EdgeInsets.only(bottom: 96), children: const [empty])
+                ? ListView(padding: const EdgeInsets.only(bottom: 120), children: const [empty])
                 : _GroupedList(list),
           );
         },
@@ -380,24 +380,30 @@ class _Totals extends StatelessWidget {
     final left = income - expense;
     return Column(
       children: [
+        // Một thẻ chia 3 cột: Thu | Chi | Còn lại.
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Row(
-            children: [
-              Expanded(child: _sum(context, Icons.south_west_rounded, 'Thu', income, AppColors.income)),
-              const SizedBox(width: 8),
-              Expanded(child: _sum(context, Icons.north_east_rounded, 'Chi', expense, AppColors.expense)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _sum(
-                  context,
-                  Icons.account_balance_wallet_rounded,
-                  'Còn lại',
-                  left,
-                  left < 0 ? AppColors.expense : Theme.of(context).colorScheme.primary,
-                ),
+          child: Card(
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: _sum(context, Icons.south_west_rounded, 'Thu', income, AppColors.income)),
+                  VerticalDivider(width: 1, indent: 14, endIndent: 14, color: Theme.of(context).dividerTheme.color),
+                  Expanded(child: _sum(context, Icons.north_east_rounded, 'Chi', expense, AppColors.expense)),
+                  VerticalDivider(width: 1, indent: 14, endIndent: 14, color: Theme.of(context).dividerTheme.color),
+                  Expanded(
+                    child: _sum(
+                      context,
+                      Icons.account_balance_wallet_rounded,
+                      'Còn lại',
+                      left,
+                      left < 0 ? AppColors.expense : Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
         if (hidden)
@@ -422,30 +428,28 @@ class _Totals extends StatelessWidget {
     );
   }
 
-  Widget _sum(BuildContext context, IconData icon, String label, double v, Color color) => Card(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 4),
-              Text(label, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            ],
+  Widget _sum(BuildContext context, IconData icon, String label, double v, Color color) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ],
+        ),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            money(v),
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17, letterSpacing: -.3, color: color),
           ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              money(v),
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: color),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     ),
   );
 }
@@ -484,7 +488,7 @@ class _GroupedList extends StatelessWidget {
     }
 
     return ListView(
-      padding: const EdgeInsets.only(bottom: 96),
+      padding: const EdgeInsets.only(bottom: 120),
       children: [
         ?header,
         for (final e in groups.entries) ...[

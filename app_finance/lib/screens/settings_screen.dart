@@ -22,17 +22,16 @@ class SettingsScreen extends StatelessWidget {
       appBar: AppBar(title: const Text('Khác')),
       body: ContentWidth(
         child: ListView(
-          padding: const EdgeInsets.only(bottom: 24),
+          padding: const EdgeInsets.only(bottom: 120),
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: Card(
-                color: cs.primaryContainer,
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Row(
                     children: [
-                      const IconBubble(Icons.home_rounded, size: 52, filled: true),
+                      IconBubble(Icons.home_rounded, size: 56, filled: true, color: cs.primary),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
@@ -40,28 +39,29 @@ class SettingsScreen extends StatelessWidget {
                           children: [
                             Text(
                               s.family?['name'] ?? '',
-                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: cs.onPrimaryContainer),
+                              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -.4),
                             ),
                             const SizedBox(height: 2),
                             IconText(
                               Icons.verified_user_rounded,
                               roles[s.family?['role']] ?? '',
-                              color: cs.onPrimaryContainer,
+                              color: cs.onSurfaceVariant,
+                              size: 13,
                             ),
                           ],
                         ),
                       ),
-                      IconButton.filledTonal(
-                        tooltip: 'Đổi gia đình',
+                      OutlinedButton.icon(
                         onPressed: s.clearFamily,
-                        icon: const Icon(Icons.swap_horiz_rounded),
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                        label: const Text('Đổi'),
                       ),
                     ],
                   ),
                 ),
               ),
             ),
-            _group(context, [
+            _group(context, title: 'Gia đình', [
               // Thành viên: chỉ xem thành viên và ngày bắt đầu tháng.
               if (!s.isMember) ...[
                 _tile(
@@ -101,17 +101,7 @@ class SettingsScreen extends StatelessWidget {
                 s.isMember ? null : () => _editStartDay(context, s),
               ),
             ]),
-            if (s.family?['role'] == 'owner')
-              _group(context, [
-                _tile(
-                  Icons.delete_forever_rounded,
-                  AppColors.expense,
-                  'Xóa gia đình',
-                  null,
-                  () => _deleteFamily(context, s),
-                ),
-              ]),
-            _group(context, [
+            _group(context, title: 'Ứng dụng', [
               _tile(
                 s.passcodeOn ? Icons.lock_rounded : Icons.lock_open_rounded,
                 const Color(0xFF0EA5E9),
@@ -129,11 +119,35 @@ class SettingsScreen extends StatelessWidget {
               ),
               SwitchListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                secondary: const IconBubble(Icons.filter_alt_off_rounded, color: Color(0xFF64748B), size: 38),
-                title: const Text(
-                  'Bỏ Chênh lệch, Chuyển tiền khỏi thống kê',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                secondary: const IconBubble(
+                  Icons.auto_awesome_rounded,
+                  color: Color(0xFFAF52DE),
+                  size: 32,
+                  filled: true,
                 ),
+                title: const Text('Trợ lý AI'),
+                subtitle: Text(
+                  !s.aiEnabled
+                      ? 'Đang tắt · ẩn trợ lý, gợi ý và quét hóa đơn'
+                      : switch (s.aiOnline) {
+                          true => 'Đã kết nối máy chủ AI',
+                          false => 'Không kết nối được máy chủ AI · trợ lý tạm ẩn',
+                          null => 'Đang kiểm tra kết nối…',
+                        },
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+                value: s.aiEnabled,
+                onChanged: s.setAiEnabled,
+              ),
+              SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                secondary: const IconBubble(
+                  Icons.filter_alt_off_rounded,
+                  color: Color(0xFF8E8E93),
+                  size: 32,
+                  filled: true,
+                ),
+                title: const Text('Bỏ Chênh lệch, Chuyển tiền khỏi thống kê'),
                 subtitle: const Text(
                   'Thẻ "Theo danh mục" và tổng Thu/Chi ở màn Giao dịch',
                   style: TextStyle(fontSize: 12.5),
@@ -142,45 +156,85 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: s.setHideInternalStats,
               ),
             ]),
-            _group(context, [
+            _group(context, title: 'Tài khoản', [
               _tile(Icons.dns_rounded, cs.outline, 'Máy chủ', s.api.baseUrl, null),
               _tile(Icons.logout_rounded, AppColors.expense, 'Đăng xuất', null, () async {
                 if (await confirm(context, 'Đăng xuất?', 'Bạn sẽ cần đăng nhập lại.')) s.logout();
               }),
             ]),
+            // Thao tác nguy hiểm để cuối cùng, tách riêng.
+            if (s.family?['role'] == 'owner')
+              _group(context, [
+                _tile(
+                  Icons.delete_forever_rounded,
+                  AppColors.expense,
+                  'Xóa gia đình',
+                  null,
+                  () => _deleteFamily(context, s),
+                ),
+              ]),
           ],
         ),
       ),
     );
   }
 
-  Widget _group(BuildContext context, List<Widget> tiles) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-    child: Card(
-      child: Column(
-        children: [
-          for (var i = 0; i < tiles.length; i++) ...[if (i > 0) const Divider(indent: 64), tiles[i]],
-        ],
-      ),
+  /// Nhóm kiểu Cài đặt iOS: tiêu đề nhỏ phía trên, các dòng nằm chung một thẻ, ngăn cách bằng đường mảnh.
+  Widget _group(BuildContext context, List<Widget> tiles, {String? title}) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (title != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+            child: Text(
+              title.toUpperCase(),
+              style: TextStyle(
+                fontSize: 12.5,
+                letterSpacing: .2,
+                fontWeight: FontWeight.w500,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        Card(
+          child: Column(
+            children: [
+              for (var i = 0; i < tiles.length; i++) ...[if (i > 0) const Divider(indent: 60), tiles[i]],
+            ],
+          ),
+        ),
+      ],
     ),
   );
 
-  Widget _tile(IconData icon, Color color, String title, String? value, VoidCallback? onTap) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-    leading: IconBubble(icon, color: color, size: 38),
-    title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-    trailing: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (value != null)
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 160),
-            child: Text(value, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-          ),
-        if (onTap != null) const Icon(Icons.chevron_right_rounded),
-      ],
-    ),
-    onTap: onTap,
+  Widget _tile(IconData icon, Color color, String title, String? value, VoidCallback? onTap) => Builder(
+    builder: (context) {
+      final cs = Theme.of(context).colorScheme;
+      return ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+        minVerticalPadding: 12,
+        leading: IconBubble(icon, color: color, size: 32, filled: true),
+        title: Text(title),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (value != null)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 160),
+                child: Text(
+                  value,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 15, color: cs.onSurfaceVariant),
+                ),
+              ),
+            if (onTap != null) Icon(Icons.chevron_right_rounded, color: cs.outline.withValues(alpha: .7)),
+          ],
+        ),
+        onTap: onTap,
+      );
+    },
   );
 }
 

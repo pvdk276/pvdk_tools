@@ -42,7 +42,7 @@ class AssetsTab extends StatelessWidget {
           );
         }
         return ListView(
-          padding: const EdgeInsets.only(bottom: 24),
+          padding: const EdgeInsets.only(bottom: 120),
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),

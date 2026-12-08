@@ -50,6 +50,12 @@ class AiController extends Controller
         return $this->ai->parse($family, $data['text']);
     }
 
+    /** Máy chủ Ollama có kết nối được không — app ẩn trợ lý khi không kết nối được. */
+    public function health()
+    {
+        return ['online' => $this->ai->online()];
+    }
+
     /** Trạng thái để app tự nhắc (ghi chi tiêu hôm nay, lập kế hoạch, thiết lập ban đầu). Không gọi model. */
     public function status(Request $request, Family $family)
     {

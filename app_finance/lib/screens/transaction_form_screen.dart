@@ -496,7 +496,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       appBar: AppBar(
         title: Text(_isEdit ? 'Sửa giao dịch' : 'Giao dịch mới'),
         actions: [
-          if (!_isEdit && _kind != 'transfer')
+          if (!_isEdit && _kind != 'transfer' && context.select<AppState, bool>((s) => s.aiAvailable))
             IconButton(
               tooltip: 'Quét hóa đơn (AI)',
               icon: const Icon(Icons.document_scanner_outlined),
@@ -1070,6 +1070,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                 suffixText: '₫',
                 suffixStyle: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: _color),
                 isDense: true,
+                filled: false,
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,

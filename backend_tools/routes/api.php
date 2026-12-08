@@ -10,10 +10,10 @@ use App\Http\Controllers\Finance\CreditCardController;
 use App\Http\Controllers\Finance\ExpenseGroupController;
 use App\Http\Controllers\Finance\FamilyController;
 use App\Http\Controllers\Finance\LoanController;
-use App\Http\Controllers\Finance\RecurringExpenseController;
-use App\Http\Controllers\Finance\RemainingController;
 use App\Http\Controllers\Finance\PlanController;
 use App\Http\Controllers\Finance\PlanItemController;
+use App\Http\Controllers\Finance\RecurringExpenseController;
+use App\Http\Controllers\Finance\RemainingController;
 use App\Http\Controllers\Finance\ReportController;
 use App\Http\Controllers\Finance\StockPortfolioController;
 use App\Http\Controllers\Finance\TransactionController;
@@ -56,6 +56,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
             Route::post('chat', [AiController::class, 'chat'])->name('chat');
             Route::post('receipt', [AiController::class, 'receipt'])->name('receipt');
             Route::get('status', [AiController::class, 'status'])->name('status');
+            Route::get('health', [AiController::class, 'health'])->name('health');
             Route::post('parse', [AiController::class, 'parse'])->name('parse');
         });
 

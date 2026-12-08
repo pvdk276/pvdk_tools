@@ -152,7 +152,7 @@ class AiService
             ],
             'required' => ['suggestions'],
         ];
-        $prompt = "Người dùng đang ở màn hình: ".(self::SCREENS[$screen] ?? $screen).".\n"
+        $prompt = 'Người dùng đang ở màn hình: '.(self::SCREENS[$screen] ?? $screen).".\n"
             .'Hãy tạo '.self::SUGGESTION_COUNT.' gợi ý ngắn, khác nhau, dựa trên số liệu thật ở trên và phù hợp màn hình này. '
             .'Người dùng có thể chưa có kiến thức tài chính: dùng lời lẽ đời thường, tránh thuật ngữ. '
             .'Mỗi gợi ý gồm: "message" — câu nhận xét hoặc câu hỏi gợi mở thật ngắn (tối đa 70 ký tự, có thể kèm 1 emoji) hiển thị trên bong bóng; '
@@ -323,14 +323,14 @@ class AiService
             'required' => ['kind', 'amount', 'category_id', 'description', 'date'],
         ];
         $prompt = "Người dùng Việt Nam ghi nhanh một khoản tiền: \"{$text}\".\n"
-            ."Hôm nay là ".now()->toDateString()." (".['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][now()->dayOfWeek].").\n"
+            .'Hôm nay là '.now()->toDateString().' ('.['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][now()->dayOfWeek].").\n"
             ."- kind: expense (chi, mua, trả, đóng…) hoặc income (nhận, lương, thưởng, được cho…).\n"
             ."- amount: số tiền VND, số nguyên ('50k' = 50000, '1tr2' = 1200000, '1,5 triệu' = 1500000); null nếu không có.\n"
             ."- description: nội dung ngắn gọn viết hoa chữ đầu, bỏ số tiền và thời gian (vd \"Ăn phở\").\n"
             ."- date: ngày phát sinh YYYY-MM-DD ('hôm qua' = hôm qua…), null nếu là hôm nay hoặc không rõ.\n"
             ."- category_id: id phù hợp nhất, đúng loại thu/chi, null nếu không chắc.\n"
-            ."Danh mục chi: ".$cats->where('type', 'expense')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ')."\n"
-            ."Danh mục thu: ".$cats->where('type', 'income')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ');
+            .'Danh mục chi: '.$cats->where('type', 'expense')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ')."\n"
+            .'Danh mục thu: '.$cats->where('type', 'income')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ');
 
         $data = json_decode($this->chat([['role' => 'user', 'content' => $prompt]], format: $schema, temperature: 0.1), true) ?: [];
         $kind = ($data['kind'] ?? '') === 'income' ? 'income' : 'expense';
@@ -473,7 +473,7 @@ class AiService
         $prompt = "Đây là ảnh hóa đơn / biên lai / ảnh chụp màn hình chuyển khoản tại Việt Nam. Trích xuất thông tin:\n"
             ."- is_receipt: ảnh có phải hóa đơn/biên lai/giao dịch thanh toán không.\n"
             ."- merchant: tên cửa hàng / người nhận.\n"
-            ."- date: ngày giao dịch dạng YYYY-MM-DD (null nếu không thấy). Hôm nay là ".now()->toDateString().".\n"
+            .'- date: ngày giao dịch dạng YYYY-MM-DD (null nếu không thấy). Hôm nay là '.now()->toDateString().".\n"
             ."- total: TỔNG TIỀN phải trả (VND, số nguyên, không dấu chấm phân cách; '120.000' = 120000).\n"
             ."- items: các dòng hàng (tên, thành tiền), tối đa 15 dòng.\n"
             ."- description: nội dung ngắn gọn cho giao dịch (vd \"Siêu thị Co.op - đồ ăn\").\n"
@@ -511,7 +511,7 @@ class AiService
             .'Chỉ dựa vào số liệu dưới đây; không bịa số. Nếu thiếu dữ liệu hãy nói rõ và gợi ý người dùng nhập thêm trong app. '
             .'Đơn vị tiền là VND, viết dạng 1.250.000đ hoặc 1,25 triệu. '
             ."Thuật ngữ app: \"tháng tài chính\" là tháng tính theo ngày bắt đầu tháng của gia đình; \"Còn lại\" là tiền mặt còn sau thu chi, trả thẻ, trả vay, gửi tích lũy; \"Tích lũy\" là tài sản tiết kiệm/đầu tư.\n\n"
-            ."Màn hình hiện tại của người dùng: ".(self::SCREENS[$screen] ?? $screen).".\n\n"
+            .'Màn hình hiện tại của người dùng: '.(self::SCREENS[$screen] ?? $screen).".\n\n"
             ."SỐ LIỆU TÀI CHÍNH:\n".$this->context($family, $year, $month, $memberId)
             .(in_array($screen, ['timeline', 'plan'], true) ? "\n\n".$this->timelineContext($family, $memberId) : '');
     }
@@ -564,6 +564,7 @@ class AiService
             $res = Http::timeout($cfg['timeout'])->post(rtrim($cfg['url'], '/').'/api/chat', $body);
         } catch (ConnectionException $e) {
             Log::warning('Ollama không kết nối được', ['error' => $e->getMessage()]);
+            Cache::put('ollama_online', false, 60);
             abort(503, 'Trợ lý AI đang không khả dụng (không kết nối được Ollama).');
         }
         if (! $res->successful()) {
@@ -572,6 +573,19 @@ class AiService
         }
 
         return (string) $res->json('message.content', '');
+    }
+
+    /** Kiểm tra nhanh Ollama còn chạy không (GET /api/tags, chờ tối đa 3 giây); nhớ kết quả 60 giây. */
+    public function online(): bool
+    {
+        return Cache::remember('ollama_online', 60, function () {
+            try {
+                return Http::timeout(3)->connectTimeout(2)
+                    ->get(rtrim(config('services.ollama.url'), '/').'/api/tags')->successful();
+            } catch (ConnectionException) {
+                return false;
+            }
+        });
     }
 
     private function version(Family $family): string

@@ -102,8 +102,9 @@ class _Suggestions {
   Map next() => items[_next++];
 }
 
-/// Icon trợ lý AI nổi trên mọi màn hình (kéo thả được). Bong bóng cạnh icon luôn hiện, mỗi 10 giây đổi câu:
-/// lần lượt lời nhắc → gợi ý của AI → mẹo hướng dẫn. Bấm gợi ý → làm hành động / hỏi trợ lý; bấm icon → chat.
+/// Icon trợ lý AI nổi trên mọi màn hình (kéo thả được). Bong bóng cạnh icon hiện 3 giây rồi tự đóng,
+/// khoảng 10 giây sau hiện câu khác, xoay vòng: lời nhắc → gợi ý của AI → mẹo hướng dẫn.
+/// Vào màn hình mới: câu hướng dẫn (giới thiệu / mẹo của màn đó) luôn hiện đầu tiên. Bấm gợi ý → làm hành động / hỏi trợ lý; bấm icon → chat.
 /// Nhấn giữ 3 giây vào một mục bất kỳ trên màn hình → trợ lý giải thích mục đó.
 class AiOverlay extends StatefulWidget {
   const AiOverlay({super.key, required this.child});
@@ -118,8 +119,12 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
   static const _size = 56.0;
   static const _margin = 12.0;
 
-  /// Mỗi 10 giây đổi câu trên bong bóng.
+  /// Mỗi 10 giây (tính từ lúc hiện câu trước) hiện một câu mới trên bong bóng.
   static const _interval = Duration(seconds: 10);
+
+  /// Bong bóng tự đóng sau 3 giây; giới thiệu màn hình (dài hơn) 5 giây.
+  static const _visibleFor = Duration(seconds: 3);
+  static const _introVisibleFor = Duration(seconds: 5);
 
   /// Bấm ✕ trên bong bóng: im lặng một lúc.
   static const _pauseAfterClose = Duration(minutes: 3);
@@ -135,6 +140,11 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
 
   Offset? _pos;
   bool _dragging = false;
+  Timer? _autoHide;
+  String? _lastMessage;
+
+  /// Vừa vào màn hình mới (hoặc mới mở app): lượt kế tiếp hiện câu hướng dẫn trước.
+  bool _helpFirst = true;
   Offset? _downAt;
   Offset _startPos = Offset.zero;
   Timer? _timer;
@@ -178,6 +188,10 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
     // Lần đầu kiểm tra sớm (thiết lập ban đầu, lời nhắc hôm nay) thay vì chờ hết chu kỳ.
     _firstTick = Timer(const Duration(seconds: 3), _tick);
     AiScreen.changed.addListener(_onScreen);
+    // Kiểm tra sớm Ollama có kết nối được không: chưa biết / không kết nối được thì ẩn trợ lý.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<AppState>().checkAi();
+    });
   }
 
   @override
@@ -186,12 +200,14 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
     _timer?.cancel();
     _firstTick?.cancel();
     _pressTimer?.cancel();
+    _autoHide?.cancel();
     _hold.dispose();
     super.dispose();
   }
 
   /// Đổi màn hình: ẩn bong bóng của màn cũ, kiểm tra sớm (giới thiệu màn mới). Hoãn vì có thể đang build.
   void _onScreen() {
+    _helpFirst = true;
     _firstTick?.cancel();
     _firstTick = Timer(const Duration(milliseconds: 700), () {
       if (!mounted) return;
@@ -208,7 +224,7 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
 
   bool get _visible {
     final s = context.read<AppState>();
-    return s.loggedIn && s.hasFamily && !s.locked && AiRouteObserver.instance.popups.value == 0;
+    return s.loggedIn && s.hasFamily && !s.locked && s.aiAvailable && AiRouteObserver.instance.popups.value == 0;
   }
 
   Future<void> _refreshStatus(AppState s) async {
@@ -233,6 +249,8 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
   }
 
   Future<void> _tick() async {
+    // Kiểm tra lại kết nối Ollama theo chu kỳ (tự hiện lại trợ lý khi máy chủ AI chạy trở lại).
+    if (mounted) context.read<AppState>().checkAi();
     if (!mounted || _chatOpen || _dragging || _holdPointer != null || !_visible) return;
     final s = context.read<AppState>();
     final screen = AiScreen.current;
@@ -243,19 +261,22 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
       _openOnboarding();
       return;
     }
-    // Giới thiệu màn hình: giữ tới khi người dùng bấm "Đã hiểu" / đóng.
-    if (_shown?.sticky == true) return;
-    // Lần đầu mở màn hình: giới thiệu ngắn (luôn hiện, kể cả khi tắt "Tự gợi ý").
-    final intro = introNudge(s, screen);
-    if (intro != null) {
-      _show(intro);
-      return;
+    // Vào màn hình mới: hướng dẫn trước. Giới thiệu màn hình (chưa bấm "Đã hiểu") luôn hiện,
+    // kể cả khi tắt "Tự gợi ý"; đã xem giới thiệu thì hiện một mẹo của màn hình.
+    final paused = _pausedUntil != null && DateTime.now().isBefore(_pausedUntil!);
+    if (_helpFirst) {
+      _helpFirst = false;
+      final help = introNudge(s, screen) ?? (s.aiSuggest && !paused ? _tipNext(screen) : null);
+      if (help != null) {
+        _show(help);
+        return;
+      }
     }
     if (!s.aiSuggest) {
       if (_shown != null) _hide();
       return;
     }
-    if (_pausedUntil != null && DateTime.now().isBefore(_pausedUntil!)) return;
+    if (paused) return;
 
     // Xoay vòng 3 nguồn, mỗi lượt bắt đầu từ một nguồn khác; nguồn nào trống thì lấy nguồn kế tiếp.
     final local = [
@@ -269,8 +290,8 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
     AiNudge? pick;
     for (var i = 0; i < sources.length && pick == null; i++) {
       final next = sources[(start + i) % sources.length]();
-      // Không lặp lại đúng câu đang hiện.
-      if (next != null && next.message != _shown?.message) pick = next;
+      // Không lặp lại đúng câu vừa hiện (bong bóng đã tự đóng nên nhớ câu cuối).
+      if (next != null && next.message != _lastMessage) pick = next;
     }
     if (pick == null) return;
     NudgeLimiter.shown(s, pick);
@@ -308,9 +329,11 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
       final res = await s.api.post(s.api.f('ai/suggestions'), {..._scope(s, screen), 'fresh': fresh}, _aiTimeout);
       final items = List<Map>.from((res as Map)['items'] ?? []);
       return _lists[key] = _Suggestions(items);
-    } catch (_) {
+    } catch (e) {
       // Ollama không chạy / lỗi: tạm dừng 2 phút, không làm phiền người dùng.
       _cooldownUntil = DateTime.now().add(const Duration(minutes: 2));
+      // Không kết nối được Ollama → ẩn trợ lý tới lần kiểm tra sau.
+      if (e is ApiException && e.statusCode == 503) s.markAiOffline();
       return null;
     } finally {
       if (mounted) setState(() => _fetching = false);
@@ -323,13 +346,29 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
   }
 
   void _show(AiNudge n) {
+    _lastMessage = n.message;
     setState(() => _shown = n);
-    // Đếm lại 10 giây từ lúc đổi câu.
+    // Hiện 3 giây rồi tự đóng; câu kế tiếp sau 10 giây tính từ lúc hiện câu này.
+    _autoHide?.cancel();
+    _autoHide = Timer(n.sticky ? _introVisibleFor : _visibleFor, _autoClose);
     _timer?.cancel();
     _timer = Timer.periodic(_interval, (_) => _tick());
   }
 
-  void _hide() => setState(() => _shown = null);
+  /// Hết 3 giây: đóng bong bóng. Đang chạm / kéo icon thì chờ thêm chút.
+  void _autoClose() {
+    if (!mounted || _shown == null) return;
+    if (_dragging || _holdPointer != null) {
+      _autoHide = Timer(const Duration(seconds: 1), _autoClose);
+      return;
+    }
+    _hide();
+  }
+
+  void _hide() {
+    _autoHide?.cancel();
+    setState(() => _shown = null);
+  }
 
   // ───────── Nhấn giữ 3 giây vào một mục → trợ lý giải thích ─────────
 
@@ -486,7 +525,8 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
-    final active = context.select<AppState, bool>((s) => s.loggedIn && s.hasFamily && !s.locked);
+    // Tắt AI trong Cài đặt hoặc không kết nối được máy chủ AI (Ollama): ẩn icon, bong bóng và nhấn giữ để hỏi.
+    final active = context.select<AppState, bool>((s) => s.loggedIn && s.hasFamily && !s.locked && s.aiAvailable);
     final mq = MediaQuery.of(context);
     // Bàn phím đang mở (đang nhập liệu): ẩn để không che ô nhập / nút Lưu.
     if (!active || mq.viewInsets.bottom > 0) return widget.child;
@@ -949,6 +989,7 @@ class _AiChatSheetState extends State<AiChatSheet> {
         setState(() => _messages.add((role: 'assistant', content: reply.isEmpty ? '…' : reply, actions: actions)));
       }
     } catch (e) {
+      if (e is ApiException && e.statusCode == 503) s.markAiOffline();
       final msg = e is ApiException ? e.detail : e.toString();
       if (mounted) setState(() => _messages.add((role: 'error', content: msg, actions: const [])));
     } finally {

@@ -50,7 +50,7 @@ class ExpenseGroupsScreen extends StatelessWidget {
               );
             }
             return ListView(
-              padding: const EdgeInsets.only(top: 8, bottom: 96),
+              padding: const EdgeInsets.only(top: 8, bottom: 120),
               children: [for (final g in list) GroupCard(g)],
             );
           },
@@ -170,7 +170,7 @@ class ExpenseGroupDetailScreen extends StatelessWidget {
             final actual = toNum(g['actual_amount']);
             final over = planned > 0 && actual > planned;
             return ListView(
-              padding: const EdgeInsets.only(bottom: 96),
+              padding: const EdgeInsets.only(bottom: 120),
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),

@@ -106,6 +106,59 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Bật / tắt trợ lý AI (lưu trên máy). Tắt: ẩn icon + bong bóng trợ lý, nhấn giữ để hỏi, quét hóa đơn.
+  bool get aiEnabled => _prefs.getBool('ai_enabled') ?? true;
+
+  Future<void> setAiEnabled(bool v) async {
+    await _prefs.setBool('ai_enabled', v);
+    if (v) _aiCheckedAt = null; // bật lại: kiểm tra kết nối ngay
+    notifyListeners();
+    if (v) checkAi();
+  }
+
+  /// Máy chủ Ollama kết nối được (null: chưa kiểm tra xong → chưa hiện trợ lý).
+  bool? _aiOnline;
+  DateTime? _aiCheckedAt;
+  bool _aiChecking = false;
+
+  /// Kết quả kiểm tra kết nối Ollama gần nhất (null: chưa kiểm tra).
+  bool? get aiOnline => _aiOnline;
+
+  /// Trợ lý AI dùng được: đang bật và Ollama kết nối được.
+  bool get aiAvailable => aiEnabled && _aiOnline == true;
+
+  /// Kiểm tra Ollama qua máy chủ (ai/health). Đang kết nối được: kiểm tra lại mỗi 5 phút; không được: mỗi 1 phút.
+  Future<void> checkAi() async {
+    if (!aiEnabled || !loggedIn || !hasFamily || _aiChecking) return;
+    final at = _aiCheckedAt;
+    final every = _aiOnline == true ? const Duration(minutes: 5) : const Duration(minutes: 1);
+    if (at != null && DateTime.now().difference(at) < every) return;
+    _aiChecking = true;
+    bool online;
+    try {
+      final r = await api.get(api.f('ai/health'));
+      online = r is Map && r['online'] == true;
+    } catch (_) {
+      online = false;
+    } finally {
+      _aiChecking = false;
+    }
+    _aiCheckedAt = DateTime.now();
+    _setAiOnline(online);
+  }
+
+  /// Gọi AI bị lỗi "không kết nối được Ollama" (503) → ẩn trợ lý tới lần kiểm tra sau.
+  void markAiOffline() {
+    _aiCheckedAt = DateTime.now();
+    _setAiOnline(false);
+  }
+
+  void _setAiOnline(bool v) {
+    if (_aiOnline == v) return;
+    _aiOnline = v;
+    notifyListeners();
+  }
+
   /// Trợ lý AI tự hiện gợi ý theo màn hình (lưu trên máy).
   bool get aiSuggest => _prefs.getBool('ai_suggest') ?? true;
 

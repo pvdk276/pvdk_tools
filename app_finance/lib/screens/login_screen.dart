@@ -61,30 +61,42 @@ class _LoginScreenState extends State<LoginScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Center(
+                      // Icon ứng dụng kiểu Apple: bo góc lớn, chuyển sắc, bóng màu mềm.
                       child: Container(
-                        width: 88,
-                        height: 88,
+                        width: 96,
+                        height: 96,
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(28),
+                          borderRadius: BorderRadius.circular(26),
                           gradient: LinearGradient(
-                            colors: [cs.primary, Color.lerp(cs.primary, const Color(0xFF1E3A8A), .55)!],
+                            colors: [
+                              Color.lerp(cs.primary, Colors.white, .15)!,
+                              Color.lerp(cs.primary, const Color(0xFF0B1220), .45)!,
+                            ],
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                           ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: cs.primary.withValues(alpha: .35),
+                              blurRadius: 30,
+                              offset: const Offset(0, 12),
+                            ),
+                          ],
                         ),
-                        child: const Icon(Icons.account_balance_wallet_rounded, size: 46, color: Colors.white),
+                        child: const Icon(Icons.account_balance_wallet_rounded, size: 50, color: Colors.white),
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 20),
                     Text(
                       'Family Finance',
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineSmall,
+                      style: Theme.of(context).textTheme.headlineMedium,
                     ),
+                    const SizedBox(height: 4),
                     Text(
-                      'Quản lý tài chính gia đình',
+                      _register ? 'Tạo tài khoản mới' : 'Quản lý tài chính gia đình',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: cs.onSurfaceVariant),
+                      style: TextStyle(color: cs.onSurfaceVariant, fontSize: 16),
                     ),
                     const SizedBox(height: 32),
                     if (_register)
@@ -117,13 +129,18 @@ class _LoginScreenState extends State<LoginScreen> {
                           prefixIcon: Icon(Icons.dns_rounded),
                         ),
                       ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 20),
                     FilledButton(
                       onPressed: _busy ? null : _submit,
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54)),
                       child: Padding(
-                        padding: const EdgeInsets.all(12),
+                        padding: EdgeInsets.zero,
                         child: _busy
-                            ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                            ? const SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
                             : Text(_register ? 'Đăng ký' : 'Đăng nhập'),
                       ),
                     ),
@@ -133,7 +150,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     TextButton.icon(
                       onPressed: () => setState(() => _showServer = !_showServer),
-                      icon: const Icon(Icons.settings, size: 16),
+                      style: TextButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
+                      icon: const Icon(Icons.dns_rounded, size: 16),
                       label: const Text('Cấu hình máy chủ'),
                     ),
                   ],

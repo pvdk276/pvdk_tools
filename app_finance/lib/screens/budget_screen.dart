@@ -46,7 +46,10 @@ class BudgetScreen extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
     child: Container(
       height: 42,
-      decoration: BoxDecoration(color: Theme.of(context).cardTheme.color, borderRadius: BorderRadius.circular(30)),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(30),
+      ),
       padding: const EdgeInsets.all(4),
       child: TabBar(isScrollable: true, tabAlignment: TabAlignment.start, tabs: tabs),
     ),
@@ -200,7 +203,7 @@ class _GoalTab extends StatelessWidget {
         final done = results.where((r) => r.achieved).length;
         final canEdit = canEditGoal(s, filter);
         return ListView(
-          padding: const EdgeInsets.only(top: 8, bottom: 96),
+          padding: const EdgeInsets.only(top: 8, bottom: 120),
           children: [
             SectionCard(
               title: 'Mục tiêu năm $year${goalOwnerLabel(s, filter)}',
@@ -361,7 +364,7 @@ class _BudgetTab extends StatelessWidget {
             .where((l) => toNum(l['extra_planned']) > 0 || toNum(l['extra_actual'] ?? l['actual_amount']) > 0)
             .toList();
         return ListView(
-          padding: const EdgeInsets.only(top: 8, bottom: 96),
+          padding: const EdgeInsets.only(top: 8, bottom: 120),
           children: [
             PlanSummary(
               planned: planned,
@@ -938,7 +941,7 @@ class _ObligationTab extends StatelessWidget {
         // Thẻ: thực tế = số sao kê (chi tiêu đã quẹt); vay: thực tế = số đã trả.
         final actual = _card ? toNum(data['actual_total']) : toNum(data['paid_total']) + toNum(extra['total']);
         return ListView(
-          padding: const EdgeInsets.only(top: 8, bottom: 96),
+          padding: const EdgeInsets.only(top: 8, bottom: 120),
           children: [
             PlanSummary(
               planned: planned,
@@ -1835,7 +1838,7 @@ class _SavingTab extends StatelessWidget {
         final extra = data['extra'] ?? {'items': [], 'total': 0};
         final items = List.from(extra['items']);
         return ListView(
-          padding: const EdgeInsets.only(top: 8, bottom: 96),
+          padding: const EdgeInsets.only(top: 8, bottom: 120),
           children: [
             _AccumulationCard(all[1], color: _color),
             _AccumulationBreakdown(acc: all[1], color: _color),
@@ -2326,7 +2329,7 @@ class _RemainingTab extends StatelessWidget {
         final cs = Theme.of(context).colorScheme;
         String m(dynamic v) => money(v, symbol: false);
         return ListView(
-          padding: const EdgeInsets.only(top: 8, bottom: 96),
+          padding: const EdgeInsets.only(top: 8, bottom: 120),
           children: [
             PlanSummary(
               planned: toNum(plan['planned']),

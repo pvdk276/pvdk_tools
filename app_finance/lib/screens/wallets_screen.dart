@@ -71,7 +71,7 @@ class _WalletsScreenState extends State<WalletsScreen> with SingleTickerProvider
                 child: Container(
                   height: 44,
                   decoration: BoxDecoration(
-                    color: Theme.of(context).cardTheme.color,
+                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(30),
                   ),
                   padding: const EdgeInsets.all(4),
@@ -207,7 +207,7 @@ class _AccountsTab extends StatelessWidget {
             .where((a) => a['status'] == 'active')
             .fold<double>(0, (t, a) => t + toNum(a['current_balance']));
         return ListView(
-          padding: const EdgeInsets.only(bottom: 24),
+          padding: const EdgeInsets.only(bottom: 120),
           children: [
             if (scoped)
               _TotalHeader(
@@ -298,7 +298,7 @@ class _CardsTab extends StatelessWidget {
           );
         }
         return ListView(
-          padding: const EdgeInsets.only(bottom: 24),
+          padding: const EdgeInsets.only(bottom: 120),
           children: [
             if (list.isNotEmpty && (!s.isMember || scoped))
               _TotalHeader(
@@ -506,7 +506,7 @@ class _LoansTab extends StatelessWidget {
           );
         }
         return ListView(
-          padding: const EdgeInsets.only(bottom: 24),
+          padding: const EdgeInsets.only(bottom: 120),
           children: [
             if (list.isNotEmpty)
               _TotalHeader(

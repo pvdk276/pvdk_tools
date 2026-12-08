@@ -934,7 +934,7 @@ class RecurringScreen extends StatelessWidget {
             bool ended(r) => r['end_period'] != null && DateTime.parse(r['end_period']).isBefore(now);
             final total = list.where((r) => !ended(r)).fold<double>(0, (t, r) => t + toNum(r['amount']));
             return ListView(
-              padding: const EdgeInsets.only(bottom: 96),
+              padding: const EdgeInsets.only(bottom: 120),
               children: [
                 SectionCard(
                   child: Column(

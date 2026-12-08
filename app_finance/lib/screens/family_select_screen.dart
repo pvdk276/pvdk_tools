@@ -14,7 +14,7 @@ class FamilySelectScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Chọn gia đình'),
-        actions: [IconButton(onPressed: s.logout, icon: const Icon(Icons.logout), tooltip: 'Đăng xuất')],
+        actions: [IconButton(onPressed: s.logout, icon: const Icon(Icons.logout_rounded), tooltip: 'Đăng xuất')],
       ),
       body: ContentWidth(
         child: AsyncView(
@@ -22,28 +22,36 @@ class FamilySelectScreen extends StatelessWidget {
           load: () => s.api.get('finance/families'),
           builder: (context, data, reload) {
             final list = List<Map<String, dynamic>>.from((data as List).map((e) => Map<String, dynamic>.from(e)));
+            final cs = Theme.of(context).colorScheme;
+            // Danh sách kiểu iOS: các gia đình nằm chung một thẻ, ngăn cách bằng đường mảnh.
             return ListView(
+              padding: const EdgeInsets.only(bottom: 120),
               children: [
                 if (list.isEmpty)
                   const EmptyState('Bạn chưa thuộc gia đình nào. Hãy tạo mới.', icon: Icons.family_restroom),
-                for (final f in list)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-                    child: Card(
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.all(12),
-                        leading: const IconBubble(Icons.home_rounded, size: 48),
-                        title: Text(f['name'], style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Row(
-                          children: [
-                            IconText(Icons.group_rounded, '${f['memberships_count']}'),
-                            const SizedBox(width: 12),
-                            if (f['role'] == 'owner') const IconText(Icons.verified_user_rounded, 'Chủ hộ'),
-                          ],
-                        ),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => s.selectFamily(f),
-                      ),
+                if (list.isNotEmpty)
+                  SectionCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < list.length; i++) ...[
+                          if (i > 0) const Divider(indent: 72),
+                          ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                            leading: IconBubble(Icons.home_rounded, size: 44, filled: true, color: cs.primary),
+                            title: Text(list[i]['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
+                            subtitle: Row(
+                              children: [
+                                IconText(Icons.group_rounded, '${list[i]['memberships_count']} thành viên'),
+                                const SizedBox(width: 12),
+                                if (list[i]['role'] == 'owner') const IconText(Icons.verified_user_rounded, 'Chủ hộ'),
+                              ],
+                            ),
+                            trailing: Icon(Icons.chevron_right_rounded, color: cs.outline),
+                            onTap: () => s.selectFamily(list[i]),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
               ],
@@ -52,7 +60,7 @@ class FamilySelectScreen extends StatelessWidget {
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        icon: const Icon(Icons.add),
+        icon: const Icon(Icons.add_rounded),
         label: const Text('Tạo gia đình'),
         onPressed: () async {
           final ctrl = TextEditingController();

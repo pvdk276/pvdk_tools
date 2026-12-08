@@ -62,7 +62,7 @@ class _AsyncViewState extends State<AsyncView> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const Center(child: CircularProgressIndicator.adaptive());
     if (_error != null && _data == null) {
       return Center(
         child: Padding(
@@ -176,8 +176,9 @@ class MemberFilterButton extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
           decoration: BoxDecoration(
-            color: current != null ? cs.primary.withValues(alpha: .12) : cs.surfaceContainerHighest,
+            color: current != null ? cs.primary.withValues(alpha: .14) : Theme.of(context).cardTheme.color,
             borderRadius: BorderRadius.circular(20),
+            boxShadow: const [BoxShadow(color: Color(0x0F000000), blurRadius: 6, offset: Offset(0, 2))],
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -188,7 +189,7 @@ class MemberFilterButton extends StatelessWidget {
                 current == null ? 'Cả nhà' : (s.memberName(current) ?? ''),
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: current != null ? cs.primary : null),
               ),
-              const Icon(Icons.arrow_drop_down_rounded, size: 20),
+              Icon(Icons.unfold_more_rounded, size: 16, color: cs.onSurfaceVariant),
             ],
           ),
         ),
@@ -316,33 +317,85 @@ class AppDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final width = math.min(MediaQuery.sizeOf(context).width - 32, wide ? 560.0 : 400.0);
+    final width = math.min(MediaQuery.sizeOf(context).width - 32, wide ? 560.0 : 360.0);
     final i = icon;
     final lead = switch (i) {
-      Icon(icon: final d?) => IconBubble(d, color: i.color, size: 40),
-      IconBubble() => IconBubble(i.icon, color: i.color, size: 40, filled: i.filled),
+      Icon(icon: final d?) => IconBubble(d, color: i.color, size: wide ? 40 : 52),
+      IconBubble() => IconBubble(i.icon, color: i.color, size: wide ? 40 : 52, filled: i.filled),
       _ => i,
     };
     final hasHeader = title != null || lead != null;
+    final titleStyle = TextStyle(
+      fontSize: wide ? 19 : 18,
+      fontWeight: FontWeight.w700,
+      height: 1.25,
+      letterSpacing: -.3,
+    );
+    // Popup xác nhận ngắn: bố cục căn giữa, nút chia đều chiều ngang — như hộp thoại (alert) của Apple.
+    if (!wide) {
+      final acts = actions ?? const <Widget>[];
+      final body = content == null
+          ? null
+          : DefaultTextStyle.merge(
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, height: 1.35),
+              child: content!,
+            );
+      // Nút nằm trong phần nội dung (không dùng actions) để chia đều được chiều ngang.
+      final buttons = acts.isEmpty
+          ? null
+          : acts.length > 3
+          ? Wrap(alignment: WrapAlignment.end, spacing: 8, children: acts)
+          : Row(
+              children: [
+                for (var k = 0; k < acts.length; k++) ...[
+                  if (k > 0) const SizedBox(width: 10),
+                  Expanded(child: acts[k]),
+                ],
+              ],
+            );
+      return AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+        contentPadding: EdgeInsets.fromLTRB(20, hasHeader ? 10 : 24, 20, 18),
+        title: hasHeader
+            ? Column(
+                children: [
+                  if (lead != null) ...[lead, const SizedBox(height: 12)],
+                  if (title != null)
+                    DefaultTextStyle.merge(textAlign: TextAlign.center, style: titleStyle, child: title!),
+                ],
+              )
+            : null,
+        content: SizedBox(
+          width: width - 40,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (body != null) Flexible(child: SingleChildScrollView(child: body)),
+              if (buttons != null) ...[const SizedBox(height: 20), buttons],
+            ],
+          ),
+        ),
+      );
+    }
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-      contentPadding: EdgeInsets.fromLTRB(20, hasHeader ? 16 : 20, 20, 8),
-      actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      titlePadding: const EdgeInsets.fromLTRB(22, 22, 22, 0),
+      contentPadding: EdgeInsets.fromLTRB(22, hasHeader ? 16 : 22, 22, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
       title: hasHeader
           ? Row(
               children: [
                 if (lead != null) ...[lead, const SizedBox(width: 12)],
                 Expanded(
-                  child: DefaultTextStyle.merge(
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, height: 1.25),
-                    child: title ?? const SizedBox.shrink(),
-                  ),
+                  child: DefaultTextStyle.merge(style: titleStyle, child: title ?? const SizedBox.shrink()),
                 ),
               ],
             )
           : null,
-      content: content == null ? null : SizedBox(width: width - 40, child: content),
+      content: content == null ? null : SizedBox(width: width - 44, child: content),
       actions: actions,
     );
   }
@@ -364,10 +417,18 @@ class IconBubble extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: filled ? c : c.withValues(alpha: .13),
-        borderRadius: BorderRadius.circular(size * .34),
+        color: filled ? null : c.withValues(alpha: .14),
+        // Đặc: như icon ứng dụng của Apple — chuyển sắc nhẹ từ trên xuống.
+        gradient: filled
+            ? LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color.lerp(c, Colors.white, .18)!, c],
+              )
+            : null,
+        borderRadius: BorderRadius.circular(size * .3),
       ),
-      child: Icon(icon, size: size * .52, color: filled ? Colors.white : c),
+      child: Icon(icon, size: size * .54, color: filled ? Colors.white : c),
     );
   }
 }
@@ -383,13 +444,14 @@ class MonthSelector extends StatelessWidget {
     final (start, end) = s.periodRange;
     final isCurrent = s.month == s.currentPeriod;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Container(
-        // Tháng hiện tại: viền và chữ xanh lá để dễ nhận ra.
+        // Viên nổi kiểu Apple; tháng hiện tại: chữ + chấm xanh lá để dễ nhận ra.
         decoration: BoxDecoration(
-          color: isCurrent ? AppColors.income.withValues(alpha: .12) : Theme.of(context).cardTheme.color,
+          color: Theme.of(context).cardTheme.color,
           borderRadius: BorderRadius.circular(30),
-          border: isCurrent ? Border.all(color: AppColors.income.withValues(alpha: .6)) : null,
+          border: isCurrent ? Border.all(color: AppColors.income.withValues(alpha: .45)) : null,
+          boxShadow: const [BoxShadow(color: Color(0x12000000), blurRadius: 10, offset: Offset(0, 3))],
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -410,17 +472,20 @@ class MonthSelector extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
-                          Icons.calendar_month_rounded,
-                          size: 16,
-                          color: isCurrent ? AppColors.income : cs.onSurfaceVariant,
-                        ),
+                        isCurrent
+                            ? Container(
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(color: AppColors.income, shape: BoxShape.circle),
+                              )
+                            : Icon(Icons.calendar_month_rounded, size: 16, color: cs.onSurfaceVariant),
                         const SizedBox(width: 6),
                         Text(
-                          '${s.monthNo.toString().padLeft(2, '0')}/${s.year}',
+                          'Tháng ${s.monthNo}/${s.year}',
                           style: TextStyle(
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                             fontSize: 15,
+                            letterSpacing: -.2,
                             color: isCurrent ? AppColors.income : null,
                           ),
                         ),
@@ -683,7 +748,7 @@ class DateField extends StatelessWidget {
   }
 }
 
-/// Thẻ nội dung bo góc, tiêu đề có icon.
+/// Nhóm nội dung kiểu "inset grouped" của iOS: tiêu đề nằm ngoài, phía trên thẻ bo góc.
 class SectionCard extends StatelessWidget {
   const SectionCard({super.key, this.title, required this.child, this.trailing, this.padding, this.icon, this.color});
 
@@ -697,32 +762,48 @@ class SectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-      child: Card(
-        color: color,
-        child: Padding(
-          padding: padding ?? const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (title != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(
-                    children: [
-                      if (icon != null) ...[
-                        Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
-                        const SizedBox(width: 8),
-                      ],
-                      Expanded(child: Text(title!, style: Theme.of(context).textTheme.titleMedium)),
-                      ?trailing,
-                    ],
-                  ),
-                ),
-              child,
-            ],
+      padding: EdgeInsets.fromLTRB(16, title != null ? 14 : 6, 16, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (title != null) SectionHeader(title!, icon: icon, trailing: trailing),
+          Card(
+            color: color,
+            child: Padding(padding: padding ?? const EdgeInsets.all(16), child: child),
           ),
-        ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Tiêu đề nhóm (ngoài thẻ): icon màu nhấn + chữ đậm + phần phụ bên phải.
+class SectionHeader extends StatelessWidget {
+  const SectionHeader(this.title, {super.key, this.icon, this.trailing, this.padding});
+
+  final String title;
+  final IconData? icon;
+  final Widget? trailing;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: padding ?? const EdgeInsets.fromLTRB(4, 0, 4, 8),
+      child: Row(
+        children: [
+          if (icon != null) ...[Icon(icon, size: 18, color: cs.primary), const SizedBox(width: 7)],
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -.35),
+            ),
+          ),
+          ?trailing,
+        ],
       ),
     );
   }
@@ -976,15 +1057,16 @@ class GroupHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
       child: Row(
         children: [
           Expanded(
             child: Text(
               text,
               style: TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                fontSize: 14,
+                letterSpacing: -.1,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
@@ -1023,15 +1105,15 @@ class EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.all(40),
+      padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 48),
       child: Column(
         children: [
-          IconBubble(icon, color: cs.outline, size: 64),
-          const SizedBox(height: 12),
+          Icon(icon, size: 56, color: cs.outline.withValues(alpha: .7)),
+          const SizedBox(height: 14),
           Text(
             text,
             textAlign: TextAlign.center,
-            style: TextStyle(color: cs.onSurfaceVariant),
+            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 16, fontWeight: FontWeight.w500),
           ),
         ],
       ),
@@ -1047,12 +1129,11 @@ void showError(BuildContext context, Object e) {
       SnackBar(
         content: Row(
           children: [
-            const Icon(Icons.error_outline_rounded, color: Colors.white),
+            const Icon(Icons.error_rounded, color: Color(0xFFFF6B6B)),
             const SizedBox(width: 10),
             Expanded(child: Text(msg)),
           ],
         ),
-        backgroundColor: Theme.of(context).colorScheme.error,
       ),
     );
 }
@@ -1064,7 +1145,7 @@ void showOk(BuildContext context, String msg) {
       SnackBar(
         content: Row(
           children: [
-            const Icon(Icons.check_circle_rounded, color: Colors.white),
+            const Icon(Icons.check_circle_rounded, color: Color(0xFF34C759)),
             const SizedBox(width: 10),
             Expanded(child: Text(msg)),
           ],
@@ -1078,7 +1159,7 @@ Future<bool> confirm(BuildContext context, String title, String message, {String
     context: context,
     builder: (c) => AppDialog(
       wide: false,
-      icon: const Icon(Icons.help_outline_rounded),
+      icon: const Icon(Icons.help_rounded),
       title: Text(title),
       content: Text(message),
       actions: [

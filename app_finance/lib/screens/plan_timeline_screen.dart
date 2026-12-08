@@ -368,7 +368,7 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
                 child: Container(
                   height: 42,
                   decoration: BoxDecoration(
-                    color: Theme.of(context).cardTheme.color,
+                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(30),
                   ),
                   padding: const EdgeInsets.all(4),
