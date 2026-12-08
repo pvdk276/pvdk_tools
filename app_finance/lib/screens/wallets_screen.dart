@@ -15,47 +15,106 @@ import 'card_form_screen.dart';
 import 'loan_detail_screen.dart';
 import 'loan_form_screen.dart';
 
-class WalletsScreen extends StatelessWidget {
+/// Ví & Nợ. Màn hình lớn: cột 1 danh sách (4 tab), cột 2 chi tiết mục đang chọn — không phải bấm vào màn mới.
+class WalletsScreen extends StatefulWidget {
   const WalletsScreen({super.key});
+
+  @override
+  State<WalletsScreen> createState() => _WalletsScreenState();
+}
+
+class _WalletsScreenState extends State<WalletsScreen> with SingleTickerProviderStateMixin {
+  /// Nhóm chọn chi tiết theo thứ tự tab.
+  static const _groups = ['account', 'card', 'loan', 'asset'];
+
+  late final TabController _tab = TabController(length: _groups.length, vsync: this)
+    ..addListener(() {
+      if (!_tab.indexIsChanging) setState(() {});
+    });
+
+  /// Mục đang chọn của từng tab: key + màn chi tiết.
+  Map<String, (String, WidgetBuilder)> _selected = {};
+
+  @override
+  void dispose() {
+    _tab.dispose();
+    super.dispose();
+  }
+
+  void _select(String group, String key, WidgetBuilder builder, {bool ifEmpty = false}) {
+    if (!mounted || (ifEmpty && _selected[group] != null)) return;
+    setState(() => _selected = {..._selected, group: (key, builder)});
+  }
+
+  void _clear(String group) => setState(() => _selected = {..._selected}..remove(group));
 
   @override
   Widget build(BuildContext context) {
     final s = context.read<AppState>();
     // Thành viên: sửa được ví/thẻ do mình tạo; Vay, Tài sản chỉ xem.
-    return DefaultTabController(
-      length: 4,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Ví & Nợ'),
-          // Lọc theo người tạo: áp dụng cho cả 4 tab ví, thẻ, vay, tích lũy.
-          actions: const [MemberFilterButton()],
-          bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(52),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Container(
-                height: 44,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).cardTheme.color,
-                  borderRadius: BorderRadius.circular(30),
-                ),
-                padding: const EdgeInsets.all(4),
-                child: TabBar(
-                  tabs: [
-                    const Tab(icon: Icon(Icons.account_balance_wallet_rounded, size: 20), height: 36),
-                    const Tab(icon: Icon(Icons.credit_card_rounded, size: 20), height: 36),
-                    const Tab(icon: Icon(Icons.house_rounded, size: 20), height: 36),
-                    const Tab(icon: Icon(Icons.diamond_rounded, size: 20), height: 36),
-                  ],
+    return LayoutBuilder(
+      builder: (context, c) {
+        final split = SplitView.isSplit(c);
+        final tabs = TabBarView(
+          controller: _tab,
+          children: [_AccountsTab(s), _CardsTab(s), _LoansTab(s), const AssetsTab()],
+        );
+        final list = Scaffold(
+          appBar: AppBar(
+            title: const Text('Ví & Nợ'),
+            // Lọc theo người tạo: áp dụng cho cả 4 tab ví, thẻ, vay, tích lũy.
+            actions: const [MemberFilterButton()],
+            bottom: PreferredSize(
+              preferredSize: const Size.fromHeight(52),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Container(
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).cardTheme.color,
+                    borderRadius: BorderRadius.circular(30),
+                  ),
+                  padding: const EdgeInsets.all(4),
+                  child: TabBar(
+                    controller: _tab,
+                    tabs: const [
+                      Tab(icon: Icon(Icons.account_balance_wallet_rounded, size: 20), height: 36),
+                      Tab(icon: Icon(Icons.credit_card_rounded, size: 20), height: 36),
+                      Tab(icon: Icon(Icons.house_rounded, size: 20), height: 36),
+                      Tab(icon: Icon(Icons.diamond_rounded, size: 20), height: 36),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        body: ContentWidth(
-          child: TabBarView(children: [_AccountsTab(s), _CardsTab(s), _LoansTab(s), const AssetsTab()]),
-        ),
-      ),
+          body: split ? tabs : ContentWidth(child: tabs),
+        );
+        final sel = _selected[_groups[_tab.index]];
+        return DetailPane(
+          split: split,
+          selected: {for (final e in _selected.entries) e.key: e.value.$1},
+          onSelect: _select,
+          onClear: _clear,
+          child: !split
+              ? list
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 2, child: list),
+                    const VerticalDivider(width: 1),
+                    Expanded(
+                      flex: 3,
+                      child: sel == null
+                          ? const Scaffold(
+                              body: EmptyState('Chọn một mục để xem chi tiết', icon: Icons.touch_app_rounded),
+                            )
+                          : KeyedSubtree(key: ValueKey(sel.$1), child: sel.$2(context)),
+                    ),
+                  ],
+                ),
+        );
+      },
     );
   }
 }
@@ -136,6 +195,14 @@ class _AccountsTab extends StatelessWidget {
         final list = List.from(data['accounts']).where(s.matchesMember).toList();
         final DateTime p = data['period'];
         final remaining = toNum(data['remaining']?['actual']?['actual']);
+        if (list.isNotEmpty) {
+          DetailPane.selectDefault(
+            context,
+            'account',
+            '${list.first['id']}',
+            (_) => AccountDetailScreen(id: list.first['id']),
+          );
+        }
         final ledger = list
             .where((a) => a['status'] == 'active')
             .fold<double>(0, (t, a) => t + toNum(a['current_balance']));
@@ -180,6 +247,7 @@ class _AccountsTab extends StatelessWidget {
   Widget _accountTile(BuildContext context, dynamic a) {
     final inactive = a['status'] != 'active';
     return ListTile(
+      selected: DetailPane.isSelected(context, 'account', '${a['id']}'),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       leading: WithAssignee(
         a['user_id'],
@@ -202,7 +270,7 @@ class _AccountsTab extends StatelessWidget {
           color: toNum(a['current_balance']) < 0 ? AppColors.expense : null,
         ),
       ),
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AccountDetailScreen(id: a['id']))),
+      onTap: () => DetailPane.open(context, 'account', '${a['id']}', (_) => AccountDetailScreen(id: a['id'])),
     );
   }
 }
@@ -221,6 +289,14 @@ class _CardsTab extends StatelessWidget {
         final scoped = context.select<AppState, int?>((s) => s.memberFilter) != null;
         final list = List.from(data).where(s.matchesMember).toList();
         final debt = list.fold<double>(0, (t, c) => t + toNum(c['current_debt']));
+        if (list.isNotEmpty) {
+          DetailPane.selectDefault(
+            context,
+            'card',
+            '${list.first['id']}',
+            (_) => CardDetailScreen(id: list.first['id']),
+          );
+        }
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
@@ -277,17 +353,25 @@ class CreditCardVisual extends StatelessWidget {
     final latest = c['latest_statement'];
     final due = latest != null && toNum(latest['remaining_amount']) > 0;
     const w70 = Color(0xB3FFFFFF);
+    final selected = DetailPane.isSelected(context, 'card', '${c['id']}');
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
       child: Material(
         borderRadius: BorderRadius.circular(22),
+        // Màn hình lớn: thẻ đang mở chi tiết ở cột 2.
+        shape: selected
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+                side: BorderSide(color: Theme.of(context).colorScheme.primary, width: 3),
+              )
+            : null,
         clipBehavior: Clip.antiAlias,
         child: Ink(
           decoration: BoxDecoration(
             gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
           ),
           child: InkWell(
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CardDetailScreen(id: c['id']))),
+            onTap: () => DetailPane.open(context, 'card', '${c['id']}', (_) => CardDetailScreen(id: c['id'])),
             child: CustomPaint(
               painter: PatternPainter(c['pattern'], Colors.white.withValues(alpha: .12), unit: 16),
               child: Padding(
@@ -413,6 +497,14 @@ class _LoansTab extends StatelessWidget {
         context.select<AppState, int?>((s) => s.memberFilter);
         final list = List.from(data).where((l) => s.matchesMember(l, field: 'assignee_id')).toList();
         final total = list.fold<double>(0, (t, l) => t + toNum(l['outstanding_principal']));
+        if (list.isNotEmpty) {
+          DetailPane.selectDefault(
+            context,
+            'loan',
+            '${list.first['id']}',
+            (_) => LoanDetailScreen(id: list.first['id']),
+          );
+        }
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
@@ -443,11 +535,18 @@ class _LoansTab extends StatelessWidget {
     final active = l['status'] == 'active';
     final color = active ? const Color(0xFF7C3AED) : Theme.of(context).colorScheme.outline;
     final next = l['next_due'];
+    final selected = DetailPane.isSelected(context, 'loan', '${l['id']}');
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
       child: Card(
+        shape: selected
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: BorderSide(color: Theme.of(context).colorScheme.primary, width: 2),
+              )
+            : null,
         child: InkWell(
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LoanDetailScreen(id: l['id']))),
+          onTap: () => DetailPane.open(context, 'loan', '${l['id']}', (_) => LoanDetailScreen(id: l['id'])),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(

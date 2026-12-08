@@ -36,127 +36,135 @@ class DashboardScreen extends StatelessWidget {
         actions: const [MemberFilterButton()],
         bottom: const PreferredSize(preferredSize: Size.fromHeight(56), child: MonthSelector()),
       ),
-      body: ContentWidth(
-        child: AsyncView(
-          key: ValueKey(filter),
-          load: () =>
-              s.api.get(s.api.f('dashboard'), query: {'year': s.year, 'month': s.monthNo, 'member_id': ?filter}),
-          builder: (context, d, reload) {
-            // Thành viên: xem được kế hoạch/thực tế nhưng không sửa; ẩn các phần phụ cho gọn.
-            // Lọc theo một thành viên: số liệu của riêng người đó, không sửa được số chung của gia đình.
-            final member = context.read<AppState>().isMember;
-            final scoped = filter != null;
-            final readOnly = member || scoped;
-            return ListView(
-              padding: const EdgeInsets.only(top: 4, bottom: 96),
-              children: [
-                _RemainingHero(
-                  d['remaining'],
-                  readOnly: readOnly,
-                  scoped: scoped,
-                  // Còn lại thực tế: cả nhà (không phải thành viên) hoặc chính mình khi lọc theo mình.
-                  editActual: scoped ? filter == s.myId : !member,
-                  memberId: filter,
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-                  child: Column(
-                    children: [
-                      IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: _PlanActualTile(
-                                icon: Icons.south_west_rounded,
-                                label: 'Thu',
-                                color: AppColors.income,
-                                data: d['income'],
-                                hint: d['income']['scope'],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _PlanActualTile(
-                                icon: Icons.north_east_rounded,
-                                label: 'Chi',
-                                color: AppColors.expense,
-                                data: d['expense'],
-                                overIsBad: true,
-                                hint:
-                                    '${d['expense']['scope']}\n\nĐã nhập, chưa thanh toán: ${money(d['expense']['pending'])}'
-                                    '\nTiêu dùng: ${money(d['expense']['consumption'])}'
-                                    '\nChi phí tài chính (lãi, phí): ${money(d['expense']['financial'])}',
-                              ),
-                            ),
-                          ],
+      body: AsyncView(
+        key: ValueKey(filter),
+        load: () => s.api.get(s.api.f('dashboard'), query: {'year': s.year, 'month': s.monthNo, 'member_id': ?filter}),
+        builder: (context, d, reload) {
+          // Thành viên: xem được kế hoạch/thực tế nhưng không sửa; ẩn các phần phụ cho gọn.
+          // Lọc theo một thành viên: số liệu của riêng người đó, không sửa được số chung của gia đình.
+          final member = context.read<AppState>().isMember;
+          final scoped = filter != null;
+          final readOnly = member || scoped;
+          // Cột 1 (màn hình lớn): Còn lại, Thu / Chi, Tài sản tổng, Tích lũy.
+          final summary = <Widget>[
+            _RemainingHero(
+              d['remaining'],
+              readOnly: readOnly,
+              scoped: scoped,
+              // Còn lại thực tế: cả nhà (không phải thành viên) hoặc chính mình khi lọc theo mình.
+              editActual: scoped ? filter == s.myId : !member,
+              memberId: filter,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Column(
+                children: [
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _PlanActualTile(
+                            icon: Icons.south_west_rounded,
+                            label: 'Thu',
+                            color: AppColors.income,
+                            data: d['income'],
+                            hint: d['income']['scope'],
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: _PlanActualTile(
-                                icon: Icons.account_balance_rounded,
-                                label: 'Tài sản tổng',
-                                color: const Color(0xFF6366F1),
-                                data: d['total_assets'],
-                                hint:
-                                    '${d['total_assets']['scope']}\n\n'
-                                    'Hiện tại: tiền trong tài khoản ${money(d['net_worth']['cash_accounts'])}, '
-                                    'tài sản ${money(d['net_worth']['assets'])}, nợ ${money(d['net_worth']['total_debt'])}, '
-                                    'tài sản ròng ${money(d['net_worth']['net_worth'])}.',
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _PlanActualTile(
-                                icon: Icons.diamond_rounded,
-                                label: 'Tích lũy',
-                                color: const Color(0xFFF59E0B),
-                                data: d['accumulation'],
-                                hint:
-                                    '${d['accumulation']['scope']}\n\nTổng tài sản tích lũy hiện có: '
-                                    '${money(d['accumulation']['assets_total'])}',
-                                onTap: readOnly ? null : () => editAccumulation(context, d['accumulation']),
-                              ),
-                            ),
-                          ],
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _PlanActualTile(
+                            icon: Icons.north_east_rounded,
+                            label: 'Chi',
+                            color: AppColors.expense,
+                            data: d['expense'],
+                            overIsBad: true,
+                            hint:
+                                '${d['expense']['scope']}\n\nĐã nhập, chưa thanh toán: ${money(d['expense']['pending'])}'
+                                '\nTiêu dùng: ${money(d['expense']['consumption'])}'
+                                '\nChi phí tài chính (lãi, phí): ${money(d['expense']['financial'])}',
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                // Mục tiêu + ghi chú năm (theo bộ lọc thành viên).
-                YearGoalCard(year: s.year, hideWhenEmpty: true, margin: const EdgeInsets.fromLTRB(16, 12, 16, 0)),
-                // Thành viên: báo cáo năm mở từ tab Kế hoạch (nút góc phải).
-                if (!member)
-                  SectionCard(
-                    padding: EdgeInsets.zero,
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                      leading: const IconBubble(Icons.insights_rounded, color: Color(0xFF0EA5E9), size: 40),
-                      title: Text('Báo cáo năm ${s.year}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: const Text('Kế hoạch · Thực tế · Chênh lệch theo tháng, danh mục, thành viên'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () =>
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => YearReportScreen(year: s.year))),
+                      ],
                     ),
                   ),
-                _Unpaid(List.from(d['unpaid_expenses'] ?? [])),
-                _Recent(List.from(d['recent_transactions'] ?? [])),
-                if (!member && d['by_member'] != null) _ByMember(d['by_member']),
-                if (!member || scoped) _DueSoon(d['due_soon']),
-                if (!member) _OverBudget(List.from(d['over_budget'] ?? [])),
-                if (!member || scoped) _TrendCard(List.from(d['trend'])),
-                // Thực tế theo danh mục của tháng đang xem (theo bộ lọc thành viên).
-                if (d['by_category'] != null) _ByCategory(d['by_category'], month: s.monthNo),
-              ],
-            );
-          },
-        ),
+                  const SizedBox(height: 12),
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _PlanActualTile(
+                            icon: Icons.account_balance_rounded,
+                            label: 'Tài sản tổng',
+                            color: const Color(0xFF6366F1),
+                            data: d['total_assets'],
+                            hint:
+                                '${d['total_assets']['scope']}\n\n'
+                                'Hiện tại: tiền trong tài khoản ${money(d['net_worth']['cash_accounts'])}, '
+                                'tài sản ${money(d['net_worth']['assets'])}, nợ ${money(d['net_worth']['total_debt'])}, '
+                                'tài sản ròng ${money(d['net_worth']['net_worth'])}.',
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _PlanActualTile(
+                            icon: Icons.diamond_rounded,
+                            label: 'Tích lũy',
+                            color: const Color(0xFFF59E0B),
+                            data: d['accumulation'],
+                            hint:
+                                '${d['accumulation']['scope']}\n\nTổng tài sản tích lũy hiện có: '
+                                '${money(d['accumulation']['assets_total'])}',
+                            onTap: readOnly ? null : () => editAccumulation(context, d['accumulation']),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ];
+          // Cột 2: phần còn lại.
+          final rest = <Widget>[
+            // Mục tiêu + ghi chú năm (theo bộ lọc thành viên).
+            YearGoalCard(year: s.year, hideWhenEmpty: true, margin: const EdgeInsets.fromLTRB(16, 12, 16, 0)),
+            // Thành viên: báo cáo năm mở từ tab Kế hoạch (nút góc phải).
+            if (!member)
+              SectionCard(
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  leading: const IconBubble(Icons.insights_rounded, color: Color(0xFF0EA5E9), size: 40),
+                  title: Text('Báo cáo năm ${s.year}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Kế hoạch · Thực tế · Chênh lệch theo tháng, danh mục, thành viên'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () =>
+                      Navigator.push(context, MaterialPageRoute(builder: (_) => YearReportScreen(year: s.year))),
+                ),
+              ),
+            _Unpaid(List.from(d['unpaid_expenses'] ?? [])),
+            _Recent(List.from(d['recent_transactions'] ?? [])),
+            if (!member && d['by_member'] != null) _ByMember(d['by_member']),
+            if (!member || scoped) _DueSoon(d['due_soon']),
+            if (!member) _OverBudget(List.from(d['over_budget'] ?? [])),
+            if (!member || scoped) _TrendCard(List.from(d['trend'])),
+            // Thực tế theo danh mục của tháng đang xem (theo bộ lọc thành viên).
+            if (d['by_category'] != null) _ByCategory(d['by_category'], month: s.monthNo),
+          ];
+          ListView list(List<Widget> children) => ListView(
+            padding: const EdgeInsets.only(top: 4, bottom: 96),
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: children,
+          );
+          return SplitView(
+            narrow: (_) => list([...summary, ...rest]),
+            start: (_) => list(summary),
+            end: (_) => list(rest),
+          );
+        },
       ),
     );
   }

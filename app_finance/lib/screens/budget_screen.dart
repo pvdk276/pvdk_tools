@@ -18,10 +18,44 @@ import 'planning_screens.dart';
 class BudgetScreen extends StatelessWidget {
   const BudgetScreen({super.key});
 
+  static const _remainingTab = _IconTab(Icons.savings_rounded, 'Còn lại');
+  static const _tabs = [
+    _IconTab(Icons.north_east_rounded, 'Chi'),
+    _IconTab(Icons.south_west_rounded, 'Thu'),
+    _IconTab(Icons.credit_card_rounded, 'Thẻ'),
+    _IconTab(Icons.account_balance_rounded, 'Vay'),
+    _IconTab(Icons.diamond_rounded, 'Tích lũy'),
+    _IconTab(Icons.emoji_events_rounded, 'Mục tiêu'),
+  ];
+  static const _views = [
+    _BudgetTab('expense'),
+    _BudgetTab('income'),
+    _ObligationTab('card'),
+    _ObligationTab('loan'),
+    _SavingTab(),
+    _GoalTab(),
+  ];
+
   @override
   Widget build(BuildContext context) {
+    // Màn hình lớn: cột 1 luôn hiện Còn lại, cột 2 là các tab còn lại.
+    return LayoutBuilder(builder: (context, c) => _build(context, split: SplitView.isSplit(c)));
+  }
+
+  Widget _tabBar(BuildContext context, List<Widget> tabs) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    child: Container(
+      height: 42,
+      decoration: BoxDecoration(color: Theme.of(context).cardTheme.color, borderRadius: BorderRadius.circular(30)),
+      padding: const EdgeInsets.all(4),
+      child: TabBar(isScrollable: true, tabAlignment: TabAlignment.start, tabs: tabs),
+    ),
+  );
+
+  Widget _build(BuildContext context, {required bool split}) {
     return DefaultTabController(
-      length: 7,
+      key: ValueKey(split),
+      length: split ? _tabs.length : _tabs.length + 1,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Kế hoạch'),
@@ -35,52 +69,37 @@ class BudgetScreen extends StatelessWidget {
             ),
           ],
           bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(126),
+            preferredSize: Size.fromHeight(split ? 76 : 126),
             child: Column(
               children: [
                 const MonthSelector(),
                 const _YearPlanBadge(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: Container(
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardTheme.color,
-                      borderRadius: BorderRadius.circular(30),
-                    ),
-                    padding: const EdgeInsets.all(4),
-                    child: const TabBar(
-                      isScrollable: true,
-                      tabAlignment: TabAlignment.start,
-                      tabs: [
-                        _IconTab(Icons.savings_rounded, 'Còn lại'),
-                        _IconTab(Icons.north_east_rounded, 'Chi'),
-                        _IconTab(Icons.south_west_rounded, 'Thu'),
-                        _IconTab(Icons.credit_card_rounded, 'Thẻ'),
-                        _IconTab(Icons.account_balance_rounded, 'Vay'),
-                        _IconTab(Icons.diamond_rounded, 'Tích lũy'),
-                        _IconTab(Icons.emoji_events_rounded, 'Mục tiêu'),
-                      ],
-                    ),
-                  ),
-                ),
+                if (!split) _tabBar(context, const [_remainingTab, ..._tabs]),
               ],
             ),
           ),
         ),
-        body: ContentWidth(
-          child: const TabBarView(
-            children: [
-              _RemainingTab(),
-              _BudgetTab('expense'),
-              _BudgetTab('income'),
-              _ObligationTab('card'),
-              _ObligationTab('loan'),
-              _SavingTab(),
-              _GoalTab(),
-            ],
-          ),
-        ),
+        body: split
+            ? ContentWidth(
+                maxWidth: Breakpoints.splitContent,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Expanded(child: _RemainingTab()),
+                    const VerticalDivider(width: 1),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          const SizedBox(height: 8),
+                          _tabBar(context, _tabs),
+                          const Expanded(child: TabBarView(children: _views)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : const ContentWidth(child: TabBarView(children: [_RemainingTab(), ..._views])),
       ),
     );
   }
@@ -969,7 +988,9 @@ class _ObligationTab extends StatelessWidget {
               badge: items.isEmpty ? null : '${paidItems.length}/${items.length}',
               actual: items.isEmpty
                   ? null
-                  : (_card ? actual : paidItems.fold<double>(0, (a, i) => a + toNum(i['payment']?['amount'] ?? i['amount']))),
+                  : (_card
+                        ? actual
+                        : paidItems.fold<double>(0, (a, i) => a + toNum(i['payment']?['amount'] ?? i['amount']))),
               planned: items.isEmpty
                   ? null
                   : (_card ? planned : items.fold<double>(0, (a, i) => a + toNum(i['amount']))),
@@ -1617,7 +1638,10 @@ class _LoanPlanItems extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
         child: Row(
           children: [
-            PlanCheck(done: paid, onTap: () => togglePlanRecord(context, view, kind: 'loan')),
+            PlanCheck(
+              done: paid,
+              onTap: () => togglePlanRecord(context, view, kind: 'loan'),
+            ),
             const SizedBox(width: 6),
             Expanded(
               child: Column(
@@ -1663,7 +1687,10 @@ class _LoanPlanItems extends StatelessWidget {
     final note = TextEditingController(text: i?['note'] ?? '');
     int? loanId = i?['liability_id'];
     if (loanId != null && !loans.any((l) => l['id'] == loanId)) {
-      loans = [...loans, if (i['liability'] != null) {'id': loanId, 'name': i['liability']['name']}];
+      loans = [
+        ...loans,
+        if (i['liability'] != null) {'id': loanId, 'name': i['liability']['name']},
+      ];
     }
     final key = GlobalKey<FormState>();
     final res = await showDialog<String>(
@@ -1707,9 +1734,7 @@ class _LoanPlanItems extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   InfoNote(
-                    paid
-                        ? 'Đã thanh toán: bỏ tích trước khi sửa số tiền.'
-                        : 'Cộng vào kế hoạch Vay và trừ Còn lại kế hoạch. Tích "Đã thanh toán" để ghi khoản chi vào Giao dịch.',
+                    paid ? 'Đã thanh toán: bỏ tích trước khi sửa số tiền.' : 'Cộng vào kế hoạch Vay và trừ Còn lại kế hoạch. Tích "Đã thanh toán" để ghi khoản chi vào Giao dịch.',
                   ),
                 ],
               ),
@@ -1943,7 +1968,10 @@ class _SavingPlanItems extends StatelessWidget {
         child: Row(
           children: [
             // Như các khoản khác: tích "Đã thanh toán" → ghi khoản chi (gửi) / thu (rút) và đổi giá trị tài sản.
-            PlanCheck(done: paid, onTap: () => togglePlanRecord(context, i, kind: 'saving')),
+            PlanCheck(
+              done: paid,
+              onTap: () => togglePlanRecord(context, i, kind: 'saving'),
+            ),
             const SizedBox(width: 6),
             Expanded(
               child: Column(
@@ -2184,7 +2212,11 @@ Future<void> togglePlanRecord(BuildContext context, dynamic i, {required String 
                   KV(income ? 'Rút từ' : 'Gửi vào', i['asset']?['name'] ?? '', icon: Icons.diamond_rounded)
                 else if (i['liability'] != null)
                   KV('Khoản vay', i['liability']['name'] ?? '', icon: Icons.account_balance_rounded),
-                MoneyField(controller: amount, label: income ? 'Số tiền rút về' : 'Số tiền', icon: Icons.payments_rounded),
+                MoneyField(
+                  controller: amount,
+                  label: income ? 'Số tiền rút về' : 'Số tiền',
+                  icon: Icons.payments_rounded,
+                ),
                 DateField(label: income ? 'Ngày nhận' : 'Ngày chi', value: date, onChanged: (d) => set(() => date = d)),
                 DropdownButtonFormField<int>(
                   initialValue: accountId,

@@ -33,6 +33,14 @@ class AssetsTab extends StatelessWidget {
             : d['totals'];
         final profit = toNum(t['profit']);
         final cs = Theme.of(context).colorScheme;
+        if (list.isNotEmpty) {
+          DetailPane.selectDefault(
+            context,
+            'asset',
+            '${list.first['id']}',
+            (_) => AssetDetailScreen(id: list.first['id']),
+          );
+        }
         return ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
@@ -118,6 +126,7 @@ class AssetsTab extends StatelessWidget {
     final profit = toNum(a['profit']);
     final rate = a['profit_rate'];
     return ListTile(
+      selected: DetailPane.isSelected(context, 'asset', '${a['id']}'),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       leading: WithAssignee(
         a['assignee_id'],
@@ -162,7 +171,7 @@ class AssetsTab extends StatelessWidget {
             ),
         ],
       ),
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AssetDetailScreen(id: a['id']))),
+      onTap: () => DetailPane.open(context, 'asset', '${a['id']}', (_) => AssetDetailScreen(id: a['id'])),
     );
   }
 }
@@ -518,7 +527,8 @@ class AssetDetailScreen extends StatelessWidget {
       await s.api.delete(s.api.f('assets/$id'), query: {'revert_money': revert ? '1' : '0'});
       return true;
     }, success: 'Đã xoá tài sản');
-    if (r == true && context.mounted) Navigator.pop(context, true);
+    // Màn hình lớn (chi tiết ở cột 2 của Ví & Nợ): đóng cột chi tiết thay vì đóng màn.
+    if (r == true && context.mounted && !DetailPane.close(context, 'asset')) Navigator.pop(context, true);
   }
 
   Widget _saleTile(BuildContext context, dynamic a, dynamic sale) {

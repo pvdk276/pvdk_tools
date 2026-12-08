@@ -198,9 +198,29 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
 
   bool get _hasPastYear => _firstYear != null && _years.isNotEmpty && _firstYear! < _years.first;
 
+  /// Màn hình lớn: Kế hoạch và Thực tế song song 2 cột (không cần tab).
+  bool _split = false;
+
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        _split = SplitView.isSplit(c);
+        return _build(context);
+      },
+    );
+  }
+
+  Widget _build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    Widget columnLabel(String text) => Expanded(
+      child: Center(
+        child: Text(
+          text,
+          style: TextStyle(fontWeight: FontWeight.w700, color: cs.primary),
+        ),
+      ),
+    );
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.embedded ? 'Kế hoạch' : 'Timeline'),
@@ -241,13 +261,18 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
                     borderRadius: BorderRadius.circular(30),
                   ),
                   padding: const EdgeInsets.all(4),
-                  child: TabBar(
-                    controller: _tab,
-                    tabs: const [
-                      Tab(height: 34, text: 'Kế hoạch'),
-                      Tab(height: 34, text: 'Thực tế'),
-                    ],
-                  ),
+                  child: _split
+                      ? ContentWidth(
+                          maxWidth: Breakpoints.splitContent,
+                          child: Row(children: [columnLabel('Kế hoạch'), columnLabel('Thực tế')]),
+                        )
+                      : TabBar(
+                          controller: _tab,
+                          tabs: const [
+                            Tab(height: 34, text: 'Kế hoạch'),
+                            Tab(height: 34, text: 'Thực tế'),
+                          ],
+                        ),
                 ),
               ),
               SizedBox(
@@ -295,7 +320,7 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
               icon: const Icon(Icons.today_rounded),
               label: const Text('Tháng này'),
             ),
-      body: ContentWidth(child: _body(cs)),
+      body: ContentWidth(maxWidth: _split ? Breakpoints.splitContent : Breakpoints.content, child: _body(cs)),
     );
   }
 
@@ -335,7 +360,7 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
             for (final y in _years)
               SliverMainAxisGroup(
                 slivers: [
-                  SliverPersistentHeader(pinned: true, delegate: _YearHeader(y, _data[y], _actual, cs)),
+                  SliverPersistentHeader(pinned: true, delegate: _YearHeader(y, _data[y], _split ? null : _actual, cs)),
                   SliverToBoxAdapter(
                     child: SizedBox(
                       height: _goalH,
@@ -350,19 +375,29 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
                         WidgetsBinding.instance.addPostFrameCallback((_) => _ensure(y));
                         return const _MonthPlaceholder();
                       }
-                      return _MonthCard(
+                      void open() {
+                        context.read<AppState>().setMonth(DateTime(y, i + 1));
+                        // Thành viên (tab Kế hoạch): mở màn Giao dịch của tháng đó.
+                        if (widget.embedded) {
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => const TransactionsScreen()));
+                        } else {
+                          Navigator.pop(context);
+                        }
+                      }
+
+                      Widget card(bool actual, {EdgeInsets? padding}) => _MonthCard(
                         m: d['months'][i],
-                        actual: _actual,
+                        actual: actual,
                         isCurrent: _current == DateTime(y, i + 1),
-                        onTap: () {
-                          context.read<AppState>().setMonth(DateTime(y, i + 1));
-                          // Thành viên (tab Kế hoạch): mở màn Giao dịch của tháng đó.
-                          if (widget.embedded) {
-                            Navigator.push(context, MaterialPageRoute(builder: (_) => const TransactionsScreen()));
-                          } else {
-                            Navigator.pop(context);
-                          }
-                        },
+                        onTap: open,
+                        padding: padding,
+                      );
+                      if (!_split) return card(_actual);
+                      return Row(
+                        children: [
+                          Expanded(child: card(false, padding: const EdgeInsets.fromLTRB(16, 6, 6, 6))),
+                          Expanded(child: card(true, padding: const EdgeInsets.fromLTRB(6, 6, 16, 6))),
+                        ],
                       );
                     }, childCount: 12),
                   ),
@@ -391,7 +426,9 @@ class _YearHeader extends SliverPersistentHeaderDelegate {
 
   final int year;
   final Map? data;
-  final bool actual;
+
+  /// null: hiện cả kế hoạch và thực tế (2 cột song song).
+  final bool? actual;
   final ColorScheme cs;
 
   @override
@@ -401,12 +438,24 @@ class _YearHeader extends SliverPersistentHeaderDelegate {
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    String? total;
-    if (data != null) {
+    String? totalOf(bool actual) {
+      if (data == null) return null;
       final months = List.from(data!['months']);
       // Thực tế: tháng gần nhất đã có số; kế hoạch: tháng 12.
       final last = actual ? months.lastWhere((m) => m['actual'] != null, orElse: () => null) : months.last;
-      if (last != null) total = money(last[actual ? 'actual' : 'planned']['total_assets']);
+      return last == null ? null : money(last[actual ? 'actual' : 'planned']['total_assets']);
+    }
+
+    String? total;
+    if (actual != null) {
+      final t = totalOf(actual!);
+      if (t != null) total = 'Tổng TS ${actual! ? 'hiện có' : 'cuối năm'}: $t';
+    } else {
+      total = [
+        if (totalOf(false) case final t?) 'Tổng TS cuối năm: $t',
+        if (totalOf(true) case final t?) 'hiện có: $t',
+      ].join(' · ');
+      if (total.isEmpty) total = null;
     }
     return Container(
       color: Theme.of(context).scaffoldBackgroundColor,
@@ -422,7 +471,7 @@ class _YearHeader extends SliverPersistentHeaderDelegate {
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerRight,
                 child: Text(
-                  'Tổng TS ${actual ? 'hiện có' : 'cuối năm'}: $total',
+                  total,
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: cs.primary),
                 ),
               ),
@@ -455,8 +504,9 @@ class _MonthPlaceholder extends StatelessWidget {
 }
 
 class _MonthCard extends StatelessWidget {
-  const _MonthCard({required this.m, required this.actual, required this.isCurrent, required this.onTap});
+  const _MonthCard({required this.m, required this.actual, required this.isCurrent, required this.onTap, this.padding});
 
+  final EdgeInsets? padding;
   final dynamic m;
   final bool actual;
   final bool isCurrent;
@@ -520,7 +570,7 @@ class _MonthCard extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      padding: padding ?? const EdgeInsets.fromLTRB(16, 6, 16, 6),
       child: Card(
         color: note != null
             ? Color.alphaBlend(noteColor.withValues(alpha: .08), Theme.of(context).cardTheme.color ?? cs.surface)

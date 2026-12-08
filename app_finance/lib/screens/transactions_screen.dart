@@ -217,6 +217,17 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final s = context.read<AppState>();
     // Lọc thành viên dùng chung với các màn khác (nút góc phải): giao dịch người đó nhập hoặc thực hiện.
     final member = context.select<AppState, int?>((s) => s.memberFilter);
+    // Màn hình lớn: chip loại + kế hoạch nằm ở cột 1, lịch sử giao dịch ở cột 2.
+    return LayoutBuilder(builder: (context, c) => _build(context, s, member, split: SplitView.isSplit(c)));
+  }
+
+  Widget _build(BuildContext context, AppState s, int? member, {required bool split}) {
+    final kindChips = [
+      _kindChip(null, Icons.all_inclusive_rounded, 'Tất cả'),
+      _kindChip('expense', kindIcons['expense']!, 'Chi'),
+      _kindChip('income', kindIcons['income']!, 'Thu'),
+      ..._activeFilters(),
+    ];
     return Scaffold(
       appBar: AppBar(
         title: const Text('Giao dịch'),
@@ -237,82 +248,86 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           ),
           const MemberFilterButton(),
         ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(104),
-          child: Column(
-            children: [
-              const MonthSelector(),
-              SizedBox(
-                height: 44,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+        bottom: split
+            ? const PreferredSize(preferredSize: Size.fromHeight(56), child: MonthSelector())
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(104),
+                child: Column(
                   children: [
-                    _kindChip(null, Icons.all_inclusive_rounded, 'Tất cả'),
-                    _kindChip('expense', kindIcons['expense']!, 'Chi'),
-                    _kindChip('income', kindIcons['income']!, 'Thu'),
-                    ..._activeFilters(),
+                    const MonthSelector(),
+                    SizedBox(
+                      height: 44,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        children: kindChips,
+                      ),
+                    ),
                   ],
                 ),
               ),
-            ],
-          ),
-        ),
       ),
-      body: ContentWidth(
-        child: AsyncView(
-          key: ValueKey('$_kind$_status$_method$member-$_categoryId-$_search'),
-          load: () {
-            final period = {'year': s.year, 'month': s.monthNo};
-            return Future.wait([
-              s.api.get(
-                s.api.f('transactions'),
-                query: {
-                  ...period,
-                  'kind': _kind,
-                  'status': _status,
-                  'payment_method': _method,
-                  'category_id': ?_categoryId,
-                  if (_search.isNotEmpty) 'search': _search,
-                  // Chuyển tiền nằm trong mục Chi.
-                  if (_kind == 'expense') 'include_transfer': 1,
-                  'member_id': ?member,
-                  'per_page': 500,
-                },
-              ),
-              // Kế hoạch trong tháng luôn hiển thị (kể cả chưa có giao dịch).
-              for (final k in ['expense', 'income']) ...[
-                s.api.get(s.api.f('recurring-expenses'), query: {...period, 'kind': k}),
-                s.api.get(s.api.f('budgets'), query: {...period, 'type': k}),
-                s.api.get(s.api.f('plan-items'), query: {...period, 'kind': k}),
+      body: AsyncView(
+        key: ValueKey('$_kind$_status$_method$member-$_categoryId-$_search'),
+        load: () {
+          final period = {'year': s.year, 'month': s.monthNo};
+          return Future.wait([
+            s.api.get(
+              s.api.f('transactions'),
+              query: {
+                ...period,
+                'kind': _kind,
+                'status': _status,
+                'payment_method': _method,
+                'category_id': ?_categoryId,
+                if (_search.isNotEmpty) 'search': _search,
+                // Chuyển tiền nằm trong mục Chi.
+                if (_kind == 'expense') 'include_transfer': 1,
+                'member_id': ?member,
+                'per_page': 500,
+              },
+            ),
+            // Kế hoạch trong tháng luôn hiển thị (kể cả chưa có giao dịch).
+            for (final k in ['expense', 'income']) ...[
+              s.api.get(s.api.f('recurring-expenses'), query: {...period, 'kind': k}),
+              s.api.get(s.api.f('budgets'), query: {...period, 'type': k}),
+              s.api.get(s.api.f('plan-items'), query: {...period, 'kind': k}),
+            ],
+            s.api.get(s.api.f('expense-groups'), query: period),
+          ]);
+        },
+        builder: (context, data, reload) {
+          final list = List.from(data[0]['data']);
+          final plan = _MonthPlan(
+            kind: _kind,
+            member: member,
+            recurring: {'expense': data[1], 'income': data[4]},
+            budgets: {'expense': List.from(data[2]), 'income': List.from(data[5])},
+            items: {'expense': List.from(data[3]['items'] ?? []), 'income': List.from(data[6]['items'] ?? [])},
+            groups: List.from(data[7]),
+          );
+          // Tổng thu, chi, còn lại (thu − chi) nằm trên kế hoạch trong tháng.
+          final header = Column(children: [_Totals(list), plan]);
+          const empty = EmptyState('Chưa có giao dịch', icon: Icons.receipt_long_rounded);
+          return SplitView(
+            narrow: (_) => list.isEmpty
+                ? ListView(padding: const EdgeInsets.only(bottom: 96), children: [header, empty])
+                : _GroupedList(list, header: header),
+            start: (_) => ListView(
+              padding: const EdgeInsets.only(top: 8, bottom: 96),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Wrap(children: kindChips),
+                ),
+                header,
               ],
-              s.api.get(s.api.f('expense-groups'), query: period),
-            ]);
-          },
-          builder: (context, data, reload) {
-            final list = List.from(data[0]['data']);
-            final plan = _MonthPlan(
-              kind: _kind,
-              member: member,
-              recurring: {'expense': data[1], 'income': data[4]},
-              budgets: {'expense': List.from(data[2]), 'income': List.from(data[5])},
-              items: {'expense': List.from(data[3]['items'] ?? []), 'income': List.from(data[6]['items'] ?? [])},
-              groups: List.from(data[7]),
-            );
-            // Tổng thu, chi, còn lại (thu − chi) nằm trên kế hoạch trong tháng.
-            final header = Column(children: [_Totals(list), plan]);
-            if (list.isEmpty) {
-              return ListView(
-                padding: const EdgeInsets.only(bottom: 96),
-                children: [
-                  header,
-                  const EmptyState('Chưa có giao dịch', icon: Icons.receipt_long_rounded),
-                ],
-              );
-            }
-            return _GroupedList(list, header: header);
-          },
-        ),
+            ),
+            end: (_) => list.isEmpty
+                ? ListView(padding: const EdgeInsets.only(bottom: 96), children: const [empty])
+                : _GroupedList(list),
+          );
+        },
       ),
     );
   }
