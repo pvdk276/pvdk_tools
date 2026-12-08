@@ -38,6 +38,11 @@ return [
         // false = tắt chế độ suy nghĩ (trả lời nhanh); để trống nếu model không hỗ trợ "think".
         'think' => env('OLLAMA_THINK', false),
         'keep_alive' => env('OLLAMA_KEEP_ALIVE', '30m'),
+        // Cửa sổ ngữ cảnh (token). Mặc định của Ollama chỉ 4096: prompt chat (số liệu + danh mục + lịch sử)
+        // chiếm gần hết nên câu trả lời bị cắt giữa chừng. Tăng thì tốn thêm RAM/VRAM.
+        'num_ctx' => (int) env('OLLAMA_NUM_CTX', 16384),
+        // Số token tối đa của một câu trả lời (chặn trả lời lan man / lặp vô hạn).
+        'num_predict' => (int) env('OLLAMA_NUM_PREDICT', 2048),
     ],
 
     'slack' => [

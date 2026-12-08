@@ -295,8 +295,8 @@ class AiService
 
         $data = json_decode($raw, true);
         if (! is_array($data) || ! is_string($data['reply'] ?? null)) {
-            // Model không theo định dạng: dùng nguyên văn.
-            return ['reply' => trim($raw), 'actions' => []];
+            // JSON bị cắt / sai định dạng: lấy phần "reply" đọc được (không hiện JSON thô cho người dùng).
+            return ['reply' => $this->salvageReply($raw), 'actions' => []];
         }
         $actions = collect($data['actions'] ?? [])
             ->filter(fn ($a) => is_array($a) && in_array($a['type'] ?? '', $types, true) && $a['type'] !== 'none')
@@ -683,6 +683,27 @@ class AiService
         return "TIMELINE (KH = kế hoạch, TT = thực tế, đơn vị đồng):\n".implode("\n", $rows);
     }
 
+    /**
+     * Lấy nội dung "reply" từ JSON hỏng (thường do trả lời bị cắt): {"reply": "abc… → "abc…".
+     * Không phải JSON thì trả nguyên văn.
+     */
+    private function salvageReply(string $raw): string
+    {
+        $raw = trim($raw);
+        if (! str_starts_with($raw, '{')) {
+            return $raw;
+        }
+        if (preg_match('/"reply"\s*:\s*"((?:[^"\\\\]|\\\\.)*)("?)/s', $raw, $m)) {
+            $text = json_decode('"'.preg_replace('/\\\\$/', '', $m[1]).'"') ?? stripcslashes($m[1]);
+            $text = trim((string) $text);
+            if ($text !== '') {
+                return $m[2] === '"' ? $text : $text.'…';
+            }
+        }
+
+        return 'Xin lỗi, mình chưa trả lời trọn vẹn được. Bạn hỏi lại ngắn gọn hơn nhé.';
+    }
+
     /** Gọi Ollama /api/chat (không stream), trả nội dung trả lời. */
     private function chat(array $messages, array|string|null $format = null, ?string $model = null, float $temperature = 0.6): string
     {
@@ -692,7 +713,11 @@ class AiService
             'messages' => $messages,
             'stream' => false,
             'keep_alive' => $cfg['keep_alive'],
-            'options' => ['temperature' => $temperature],
+            'options' => array_filter([
+                'temperature' => $temperature,
+                'num_ctx' => $cfg['num_ctx'] ?? null,
+                'num_predict' => $cfg['num_predict'] ?? null,
+            ], fn ($v) => $v !== null && $v !== 0),
         ];
         if ($format !== null) {
             $body['format'] = $format;
@@ -711,6 +736,15 @@ class AiService
         if (! $res->successful()) {
             Log::warning('Ollama lỗi', ['status' => $res->status(), 'body' => mb_substr($res->body(), 0, 500)]);
             abort(502, 'Trợ lý AI trả lỗi: '.($res->json('error') ?? $res->status()));
+        }
+
+        if ($res->json('done_reason') === 'length') {
+            // Hết chỗ (num_ctx) hoặc chạm num_predict: trả lời bị cắt — ghi log để chỉnh cấu hình.
+            Log::warning('Ollama trả lời bị cắt (done_reason=length)', [
+                'prompt_tokens' => $res->json('prompt_eval_count'),
+                'output_tokens' => $res->json('eval_count'),
+                'num_ctx' => $cfg['num_ctx'] ?? null,
+            ]);
         }
 
         return (string) $res->json('message.content', '');
