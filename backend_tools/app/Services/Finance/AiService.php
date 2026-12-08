@@ -43,6 +43,16 @@ class AiService
         'setup' => 'mở trình thiết lập ban đầu (ngày nhận lương, thu nhập, số tiền đang có, chi cố định)',
     ];
 
+    /**
+     * Hành động GHI DỮ LIỆU trong chat: app hiện thẻ xác nhận, chỉ ghi khi người dùng bấm "Đúng, ghi luôn".
+     * Không dùng cho gợi ý trên bong bóng.
+     */
+    public const RECORD_ACTIONS = [
+        'create_transaction' => 'ghi một khoản chi / thu / chuyển tiền: kind (expense|income|transfer), amount, description, category_id (thu/chi), account_id (tài khoản nguồn / nhận tiền), to_account_id (chỉ chuyển tiền), card_id (chỉ khi chi bằng thẻ tín dụng), date (YYYY-MM-DD, bỏ trống = hôm nay)',
+        'set_budget' => 'đặt ngân sách tháng này cho một danh mục chi: category_id, amount',
+        'create_recurring' => 'tạo khoản thu / chi cố định hằng tháng (lương, tiền nhà, học phí…): kind (expense|income), amount, description (tên khoản), category_id, account_id, day_of_month',
+    ];
+
     private const SUGGESTION_COUNT = 6;
 
     public function __construct(private ReportService $reports) {}
@@ -183,6 +193,9 @@ class AiService
             ->values()->all();
 
         $cats = $family->categories()->where('is_hidden', false)->ordered()->get(['id', 'name', 'type']);
+        $accounts = $family->accounts()->where('status', 'active')->orderBy('id')->get(['id', 'name', 'type']);
+        $cards = $family->creditCards()->get(['id', 'card_name']);
+        $types = [...array_keys(self::ACTIONS), ...array_keys(self::RECORD_ACTIONS)];
         $schema = [
             'type' => 'object',
             'properties' => [
@@ -192,11 +205,17 @@ class AiService
                     'items' => [
                         'type' => 'object',
                         'properties' => [
-                            'type' => ['type' => 'string', 'enum' => array_keys(self::ACTIONS)],
+                            'type' => ['type' => 'string', 'enum' => $types],
                             'label' => ['type' => 'string'],
+                            'kind' => ['type' => ['string', 'null'], 'enum' => ['expense', 'income', 'transfer', null]],
                             'amount' => ['type' => ['number', 'null']],
                             'category_id' => ['type' => ['integer', 'null']],
                             'description' => ['type' => ['string', 'null']],
+                            'account_id' => ['type' => ['integer', 'null']],
+                            'to_account_id' => ['type' => ['integer', 'null']],
+                            'card_id' => ['type' => ['integer', 'null']],
+                            'date' => ['type' => ['string', 'null']],
+                            'day_of_month' => ['type' => ['integer', 'null']],
                         ],
                         'required' => ['type', 'label'],
                     ],
@@ -204,12 +223,20 @@ class AiService
             ],
             'required' => ['reply', 'actions'],
         ];
-        $guide = "\n\nĐỊNH DẠNG TRẢ LỜI: JSON {\"reply\": nội dung trả lời (markdown đơn giản), \"actions\": tối đa 2 nút}. "
-            .'Thêm nút khi người dùng muốn làm gì đó trong app hoặc khi một bước tiếp theo giúp ích (ví dụ người dùng nói "trưa nay ăn phở 50k" → nút add_expense điền sẵn amount 50000, category_id, description "Ăn phở"). '
-            .'Mỗi nút: type ('.$this->actionList().'), label (chữ trên nút, tối đa 30 ký tự, ví dụ "Ghi khoản chi 50.000đ"), amount/category_id/description chỉ dùng cho add_expense/add_income. '
-            .'Không cần nút thì để actions rỗng. App chỉ mở màn hình / điền sẵn form, người dùng tự bấm Lưu — đừng nói là đã lưu.'
+        $default = $this->defaultAccount($accounts);
+        $records = collect(self::RECORD_ACTIONS)->map(fn ($d, $k) => "$k = $d")->implode('; ');
+        $guide = "\n\nĐỊNH DẠNG TRẢ LỜI: JSON {\"reply\": nội dung trả lời (markdown đơn giản), \"actions\": tối đa 2 nút}.\n"
+            .'1) KHI NGƯỜI DÙNG KỂ / YÊU CẦU GHI MỘT KHOẢN TIỀN (vd "chi 10k cho đi chợ", "nhận lương 15tr", "chuyển 2tr từ tiền mặt sang ngân hàng", '
+            .'"đặt ngân sách ăn uống 3tr", "tiền nhà 5tr mỗi tháng"): reply là MỘT câu hỏi xác nhận ngắn nêu đủ số tiền, nội dung, danh mục và tài khoản, '
+            .'ví dụ "Có phải bạn chi 10.000đ cho đi chợ (Ăn uống) từ Tiền mặt không?"; actions gồm ĐÚNG 1 nút ghi dữ liệu: '.$records.'. '
+            .'Không nói tài khoản thì dùng tài khoản mặc định'.($default ? " ({$default->id}={$default->name})" : '').'. '
+            .'Không được nói là đã ghi — app sẽ hỏi người dùng bấm Đồng ý rồi mới ghi. Nếu người dùng sửa lại (vd "không, từ ngân hàng") thì hỏi xác nhận lại với thông tin mới.'."\n"
+            .'2) Các trường hợp khác: thêm nút mở màn hình khi một bước tiếp theo giúp ích: '.$this->actionList().'. '
+            .'Mỗi nút có label (chữ trên nút, tối đa 30 ký tự). Không cần nút thì để actions rỗng.'
             ."\nDanh mục chi: ".$cats->where('type', 'expense')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ')
-            ."\nDanh mục thu: ".$cats->where('type', 'income')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ');
+            ."\nDanh mục thu: ".$cats->where('type', 'income')->map(fn ($c) => "{$c->id}={$c->name}")->implode(', ')
+            ."\nTài khoản: ".$accounts->map(fn ($a) => "{$a->id}={$a->name} (".(['cash' => 'tiền mặt', 'bank' => 'ngân hàng', 'ewallet' => 'ví điện tử'][$a->type] ?? $a->type).')')->implode(', ')
+            .($cards->isNotEmpty() ? "\nThẻ tín dụng: ".$cards->map(fn ($c) => "{$c->id}={$c->card_name}")->implode(', ') : '');
 
         $raw = $this->chat([
             ['role' => 'system', 'content' => $this->systemPrompt($family, $year, $month, $memberId, $screen).$guide],
@@ -222,8 +249,11 @@ class AiService
             return ['reply' => trim($raw), 'actions' => []];
         }
         $actions = collect($data['actions'] ?? [])
-            ->filter(fn ($a) => is_array($a) && array_key_exists($a['type'] ?? '', self::ACTIONS) && $a['type'] !== 'none')
-            ->map(function ($a) use ($cats) {
+            ->filter(fn ($a) => is_array($a) && in_array($a['type'] ?? '', $types, true) && $a['type'] !== 'none')
+            ->map(function ($a) use ($cats, $accounts, $cards, $default, $family) {
+                if (array_key_exists($a['type'], self::RECORD_ACTIONS)) {
+                    return $this->recordAction($family, $a, $cats, $accounts, $cards, $default);
+                }
                 $tx = in_array($a['type'], ['add_expense', 'add_income'], true);
                 $catType = $a['type'] === 'add_income' ? 'income' : 'expense';
 
@@ -236,6 +266,7 @@ class AiService
                     'description' => $tx && filled($a['description'] ?? null) ? mb_substr(trim($a['description']), 0, 255) : null,
                 ], fn ($v) => $v !== null);
             })
+            ->filter()
             ->take(2)->values()->all();
 
         return ['reply' => trim($data['reply']), 'actions' => $actions];
@@ -315,6 +346,97 @@ class AiService
             'description' => filled($data['description'] ?? null) ? mb_substr(trim($data['description']), 0, 255) : null,
             'date' => $date,
         ];
+    }
+
+    /** Tài khoản mặc định khi người dùng không nói: tiền mặt đầu tiên, không có thì tài khoản đầu tiên. */
+    private function defaultAccount($accounts)
+    {
+        return $accounts->firstWhere('type', 'cash') ?? $accounts->first();
+    }
+
+    /**
+     * Kiểm tra / bổ sung nút ghi dữ liệu do model đề xuất: chỉ nhận id có thật, điền mặc định, kèm tên để app hiện thẻ xác nhận.
+     * Thiếu thông tin bắt buộc → bỏ nút (null).
+     */
+    private function recordAction(Family $family, array $a, $cats, $accounts, $cards, $default): ?array
+    {
+        $amount = is_numeric($a['amount'] ?? null) && $a['amount'] > 0 ? round((float) $a['amount']) : null;
+        if ($amount === null) {
+            return null;
+        }
+        $desc = filled($a['description'] ?? null) ? mb_substr(trim($a['description']), 0, 255) : null;
+        $category = function (string $type) use ($cats, $a) {
+            $list = $cats->where('type', $type);
+
+            // Danh mục không hợp lệ → "Khác" / "Thu khác" để vẫn ghi được (người dùng thấy trên thẻ xác nhận).
+            return $list->firstWhere('id', $a['category_id'] ?? null)
+                ?? $list->firstWhere('name', $type === 'income' ? 'Thu khác' : 'Khác')
+                ?? $list->first();
+        };
+        $account = $accounts->firstWhere('id', $a['account_id'] ?? null) ?? $default;
+
+        switch ($a['type']) {
+            case 'create_transaction':
+                $kind = in_array($a['kind'] ?? null, ['expense', 'income', 'transfer'], true) ? $a['kind'] : 'expense';
+                $date = $a['date'] ?? null;
+                if (! is_string($date) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || $date > now()->toDateString()) {
+                    $date = now()->toDateString();
+                }
+                $card = $kind === 'expense' ? $cards->firstWhere('id', $a['card_id'] ?? null) : null;
+                $to = $kind === 'transfer' ? $accounts->firstWhere('id', $a['to_account_id'] ?? null) : null;
+                if ($kind === 'transfer' && (! $to || ! $account || $to->id === $account->id)) {
+                    return null;
+                }
+                if (! $card && ! $account) {
+                    return null;
+                }
+                $cat = $kind === 'transfer' ? null : $category($kind);
+
+                return array_filter([
+                    'type' => 'create_transaction',
+                    'kind' => $kind,
+                    'amount' => $amount,
+                    'description' => $desc ?? $cat?->name,
+                    'category_id' => $cat?->id,
+                    'category_name' => $cat?->name,
+                    'account_id' => $card ? null : $account?->id,
+                    'account_name' => $card ? null : $account?->name,
+                    'account_type' => $card ? null : $account?->type,
+                    'to_account_id' => $to?->id,
+                    'to_account_name' => $to?->name,
+                    'card_id' => $card?->id,
+                    'card_name' => $card?->card_name,
+                    'date' => $date,
+                ], fn ($v) => $v !== null);
+
+            case 'set_budget':
+                $cat = $cats->where('type', 'expense')->firstWhere('id', $a['category_id'] ?? null);
+
+                return $cat ? ['type' => 'set_budget', 'amount' => $amount, 'category_id' => $cat->id, 'category_name' => $cat->name] : null;
+
+            case 'create_recurring':
+                $kind = ($a['kind'] ?? null) === 'income' ? 'income' : 'expense';
+                $cat = $category($kind);
+                $day = (int) ($a['day_of_month'] ?? 0);
+                if (! $account || ! $cat) {
+                    return null;
+                }
+
+                return [
+                    'type' => 'create_recurring',
+                    'kind' => $kind,
+                    'amount' => $amount,
+                    'description' => $desc ?? $cat->name,
+                    'category_id' => $cat->id,
+                    'category_name' => $cat->name,
+                    'account_id' => $account->id,
+                    'account_name' => $account->name,
+                    'account_type' => $account->type,
+                    'day_of_month' => $day >= 1 && $day <= 31 ? $day : (int) ($family->month_start_day ?: 1),
+                ];
+        }
+
+        return null;
     }
 
     private function actionList(): string

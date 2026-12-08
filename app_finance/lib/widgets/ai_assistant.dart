@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
@@ -23,7 +25,8 @@ const _overviewQuestion = 'Tóm tắt tổng quan tình hình tài chính của 
 /// Câu hỏi mẫu cho người mới (khi chưa có gợi ý theo màn hình).
 const _starterChips = [
   'Hướng dẫn mình dùng app này từng bước',
-  'Trưa nay mình ăn phở 50k',
+  'Chi 10k cho đi chợ',
+  'Nhận lương 15 triệu',
   'Làm sao để mỗi tháng để dành được tiền?',
   'Kế hoạch chi tiêu là gì?',
 ];
@@ -99,8 +102,9 @@ class _Suggestions {
   Map next() => items[_next++];
 }
 
-/// Icon trợ lý AI nổi trên mọi màn hình (kéo thả được), mỗi 10 giây hiện một gợi ý theo màn hình hiện tại.
-/// Bấm gợi ý → mở chat với câu hỏi đó; bấm icon → chat hỏi tổng quan.
+/// Icon trợ lý AI nổi trên mọi màn hình (kéo thả được). Bong bóng cạnh icon luôn hiện, mỗi 10 giây đổi câu:
+/// lần lượt lời nhắc → gợi ý của AI → mẹo hướng dẫn. Bấm gợi ý → làm hành động / hỏi trợ lý; bấm icon → chat.
+/// Nhấn giữ 3 giây vào một mục bất kỳ trên màn hình → trợ lý giải thích mục đó.
 class AiOverlay extends StatefulWidget {
   const AiOverlay({super.key, required this.child});
 
@@ -110,15 +114,21 @@ class AiOverlay extends StatefulWidget {
   State<AiOverlay> createState() => _AiOverlayState();
 }
 
-class _AiOverlayState extends State<AiOverlay> {
+class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMixin {
   static const _size = 56.0;
   static const _margin = 12.0;
-  static const _interval = Duration(seconds: 10);
-  static const _showFor = Duration(seconds: 8);
 
-  /// Lời nhắc có nút hành động: hiện lâu hơn để kịp đọc và bấm.
-  static const _showActionFor = Duration(seconds: 14);
+  /// Mỗi 10 giây đổi câu trên bong bóng.
+  static const _interval = Duration(seconds: 10);
+
+  /// Bấm ✕ trên bong bóng: im lặng một lúc.
+  static const _pauseAfterClose = Duration(minutes: 3);
   static const _statusMaxAge = Duration(minutes: 10);
+
+  /// Nhấn giữ để hỏi: đủ 3 giây mới hỏi; hiệu ứng bắt đầu ở 15% (~0,45 giây) để chạm thường không bị nhấp nháy.
+  static const _holdFor = Duration(seconds: 3);
+  static const _holdShowAt = .15;
+  static const _holdSlop = 12.0;
 
   /// Dịch quá ngưỡng này (px) mới tính là kéo; nhỏ hơn = bấm.
   static const _dragSlop = 4.0;
@@ -128,8 +138,23 @@ class _AiOverlayState extends State<AiOverlay> {
   Offset? _downAt;
   Offset _startPos = Offset.zero;
   Timer? _timer;
-  Timer? _hideTimer;
   AiNudge? _shown;
+
+  /// Lượt xoay vòng nguồn câu (lời nhắc / gợi ý AI / mẹo) và vị trí mẹo theo màn hình.
+  int _turn = 0;
+  final _tipIndex = <String, int>{};
+  DateTime? _pausedUntil;
+
+  late final AnimationController _hold = AnimationController(vsync: this, duration: _holdFor)
+    ..addListener(_onHoldTick)
+    ..addStatusListener(_onHoldStatus);
+  int? _holdPointer;
+  Offset? _holdAt;
+  bool _holdResolved = false;
+
+  /// Mục đang được nhấn giữ: vùng trên màn hình + chữ trong mục.
+  Rect? _holdRect;
+  String? _holdText;
   bool _chatOpen = false;
   bool _fetching = false;
   DateTime? _cooldownUntil;
@@ -161,7 +186,7 @@ class _AiOverlayState extends State<AiOverlay> {
     _timer?.cancel();
     _firstTick?.cancel();
     _pressTimer?.cancel();
-    _hideTimer?.cancel();
+    _hold.dispose();
     super.dispose();
   }
 
@@ -208,7 +233,7 @@ class _AiOverlayState extends State<AiOverlay> {
   }
 
   Future<void> _tick() async {
-    if (!mounted || _chatOpen || _dragging || _fetching || !_visible) return;
+    if (!mounted || _chatOpen || _dragging || _holdPointer != null || !_visible) return;
     final s = context.read<AppState>();
     final screen = AiScreen.current;
     await _refreshStatus(s);
@@ -218,40 +243,62 @@ class _AiOverlayState extends State<AiOverlay> {
       _openOnboarding();
       return;
     }
-    if (_shown != null) return;
+    // Giới thiệu màn hình: giữ tới khi người dùng bấm "Đã hiểu" / đóng.
+    if (_shown?.sticky == true) return;
     // Lần đầu mở màn hình: giới thiệu ngắn (luôn hiện, kể cả khi tắt "Tự gợi ý").
     final intro = introNudge(s, screen);
     if (intro != null) {
       _show(intro);
       return;
     }
-    if (!s.aiSuggest) return;
+    if (!s.aiSuggest) {
+      if (_shown != null) _hide();
+      return;
+    }
+    if (_pausedUntil != null && DateTime.now().isBefore(_pausedUntil!)) return;
 
-    // Lời nhắc cục bộ (theo trạng thái, theo màn hình) trước, lần lượt cái ít hiện nhất hôm nay.
+    // Xoay vòng 3 nguồn, mỗi lượt bắt đầu từ một nguồn khác; nguồn nào trống thì lấy nguồn kế tiếp.
     final local = [
       ...AiNudges.of(screen),
       if (_status != null) ...statusNudges(s, _status!, screen),
     ].where((n) => NudgeLimiter.allowed(s, n)).toList();
-    if (local.isNotEmpty) {
-      final pick = local.reduce((a, b) => NudgeLimiter.count(s, b) < NudgeLimiter.count(s, a) ? b : a);
-      NudgeLimiter.shown(s, pick);
-      _show(pick);
-      return;
+    AiNudge? localNext() =>
+        local.isEmpty ? null : local.reduce((a, b) => NudgeLimiter.count(s, b) < NudgeLimiter.count(s, a) ? b : a);
+    final sources = <AiNudge? Function()>[localNext, () => _serverNext(s, screen), () => _tipNext(screen)];
+    final start = _turn++ % sources.length;
+    AiNudge? pick;
+    for (var i = 0; i < sources.length && pick == null; i++) {
+      final next = sources[(start + i) % sources.length]();
+      // Không lặp lại đúng câu đang hiện.
+      if (next != null && next.message != _shown?.message) pick = next;
     }
+    if (pick == null) return;
+    NudgeLimiter.shown(s, pick);
+    _show(pick);
+  }
+
+  /// Gợi ý kế tiếp của AI cho màn hình (đã tải sẵn). Hết lượt: dưới 5 phút thì xoay lại danh sách cũ,
+  /// quá 5 phút thì xin gợi ý mới ở nền (lượt sau mới dùng) — không chặn bong bóng khi model chậm.
+  AiNudge? _serverNext(AppState s, String screen) {
     final key = '$screen|${s.year}-${s.monthNo}|${s.memberFilter}';
-    var list = _lists[key];
-    if (list == null || list.exhausted) {
-      // Hết lượt: dưới 5 phút thì xoay lại danh sách cũ, quá 5 phút thì xin gợi ý mới (tránh gọi model liên tục).
-      if (list != null && DateTime.now().difference(list.fetchedAt) < const Duration(minutes: 5)) {
+    final list = _lists[key];
+    if (list != null && list.items.isNotEmpty) {
+      if (!list.exhausted) return AiNudge.fromServer(list.next());
+      if (DateTime.now().difference(list.fetchedAt) < const Duration(minutes: 5)) {
         list.restart();
-      } else {
-        list = await _fetch(s, key, screen, fresh: list != null);
-        // Trong lúc chờ model, người dùng đã chuyển màn hình → để lượt sau.
-        if (list == null || !mounted || AiScreen.current != screen || _chatOpen) return;
+        return AiNudge.fromServer(list.next());
       }
     }
-    if (list.items.isEmpty) return;
-    _show(AiNudge.fromServer(list.next()));
+    if (!_fetching) _fetch(s, key, screen, fresh: list != null);
+    return null;
+  }
+
+  AiNudge? _tipNext(String screen) {
+    final tips = aiTips(screen);
+    if (tips.isEmpty) return null;
+    final i = _tipIndex[screen] ?? 0;
+    _tipIndex[screen] = i + 1;
+    return tips[i % tips.length];
   }
 
   Future<_Suggestions?> _fetch(AppState s, String key, String screen, {bool fresh = false}) async {
@@ -276,17 +323,110 @@ class _AiOverlayState extends State<AiOverlay> {
   }
 
   void _show(AiNudge n) {
-    _hideTimer?.cancel();
     setState(() => _shown = n);
-    if (n.sticky) return;
-    _hideTimer = Timer(n.hasAction ? _showActionFor : _showFor, () {
-      if (mounted) setState(() => _shown = null);
+    // Đếm lại 10 giây từ lúc đổi câu.
+    _timer?.cancel();
+    _timer = Timer.periodic(_interval, (_) => _tick());
+  }
+
+  void _hide() => setState(() => _shown = null);
+
+  // ───────── Nhấn giữ 3 giây vào một mục → trợ lý giải thích ─────────
+
+  void _holdDown(PointerDownEvent e) {
+    // Chạm ngón thứ hai (thu phóng…) → bỏ.
+    if (_holdPointer != null) return _holdCancel();
+    if (_chatOpen || !_visible) return;
+    _holdPointer = e.pointer;
+    _holdAt = e.position;
+    _holdResolved = false;
+    _hold.forward(from: 0);
+  }
+
+  void _holdMove(PointerMoveEvent e) {
+    final at = _holdAt;
+    if (e.pointer == _holdPointer && at != null && (e.position - at).distance > _holdSlop) _holdCancel();
+  }
+
+  void _holdEnd(PointerEvent e) {
+    if (e.pointer == _holdPointer) _holdCancel();
+  }
+
+  void _holdCancel() {
+    _holdPointer = null;
+    _holdAt = null;
+    _hold.stop();
+    _hold.value = 0;
+    if (_holdRect != null && mounted) {
+      setState(() {
+        _holdRect = null;
+        _holdText = null;
+      });
+    }
+  }
+
+  void _onHoldTick() {
+    if (_holdPointer == null) return;
+    // Mục trong app tự mở menu khi nhấn giữ (popup) → nhường.
+    if (AiRouteObserver.instance.popups.value > 0) return _holdCancel();
+    if (_holdResolved || _hold.value < _holdShowAt) return;
+    _holdResolved = true;
+    final item = _findItem(_holdAt!);
+    if (item == null) return _holdCancel();
+    HapticFeedback.selectionClick();
+    setState(() {
+      _holdRect = item.$1;
+      _holdText = item.$2;
     });
   }
 
-  void _hide() {
-    _hideTimer?.cancel();
-    setState(() => _shown = null);
+  void _onHoldStatus(AnimationStatus st) {
+    if (st != AnimationStatus.completed || _holdPointer == null) return;
+    final text = _holdText;
+    _holdCancel();
+    if (text == null) return;
+    HapticFeedback.heavyImpact();
+    final screen = aiScreenNames[AiScreen.current] ?? 'hiện tại';
+    _openChat(
+      'Giải thích giúp mình mục "$text" trên màn hình $screen: nó nghĩa là gì, con số này nói lên điều gì '
+      'và mình có cần làm gì không? Giải thích thật dễ hiểu.',
+    );
+  }
+
+  /// Mục dưới ngón tay: đi từ phần tử nhỏ nhất ra ngoài, lấy khối đầu tiên có đủ chữ (một dòng / thẻ),
+  /// dừng trước khi gom cả màn hình.
+  (Rect, String)? _findItem(Offset pos) {
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, pos, View.of(context).viewId);
+    RenderBox? best;
+    var text = '';
+    for (final e in result.path) {
+      final t = e.target;
+      if (t is! RenderBox || !t.attached || !t.hasSize) continue;
+      final txt = _textOf(t);
+      if (txt.isEmpty) continue;
+      if (txt.length > 300) break;
+      best = t;
+      text = txt;
+      if (txt.length >= 40) break;
+    }
+    if (best == null) return null;
+    return (best.localToGlobal(Offset.zero) & best.size, text);
+  }
+
+  /// Toàn bộ chữ hiển thị trong một khối (bỏ ký tự của font icon).
+  static String _textOf(RenderObject r) {
+    final parts = <String>[];
+    void visit(RenderObject o) {
+      if (o is RenderParagraph) {
+        final t = o.text.toPlainText().replaceAll(RegExp(r'[\uE000-\uF8FF]'), '').trim();
+        if (t.isNotEmpty) parts.add(t);
+      }
+      o.visitChildren(visit);
+    }
+
+    visit(r);
+    return parts.join(' · ').replaceAll(RegExp(r'\s+'), ' ');
   }
 
   /// Bấm lời nhắc: chạy hành động (mở màn hình / form), hoặc hỏi trợ lý khi [ask] hay không có hành động.
@@ -305,7 +445,6 @@ class _AiOverlayState extends State<AiOverlay> {
   Future<void> _openChat([String? question]) async {
     final nav = aiNavigatorKey.currentContext;
     if (nav == null || _chatOpen) return;
-    _hideTimer?.cancel();
     setState(() {
       _chatOpen = true;
       _shown = null;
@@ -362,7 +501,28 @@ class _AiOverlayState extends State<AiOverlay> {
       valueListenable: AiRouteObserver.instance.popups,
       builder: (context, popups, child) => Stack(
         children: [
-          child!,
+          // Lắng nghe chạm (không tranh cử chỉ với app) để nhận biết nhấn giữ 3 giây.
+          Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _holdDown,
+            onPointerMove: _holdMove,
+            onPointerUp: _holdEnd,
+            onPointerCancel: _holdEnd,
+            child: child!,
+          ),
+          if (_holdRect != null && _holdAt != null)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _hold,
+                  builder: (context, _) => _HoldEffect(
+                    rect: _holdRect!,
+                    at: _holdAt!,
+                    progress: ((_hold.value - _holdShowAt) / (1 - _holdShowAt)).clamp(0.0, 1.0),
+                  ),
+                ),
+              ),
+            ),
           if (popups == 0 && !_chatOpen) ...[
             if (_shown != null)
               Positioned(
@@ -371,12 +531,16 @@ class _AiOverlayState extends State<AiOverlay> {
                 bottom: above ? screen.height - pos.dy + 8 : null,
                 top: above ? null : pos.dy + _size + 8,
                 child: _SuggestionBubble(
+                  // Đổi câu → dựng lại để chạy hiệu ứng bật lên.
+                  key: ValueKey(_shown!.message),
                   nudge: _shown!,
                   alignRight: onRight,
                   onTap: () => _onNudge(_shown!),
                   onAsk: () => _onNudge(_shown!, ask: true),
                   onClose: () {
                     NudgeLimiter.done(context.read<AppState>(), _shown!);
+                    // Đóng giới thiệu màn hình không tính là "im lặng".
+                    if (!_shown!.sticky) _pausedUntil = DateTime.now().add(_pauseAfterClose);
                     _shown!.onDone?.call();
                     _hide();
                   },
@@ -468,8 +632,110 @@ class _AiButton extends StatelessWidget {
   }
 }
 
+/// Hiệu ứng nhấn giữ: viền sáng quanh mục, bé robot cạnh ngón tay với vòng tiến trình đầy dần trong 3 giây.
+class _HoldEffect extends StatelessWidget {
+  const _HoldEffect({required this.rect, required this.at, required this.progress});
+
+  final Rect rect;
+  final Offset at;
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final size = MediaQuery.sizeOf(context);
+    const r = 34.0;
+    // Bé robot phía trên ngón tay (không bị che); sát mép trên thì đưa xuống dưới.
+    final above = at.dy - 90 > MediaQuery.paddingOf(context).top + r;
+    final center = Offset(at.dx.clamp(r + 8, size.width - r - 8), above ? at.dy - 90 : at.dy + 90);
+    final appear = Curves.easeOutBack.transform((progress * 4).clamp(0.0, 1.0));
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: CustomPaint(
+            painter: _HoldPainter(rect: rect, center: center, radius: r, progress: progress, color: cs.primary),
+          ),
+        ),
+        Positioned(
+          left: center.dx - 22,
+          top: center.dy - 22,
+          child: Transform.scale(scale: appear, child: const AiMascot(size: 44, busy: true)),
+        ),
+        Positioned(
+          left: (center.dx - 90).clamp(8.0, size.width - 188),
+          top: center.dy + (above ? -r - 30 : r + 8),
+          width: 180,
+          child: Opacity(
+            opacity: appear.clamp(0.0, 1.0),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: cs.inverseSurface, borderRadius: BorderRadius.circular(12)),
+                child: Text(
+                  progress < 1 ? 'Giữ thêm chút để mình giải thích…' : 'Để mình xem nào!',
+                  style: TextStyle(color: cs.onInverseSurface, fontSize: 12),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HoldPainter extends CustomPainter {
+  _HoldPainter({
+    required this.rect,
+    required this.center,
+    required this.radius,
+    required this.progress,
+    required this.color,
+  });
+
+  final Rect rect;
+  final Offset center;
+  final double radius;
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final a = (progress * 3).clamp(0.0, 1.0);
+    // Viền sáng + nền nhạt quanh mục đang nhấn giữ.
+    final box = RRect.fromRectAndRadius(rect.inflate(3), const Radius.circular(12));
+    canvas.drawRRect(box, Paint()..color = color.withValues(alpha: .08 * a));
+    canvas.drawRRect(
+      box,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..color = color.withValues(alpha: .9 * a)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.solid, 3),
+    );
+    // Vòng tiến trình quanh bé robot.
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawCircle(center, radius, ring..color = color.withValues(alpha: .18 * a));
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -1.5708,
+      6.2832 * progress,
+      false,
+      ring..color = color.withValues(alpha: a),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_HoldPainter old) =>
+      old.progress != progress || old.rect != rect || old.center != center || old.color != color;
+}
+
 class _SuggestionBubble extends StatelessWidget {
   const _SuggestionBubble({
+    super.key,
     required this.nudge,
     required this.alignRight,
     required this.onTap,
@@ -581,6 +847,67 @@ class _AiChatSheetState extends State<AiChatSheet> {
   /// role: user | assistant | error (lỗi không gửi lại trong lịch sử); actions = nút dưới câu trả lời.
   final _messages = <({String role, String content, List<Map> actions})>[];
   bool _busy = false;
+
+  /// Trạng thái các thẻ xác nhận ghi dữ liệu (khóa = chính nút hành động).
+  final _records = <Map, _RecordState>{};
+
+  void _say(String role, String content) => _messages.add((role: role, content: content, actions: const []));
+
+  /// "Đúng, ghi luôn": ghi dữ liệu, báo lại trong hội thoại (để trợ lý biết đã ghi), cho phép hoàn tác.
+  Future<void> _confirmRecord(Map a) async {
+    final s = context.read<AppState>();
+    setState(() => _records[a] = _RecordState('busy'));
+    try {
+      final r = await executeRecord(s, a);
+      s.changed();
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _records[a] = _RecordState('done', undo: r.undo);
+        _say('user', 'Đúng rồi, ghi luôn');
+        _say(
+          'assistant',
+          '✅ Đã ghi: ${recordTitle(a)}'
+              '${r.warnings.isEmpty ? '' : '\n\n⚠️ ${r.warnings.join('\n')}'}',
+        );
+      });
+    } catch (e) {
+      if (mounted) setState(() => _records[a] = _RecordState('error', error: e is ApiException ? e.detail : '$e'));
+    }
+    _toBottom();
+  }
+
+  /// "Không": hỏi lại để người dùng nói chỗ sai (trợ lý sẽ đề xuất lại với thông tin mới).
+  void _rejectRecord(Map a) {
+    setState(() {
+      _records[a] = _RecordState('skipped');
+      _say('user', 'Không đúng');
+      _say('assistant', 'Bạn muốn sửa chỗ nào? Ví dụ: "từ tài khoản ngân hàng", "25k", "danh mục đi lại", "hôm qua"…');
+    });
+    _toBottom();
+  }
+
+  Future<void> _undoRecord(Map a) async {
+    final undo = _records[a]?.undo;
+    if (undo == null) return;
+    final s = context.read<AppState>();
+    setState(() => _records[a] = _RecordState('busy'));
+    try {
+      await undo();
+      s.changed();
+      if (!mounted) return;
+      setState(() {
+        _records[a] = _RecordState('undone');
+        _say('user', 'Hoàn tác');
+        _say('assistant', '↩️ Đã hoàn tác: ${recordTitle(a)}');
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _records[a] = _RecordState('done', undo: undo, error: e is ApiException ? e.detail : '$e'));
+      }
+    }
+    _toBottom();
+  }
 
   @override
   void initState() {
@@ -700,6 +1027,10 @@ class _AiChatSheetState extends State<AiChatSheet> {
                           Navigator.pop(context);
                           runAiAction(a);
                         },
+                        records: _records,
+                        onConfirm: _confirmRecord,
+                        onReject: _rejectRecord,
+                        onUndo: _undoRecord,
                       ),
               ),
             ),
@@ -757,11 +1088,31 @@ class _AiChatSheetState extends State<AiChatSheet> {
   }
 }
 
+/// Trạng thái thẻ xác nhận: idle | busy | done | skipped | undone | error.
+class _RecordState {
+  _RecordState(this.status, {this.undo, this.error});
+
+  final String status;
+  final Future<void> Function()? undo;
+  final String? error;
+}
+
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message, required this.onAction});
+  const _MessageBubble({
+    required this.message,
+    required this.onAction,
+    required this.records,
+    required this.onConfirm,
+    required this.onReject,
+    required this.onUndo,
+  });
 
   final ({String role, String content, List<Map> actions}) message;
   final void Function(Map action) onAction;
+  final Map<Map, _RecordState> records;
+  final void Function(Map action) onConfirm;
+  final void Function(Map action) onReject;
+  final void Function(Map action) onUndo;
 
   @override
   Widget build(BuildContext context) {
@@ -789,26 +1140,146 @@ class _MessageBubble extends StatelessWidget {
       ),
     );
     if (message.actions.isEmpty) return bubble;
+    final buttons = message.actions.where((a) => !isRecordAction(a)).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         bubble,
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              for (final a in message.actions)
-                FilledButton.tonalIcon(
-                  onPressed: () => onAction(a),
-                  icon: Icon(aiActionIcon(a), size: 18),
-                  label: Text(aiActionLabel(a)),
-                ),
-            ],
+        for (final a in message.actions.where(isRecordAction))
+          _RecordCard(
+            action: a,
+            state: records[a],
+            onConfirm: () => onConfirm(a),
+            onReject: () => onReject(a),
+            onUndo: () => onUndo(a),
+            onEdit: () => onAction(recordEditAction(a)),
           ),
-        ),
+        if (buttons.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final a in buttons)
+                  FilledButton.tonalIcon(
+                    onPressed: () => onAction(a),
+                    icon: Icon(aiActionIcon(a), size: 18),
+                    label: Text(aiActionLabel(a)),
+                  ),
+              ],
+            ),
+          ),
       ],
+    );
+  }
+}
+
+/// Thẻ xác nhận ghi dữ liệu dưới câu hỏi của trợ lý: tóm tắt khoản sẽ ghi + Đúng / Sửa / Không.
+class _RecordCard extends StatelessWidget {
+  const _RecordCard({
+    required this.action,
+    required this.state,
+    required this.onConfirm,
+    required this.onReject,
+    required this.onUndo,
+    required this.onEdit,
+  });
+
+  final Map action;
+  final _RecordState? state;
+  final VoidCallback onConfirm;
+  final VoidCallback onReject;
+  final VoidCallback onUndo;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final status = state?.status ?? 'idle';
+    // Chi = đỏ, thu = xanh lá, còn lại (chuyển tiền, ngân sách, cố định chi) theo màu giao diện.
+    final color = switch ((action['type'], action['kind'])) {
+      (_, 'income') => const Color(0xFF16A34A),
+      ('create_transaction', 'expense') => cs.error,
+      _ => cs.primary,
+    };
+    final faded = status == 'skipped' || status == 'undone';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .86),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      decoration: BoxDecoration(
+        color: cs.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: (status == 'done' ? const Color(0xFF16A34A) : color).withValues(alpha: .5)),
+      ),
+      child: Opacity(
+        opacity: faded ? .55 : 1,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(recordIcon(action), color: color, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(recordTitle(action), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            for (final (icon, text) in recordDetails(action))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Row(
+                  children: [
+                    Icon(icon, size: 16, color: cs.onSurfaceVariant),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(text, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13.5)),
+                    ),
+                  ],
+                ),
+              ),
+            if (state?.error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(state!.error!, style: TextStyle(color: cs.error, fontSize: 13)),
+              ),
+            const SizedBox(height: 6),
+            switch (status) {
+              'busy' => const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator()),
+              'done' => Row(
+                children: [
+                  const Icon(Icons.check_circle_rounded, color: Color(0xFF16A34A), size: 20),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text('Đã ghi', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                  if (state?.undo != null) TextButton(onPressed: onUndo, child: const Text('Hoàn tác')),
+                ],
+              ),
+              'skipped' => const Text('Đã bỏ qua'),
+              'undone' => const Text('Đã hoàn tác'),
+              _ => Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: onConfirm,
+                    icon: const Icon(Icons.check_rounded, size: 18),
+                    label: const Text('Đúng, ghi luôn'),
+                  ),
+                  OutlinedButton(onPressed: onEdit, child: const Text('Sửa')),
+                  TextButton(onPressed: onReject, child: const Text('Không')),
+                ],
+              ),
+            },
+          ],
+        ),
+      ),
     );
   }
 }

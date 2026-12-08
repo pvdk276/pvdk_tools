@@ -128,12 +128,16 @@ Future<void> runAiAction(Map action) async {
   }
 
   switch (action['type']) {
-    case 'add_expense' || 'add_income':
+    case 'add_expense' || 'add_income' || 'add_transfer':
       final amount = action['amount'];
       await nav.push(
         MaterialPageRoute(
           builder: (_) => TransactionFormScreen(
-            initialKind: action['type'] == 'add_income' ? 'income' : 'expense',
+            initialKind: switch (action['type']) {
+              'add_income' => 'income',
+              'add_transfer' => 'transfer',
+              _ => 'expense',
+            },
             initialAmount: amount == null ? null : toNum(amount),
             initialCategoryId: (action['category_id'] as num?)?.toInt(),
             initialDescription: action['description']?.toString(),
@@ -206,6 +210,85 @@ const _intros = {
         'Có hóa đơn? Bấm nút quét để mình đọc giúp.',
   ),
 };
+
+/// Tên màn hình tiếng Việt (để hỏi trợ lý về một mục trên màn hình).
+const aiScreenNames = {
+  'dashboard': 'Tổng quan',
+  'transactions': 'Giao dịch',
+  'plan': 'Kế hoạch',
+  'wallets': 'Ví & Nợ',
+  'settings': 'Khác',
+  'timeline': 'Timeline',
+  'transaction_form': 'Thêm giao dịch',
+};
+
+/// Mẹo hướng dẫn xoay vòng trên bong bóng trợ lý (không cần AI): mẹo chung + mẹo theo màn hình.
+List<AiNudge> aiTips(String screen) => [
+  ...switch (screen) {
+    'dashboard' => const [
+      AiNudge(
+        id: '',
+        message: '"Còn lại" là số tiền bạn còn sau khi lấy thu trừ chi trong tháng 💡',
+        question: 'Giải thích con số "Còn lại" trên màn Tổng quan giúp mình, nó được tính thế nào?',
+      ),
+      AiNudge(
+        id: '',
+        message: 'Muốn biết tháng này tiêu nhiều nhất vào đâu? Hỏi mình nhé 📊',
+        question: 'Tháng này mình tiêu nhiều nhất vào những khoản nào? Có khoản nào nên bớt không?',
+      ),
+    ],
+    'transactions' => const [
+      AiNudge(
+        id: '',
+        message: 'Có hóa đơn? Bấm nút quét trong form thêm giao dịch, mình đọc giúp 📷',
+        action: {'type': 'add_expense'},
+        label: 'Thêm khoản chi',
+      ),
+      AiNudge(id: '', message: 'Dùng ô tìm kiếm để tìm lại một khoản chi cũ 🔎'),
+    ],
+    'plan' => const [
+      AiNudge(
+        id: '',
+        message: 'Đặt ngân sách cho từng khoản để biết khi nào mình chi quá tay 🎯',
+        question: 'Ngân sách là gì? Mình nên đặt ngân sách bao nhiêu cho từng khoản?',
+      ),
+      AiNudge(
+        id: '',
+        message: 'Khoản "cố định" (lương, tiền nhà…) tự lặp lại mỗi tháng, không cần nhập lại 🔁',
+        question: 'Khoản cố định trong kế hoạch là gì và dùng thế nào?',
+      ),
+    ],
+    'wallets' => const [
+      AiNudge(
+        id: '',
+        message: 'Thêm thẻ tín dụng / khoản vay để mình nhắc trước ngày phải trả ⏰',
+        question: 'Dùng thẻ tín dụng thế nào để không bị mất phí, mất lãi?',
+      ),
+      AiNudge(
+        id: '',
+        message: 'Tài sản ròng = tất cả tiền và tài sản trừ đi các khoản nợ 💎',
+        question: 'Tài sản ròng là gì? Của mình hiện tại có ổn không?',
+      ),
+    ],
+    'timeline' => const [AiNudge(id: '', message: 'Kéo xuống để xem trước các tháng sau có dư hay thiếu tiền 📅')],
+    'transaction_form' => const [
+      AiNudge(id: '', message: 'Chọn đúng danh mục để báo cáo cuối tháng chính xác hơn 🗂️'),
+    ],
+    'settings' => const [AiNudge(id: '', message: 'Bật "Khóa ứng dụng bằng mã" để giữ riêng tư số liệu tài chính 🔒')],
+    _ => const <AiNudge>[],
+  },
+  const AiNudge(id: '', message: 'Nhấn giữ 3 giây vào bất kỳ mục nào, mình sẽ giải thích mục đó 🔍'),
+  const AiNudge(
+    id: '',
+    message: 'Nhấn giữ bé robot để ghi nhanh kiểu "trưa ăn phở 50k" ✍️',
+    action: {'type': 'quick_add'},
+  ),
+  const AiNudge(
+    id: '',
+    message: 'Hỏi mình bất cứ điều gì về tiền bạc nhé 💬',
+    question: 'Bạn giúp được mình những gì? Hướng dẫn mình bắt đầu từ đâu.',
+  ),
+];
 
 /// Lời giới thiệu màn hình [screen] nếu người dùng chưa xem.
 AiNudge? introNudge(AppState s, String screen) {
@@ -1124,4 +1207,141 @@ class _QuickAddSheetState extends State<QuickAddSheet> {
       ),
     );
   }
+}
+
+// ───────────────────────────── Ghi dữ liệu từ chat (sau khi người dùng xác nhận) ─────────────────────────────
+
+/// Nút ghi dữ liệu do trợ lý đề xuất: hiện thẻ xác nhận, chỉ ghi khi người dùng bấm "Đúng, ghi luôn".
+bool isRecordAction(Map a) => const {'create_transaction', 'set_budget', 'create_recurring'}.contains(a['type']);
+
+/// Dòng tiêu đề của thẻ xác nhận, VD "Chi 10.000 ₫ · Đi chợ".
+String recordTitle(Map a) {
+  final amount = money(a['amount']);
+  return switch (a['type']) {
+    'create_transaction' => switch (a['kind']) {
+      'income' => 'Thu $amount · ${a['description'] ?? ''}',
+      'transfer' => 'Chuyển $amount',
+      _ => 'Chi $amount · ${a['description'] ?? ''}',
+    },
+    'set_budget' => 'Ngân sách ${a['category_name']}: $amount',
+    'create_recurring' => '${a['kind'] == 'income' ? 'Thu' : 'Chi'} cố định $amount/tháng · ${a['description'] ?? ''}',
+    _ => amount,
+  };
+}
+
+IconData recordIcon(Map a) => switch (a['type']) {
+  'set_budget' => Icons.track_changes_rounded,
+  'create_recurring' => Icons.repeat_rounded,
+  _ => switch (a['kind']) {
+    'income' => Icons.south_west_rounded,
+    'transfer' => Icons.swap_horiz_rounded,
+    _ => Icons.north_east_rounded,
+  },
+};
+
+/// Các dòng chi tiết trên thẻ xác nhận: (icon, nội dung).
+List<(IconData, String)> recordDetails(Map a) {
+  final today = dateIso(DateTime.now());
+  return [
+    if (a['category_name'] != null && a['type'] != 'set_budget')
+      (Icons.category_rounded, 'Danh mục: ${a['category_name']}'),
+    if (a['card_id'] != null) (Icons.credit_card_rounded, 'Thẻ: ${a['card_name']}'),
+    if (a['kind'] == 'transfer')
+      (Icons.swap_horiz_rounded, 'Từ ${a['account_name']} → ${a['to_account_name']}')
+    else if (a['account_name'] != null)
+      (Icons.account_balance_wallet_rounded, '${a['kind'] == 'income' ? 'Vào' : 'Từ'} tài khoản: ${a['account_name']}'),
+    if (a['type'] == 'create_transaction')
+      (Icons.event_rounded, a['date'] == null || a['date'] == today ? 'Hôm nay' : 'Ngày ${dateVn(a['date'])}'),
+    if (a['type'] == 'create_recurring') (Icons.event_repeat_rounded, 'Ngày ${a['day_of_month']} hằng tháng'),
+    if (a['type'] == 'set_budget') (Icons.calendar_month_rounded, 'Áp dụng cho tháng tài chính này'),
+  ];
+}
+
+/// "Sửa": mở form / màn hình điền sẵn để người dùng tự chỉnh rồi lưu.
+Map recordEditAction(Map a) => switch (a['type']) {
+  'create_transaction' => {
+    'type': switch (a['kind']) {
+      'income' => 'add_income',
+      'transfer' => 'add_transfer',
+      _ => 'add_expense',
+    },
+    'amount': a['amount'],
+    'category_id': a['category_id'],
+    'description': a['description'],
+    'date': a['date'],
+  },
+  _ => {'type': 'open_plan'},
+};
+
+/// Ghi dữ liệu đã được người dùng xác nhận. Trả cảnh báo trùng (nếu có) và hàm hoàn tác (nếu hoàn tác được).
+Future<({List<String> warnings, Future<void> Function()? undo})> executeRecord(AppState s, Map a) async {
+  final api = s.api;
+  final amount = toNum(a['amount']);
+  switch (a['type']) {
+    case 'create_transaction':
+      final kind = (a['kind'] ?? 'expense').toString();
+      final card = a['card_id'] != null;
+      final method = card
+          ? 'credit_card'
+          : switch (a['account_type']) {
+              'bank' => 'bank',
+              'ewallet' => 'ewallet',
+              _ => 'cash',
+            };
+      // Giống form thêm giao dịch: khoản chi mới mặc định "Đã thanh toán" (trừ chi bằng thẻ).
+      final res = await api.post(api.f('transactions'), {
+        'kind': kind,
+        'transaction_date': a['date'] ?? dateIso(DateTime.now()),
+        'amount': amount,
+        'description': a['description'],
+        'category_id': kind == 'transfer' ? null : a['category_id'],
+        if (kind == 'expense') 'expense_nature': 'consumption',
+        if (kind == 'expense') 'payment_method': method,
+        'financial_account_id': card ? null : a['account_id'],
+        if (card) 'credit_card_id': a['card_id'],
+        if (kind == 'transfer') 'to_account_id': a['to_account_id'],
+        if (kind == 'transfer') 'receiver_id': s.myId,
+        'status': 'confirmed',
+        if (kind == 'expense' && !card) 'paid': true,
+        'performed_by': ?s.myId,
+      });
+      final id = (res as Map)['data']?['id'];
+      return (
+        warnings: List<String>.from(res['warnings'] ?? const []),
+        undo: id == null ? null : () async => api.post(api.f('transactions/$id/cancel')),
+      );
+    case 'set_budget':
+      final p = s.currentPeriod;
+      await api.put(api.f('budgets'), {
+        'year': p.year,
+        'month': p.month,
+        'items': [
+          {'category_id': a['category_id'], 'planned_amount': amount},
+        ],
+      });
+      return (warnings: const <String>[], undo: null);
+    case 'create_recurring':
+      final p = s.currentPeriod;
+      final res = await api.post(api.f('recurring-expenses'), {
+        'kind': a['kind'] == 'income' ? 'income' : 'expense',
+        'name': a['description'] ?? a['category_name'],
+        'category_id': a['category_id'],
+        'amount': amount,
+        'payment_method': switch (a['account_type']) {
+          'bank' => 'bank',
+          'ewallet' => 'ewallet',
+          _ => 'cash',
+        },
+        'financial_account_id': a['account_id'],
+        'day_of_month': a['day_of_month'],
+        'start_year': p.year,
+        'start_month': p.month,
+      });
+      final id = (res as Map)['id'];
+      return (
+        warnings: List<String>.from(res['warnings'] ?? const []),
+        undo: id == null ? null : () async => api.delete(api.f('recurring-expenses/$id')),
+      );
+  }
+  throw ApiException('Không hiểu yêu cầu ghi dữ liệu');
 }
