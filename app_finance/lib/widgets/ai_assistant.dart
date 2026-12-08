@@ -1385,8 +1385,9 @@ class _Typing extends StatelessWidget {
   }
 }
 
-/// Chụp / chọn ảnh hóa đơn rồi nhờ AI đọc. Trả về {total, date, merchant, description, category_id, items}
-/// hoặc null nếu người dùng hủy / lỗi (đã báo lỗi).
+/// Chụp / chọn ảnh hóa đơn hoặc ảnh chụp màn hình chuyển khoản rồi nhờ AI đọc.
+/// Trả về {doc_type, total, date, merchant, reference_no, bank, transfer_note, description, category_id, items,
+/// image_bytes (ảnh đã gửi)} hoặc null nếu người dùng hủy / lỗi (đã báo lỗi).
 Future<Map<String, dynamic>?> scanReceipt(BuildContext context, {String kind = 'expense'}) async {
   final picker = ImagePicker();
   var source = ImageSource.gallery;
@@ -1401,12 +1402,13 @@ Future<Map<String, dynamic>?> scanReceipt(BuildContext context, {String kind = '
             ListTile(
               leading: const Icon(Icons.photo_camera_rounded),
               title: const Text('Chụp hóa đơn'),
+              subtitle: const Text('Hóa đơn, biên lai giấy'),
               onTap: () => Navigator.pop(c, ImageSource.camera),
             ),
             ListTile(
               leading: const Icon(Icons.photo_library_rounded),
               title: const Text('Chọn ảnh có sẵn'),
-              subtitle: const Text('Ảnh hóa đơn, biên lai, ảnh chụp màn hình chuyển khoản'),
+              subtitle: const Text('Ảnh hóa đơn, ảnh chụp màn hình chuyển khoản / ví điện tử'),
               onTap: () => Navigator.pop(c, ImageSource.gallery),
             ),
           ],
@@ -1455,10 +1457,12 @@ Future<Map<String, dynamic>?> scanReceipt(BuildContext context, {String kind = '
     nav.pop();
     final data = Map<String, dynamic>.from(res as Map);
     if (data['total'] == null && data['is_receipt'] != true) {
-      if (context.mounted) showError(context, 'Không nhận ra hóa đơn trong ảnh. Hãy chụp rõ, đủ sáng phần tổng tiền.');
+      if (context.mounted) {
+        showError(context, 'Không nhận ra hóa đơn / chuyển khoản trong ảnh. Hãy chụp rõ, đủ sáng phần số tiền.');
+      }
       return null;
     }
-    return data;
+    return {...data, 'image_bytes': bytes};
   } catch (e) {
     nav.pop();
     if (context.mounted) showError(context, e);

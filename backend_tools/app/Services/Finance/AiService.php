@@ -8,6 +8,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * Trợ lý AI qua Ollama: tóm tắt tài chính làm ngữ cảnh, gợi ý theo màn hình, chat, đọc ảnh hóa đơn.
@@ -454,7 +455,14 @@ class AiService
             'type' => 'object',
             'properties' => [
                 'is_receipt' => ['type' => 'boolean'],
+                'doc_type' => ['type' => 'string', 'enum' => ['receipt', 'transfer', 'other']],
                 'merchant' => ['type' => ['string', 'null']],
+                'sender_name' => ['type' => ['string', 'null']],
+                'sender_bank' => ['type' => ['string', 'null']],
+                'receiver_name' => ['type' => ['string', 'null']],
+                'receiver_bank' => ['type' => ['string', 'null']],
+                'reference_no' => ['type' => ['string', 'null']],
+                'transfer_note' => ['type' => ['string', 'null']],
                 'date' => ['type' => ['string', 'null'], 'description' => 'YYYY-MM-DD'],
                 'total' => ['type' => ['number', 'null']],
                 'category_id' => ['type' => ['integer', 'null']],
@@ -463,20 +471,35 @@ class AiService
                     'type' => 'array',
                     'items' => [
                         'type' => 'object',
-                        'properties' => ['name' => ['type' => 'string'], 'amount' => ['type' => 'number']],
-                        'required' => ['name', 'amount'],
+                        'properties' => [
+                            'name' => ['type' => 'string'],
+                            'quantity' => ['type' => ['number', 'null']],
+                            'unit_price' => ['type' => ['number', 'null']],
+                            'amount' => ['type' => 'number'],
+                        ],
+                        'required' => ['name', 'quantity', 'unit_price', 'amount'],
                     ],
                 ],
             ],
-            'required' => ['is_receipt', 'merchant', 'date', 'total', 'category_id', 'description', 'items'],
+            'required' => ['is_receipt', 'doc_type', 'merchant', 'sender_name', 'sender_bank', 'receiver_name', 'receiver_bank',
+                'reference_no', 'transfer_note', 'date', 'total', 'category_id', 'description', 'items'],
         ];
-        $prompt = "Đây là ảnh hóa đơn / biên lai / ảnh chụp màn hình chuyển khoản tại Việt Nam. Trích xuất thông tin:\n"
-            ."- is_receipt: ảnh có phải hóa đơn/biên lai/giao dịch thanh toán không.\n"
-            ."- merchant: tên cửa hàng / người nhận.\n"
-            .'- date: ngày giao dịch dạng YYYY-MM-DD (null nếu không thấy). Hôm nay là '.now()->toDateString().".\n"
-            ."- total: TỔNG TIỀN phải trả (VND, số nguyên, không dấu chấm phân cách; '120.000' = 120000).\n"
-            ."- items: các dòng hàng (tên, thành tiền), tối đa 15 dòng.\n"
-            ."- description: nội dung ngắn gọn cho giao dịch (vd \"Siêu thị Co.op - đồ ăn\").\n"
+        $prompt = "Đây là ảnh hóa đơn / biên lai / ảnh chụp màn hình chuyển khoản ngân hàng hoặc ví điện tử tại Việt Nam. "
+            ."Chỉ ghi những gì THẤY RÕ trong ảnh, chép nguyên văn đầy đủ (không rút gọn, không dịch, không đoán); không thấy thì để null.\n"
+            ."- is_receipt: ảnh có phải hóa đơn/biên lai/giao dịch thanh toán/chuyển khoản không.\n"
+            ."- doc_type: \"receipt\" nếu là hóa đơn/biên lai mua hàng; \"transfer\" nếu là ảnh chụp màn hình chuyển khoản / giao dịch ngân hàng, ví (MoMo, ZaloPay…); \"other\" nếu khác.\n"
+            ."- merchant: hóa đơn → tên cửa hàng in ở đầu hóa đơn (null nếu bị che/cắt mất; KHÔNG lấy tên khách hàng); chuyển khoản → null.\n"
+            ."- sender_name, sender_bank: chuyển khoản → họ tên đầy đủ và ngân hàng/ví bên chuyển (mục \"Từ\", \"Tài khoản nguồn\").\n"
+            ."- receiver_name, receiver_bank: chuyển khoản → họ tên đầy đủ và ngân hàng/ví bên nhận (mục \"Đến\", \"Người nhận\", \"Tài khoản thụ hưởng\").\n"
+            ."- reference_no: \"Số HĐ\" / số hóa đơn, hoặc \"Mã GD\" / mã giao dịch / mã tham chiếu, chép đúng từng ký tự kể cả chữ hoa/thường.\n"
+            ."- transfer_note: chuyển khoản → nội dung / mô tả / lời nhắn, chép nguyên văn đầy đủ.\n"
+            .'- date: ngày giao dịch dạng YYYY-MM-DD; ảnh Việt Nam ghi ngày trước tháng (01-11-2026 = 2026-11-01). Hôm nay là '.now()->toDateString().".\n"
+            ."- total: hóa đơn → \"TỔNG THANH TOÁN\" / tổng tiền phải trả sau giảm giá; chuyển khoản → SỐ TIỀN CHUYỂN, số dương (bỏ dấu -), không phải số dư, không cộng phí. "
+            ."VND số nguyên; dấu chấm hoặc phẩy đều là phân cách nghìn: '120.000' = '120,000' = 120000.\n"
+            ."- items: hóa đơn → mỗi MÓN HÀNG một phần tử, tối đa 15. Hóa đơn bán lẻ thường in tên hàng trên một dòng, dòng dưới là \"ĐVT  SL  Đơn giá  Thành tiền\" "
+            ."(vd \"Túi 2 52,000 104,000\"): gộp hai dòng đó thành một món {name: tên hàng, quantity: SL, unit_price: đơn giá, amount: thành tiền}. "
+            ."Đơn vị tính (Túi, Hộp, Chai, Cái, Kg…) KHÔNG phải món hàng. Không đưa dòng tổng, giảm giá, VAT vào items. Chuyển khoản → mảng rỗng.\n"
+            ."- description: nội dung ngắn gọn cho giao dịch chỉ dựa trên ảnh (vd \"Mua hàng - trân châu, sữa, socola\", \"Chuyển khoản cho NGUYEN VAN A\"); không bịa mục đích.\n"
             ."- category_id: chọn id phù hợp nhất trong danh sách danh mục sau (null nếu không chắc):\n"
             .$cats->map(fn ($c) => "  {$c->id}: {$c->name}")->implode("\n");
 
@@ -490,18 +513,67 @@ class AiService
             $date = null;
         }
         $categoryId = $cats->firstWhere('id', $data['category_id'] ?? null)?->id;
+        $docType = in_array($data['doc_type'] ?? null, ['receipt', 'transfer', 'other'], true) ? $data['doc_type'] : 'receipt';
+        $str = fn ($v, $max = 100) => is_string($v) && trim($v) !== '' ? mb_substr(trim($v), 0, $max) : null;
+        $num = fn ($v) => is_numeric($v) ? abs((float) $v) : null;
+
+        $transfer = $docType === 'transfer';
+        $sender = $str($data['sender_name'] ?? null);
+        $receiver = $str($data['receiver_name'] ?? null);
+        // Bên đối diện: khoản chi → người nhận, khoản thu → người chuyển.
+        [$party, $bank] = $kind === 'income'
+            ? [$sender, $str($data['sender_bank'] ?? null)]
+            : [$receiver, $str($data['receiver_bank'] ?? null)];
+        $total = $num($data['total'] ?? null);
 
         return [
             'is_receipt' => (bool) ($data['is_receipt'] ?? false),
-            'merchant' => $data['merchant'] ?? null,
+            'doc_type' => $docType,
+            'merchant' => $transfer ? $party : $str($data['merchant'] ?? null),
+            'sender_name' => $transfer ? $sender : null,
+            'receiver_name' => $transfer ? $receiver : null,
+            // Người chuyển và người nhận cùng tên → chuyển giữa các tài khoản của chính mình.
+            'self_transfer' => $transfer && $sender && $receiver && $this->sameName($sender, $receiver),
+            'reference_no' => $str($data['reference_no'] ?? null),
+            'bank' => $transfer ? $bank : null,
+            'transfer_note' => $transfer ? $str($data['transfer_note'] ?? null, 255) : null,
             'date' => $date,
-            'total' => isset($data['total']) && is_numeric($data['total']) && $data['total'] > 0 ? round((float) $data['total']) : null,
+            'total' => $total > 0 ? round($total) : null,
             'category_id' => $categoryId,
-            'description' => $data['description'] ?? ($data['merchant'] ?? null),
-            'items' => collect($data['items'] ?? [])->filter(fn ($i) => is_array($i) && filled($i['name'] ?? null))
-                ->map(fn ($i) => ['name' => mb_substr($i['name'], 0, 100), 'amount' => round((float) ($i['amount'] ?? 0))])
-                ->take(15)->values()->all(),
+            'description' => $str($data['description'] ?? null, 255) ?? ($transfer ? $party : $str($data['merchant'] ?? null)),
+            'items' => $transfer ? [] : $this->receiptItems($data['items'] ?? []),
         ];
+    }
+
+    /** Dòng hàng: bỏ dòng chỉ là đơn vị tính, tự tính thành tiền = SL × đơn giá khi AI lấy nhầm đơn giá. */
+    private function receiptItems(mixed $items): array
+    {
+        $units = ['tui', 'hop', 'chai', 'cai', 'kg', 'g', 'goi', 'lon', 'thung', 'bich', 'ly', 'coc', 'phan', 'dia', 'to', 'chiec', 'bo', 'cuon'];
+
+        return collect(is_array($items) ? $items : [])
+            ->filter(fn ($i) => is_array($i) && filled($i['name'] ?? null)
+                && ! in_array(Str::lower(Str::ascii(trim($i['name']))), $units, true))
+            ->map(function ($i) {
+                $qty = is_numeric($i['quantity'] ?? null) ? (float) $i['quantity'] : null;
+                $price = is_numeric($i['unit_price'] ?? null) ? (float) $i['unit_price'] : null;
+                $amount = (float) ($i['amount'] ?? 0);
+                if ($qty && $price && ($amount <= 0 || ($qty != 1 && abs($amount - $price) < 1))) {
+                    $amount = $qty * $price;
+                }
+                $name = trim($i['name']).($qty && $qty != 1 ? ' (x'.rtrim(rtrim(number_format($qty, 2, '.', ''), '0'), '.').')' : '');
+
+                return ['name' => mb_substr($name, 0, 100), 'amount' => round($amount)];
+            })
+            ->take(15)->values()->all();
+    }
+
+    /** So tên người (bỏ dấu, hoa/thường, khoảng trắng): trùng hẳn hoặc một tên là phần đầu của tên kia (tên bị cắt). */
+    private function sameName(string $a, string $b): bool
+    {
+        $norm = fn ($s) => preg_replace('/\s+/', ' ', trim(Str::upper(Str::ascii($s))));
+        [$a, $b] = [$norm($a), $norm($b)];
+
+        return $a === $b || (min(strlen($a), strlen($b)) >= 8 && (str_starts_with($a, $b) || str_starts_with($b, $a)));
     }
 
     private function systemPrompt(Family $family, int $year, int $month, ?int $memberId, string $screen): string

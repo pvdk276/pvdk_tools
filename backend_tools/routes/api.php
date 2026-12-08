@@ -140,6 +140,9 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::post('transactions/{transaction}/pay', [TransactionController::class, 'pay']);
         Route::post('transactions/{transaction}/unpay', [TransactionController::class, 'unpay']);
         Route::post('transactions/{transaction}/amount', [TransactionController::class, 'changeAmount']);
+        Route::get('transactions/{transaction}/receipt', [TransactionController::class, 'receipt']);
+        Route::post('transactions/{transaction}/receipt', [TransactionController::class, 'storeReceipt']);
+        Route::delete('transactions/{transaction}/receipt', [TransactionController::class, 'destroyReceipt']);
 
         Route::get('credit-cards', [CreditCardController::class, 'index'])->middleware('family.cache');
         Route::post('credit-cards', [CreditCardController::class, 'store']);

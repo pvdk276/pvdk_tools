@@ -6,6 +6,7 @@ use App\Http\Middleware\EnsureFamilyMember;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
 use App\Models\Finance\Transaction;
+use App\Services\Finance\ReceiptImageService;
 use App\Services\Finance\RecurringExpenseService;
 use App\Services\Finance\TransactionService;
 use App\Services\Finance\TransferService;
@@ -138,6 +139,27 @@ class TransactionController extends Controller
         }
 
         return $this->service->update($transaction, collect($data)->except(['receiver_id', 'to_credit_card_id'])->all());
+    }
+
+    /** Ảnh hóa đơn đính kèm: {image (base64), mime, uploaded_at, expires_at}; 404 nếu không có / đã tự xóa. */
+    public function receipt(Family $family, Transaction $transaction, ReceiptImageService $receipts)
+    {
+        return $receipts->read($transaction) ?? abort(404, 'Ảnh hóa đơn không còn (ảnh chỉ lưu '.ReceiptImageService::KEEP_DAYS.' ngày).');
+    }
+
+    /** Đính kèm / thay ảnh hóa đơn (base64). Ảnh tự xóa sau 30 ngày. */
+    public function storeReceipt(Request $request, Family $family, Transaction $transaction, ReceiptImageService $receipts)
+    {
+        $data = $request->validate(['image' => 'required|string|max:12000000']);
+
+        return $receipts->store($transaction, $data['image']);
+    }
+
+    public function destroyReceipt(Family $family, Transaction $transaction, ReceiptImageService $receipts)
+    {
+        $receipts->delete($transaction);
+
+        return response()->noContent();
     }
 
     /** Sửa số tiền thực tế (kể cả giao dịch đã thanh toán / đã nhận: hoàn lại rồi ghi lại theo số mới). */

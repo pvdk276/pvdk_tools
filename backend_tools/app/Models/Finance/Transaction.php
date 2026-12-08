@@ -19,9 +19,19 @@ class Transaction extends FinanceModel
         'paid_at' => 'datetime',
         'paid_deduct_account' => 'boolean',
         'details' => 'array',
+        'receipt_uploaded_at' => 'datetime',
     ];
 
-    protected $appends = ['next_period'];
+    protected $appends = ['next_period', 'has_receipt'];
+
+    /** Đường dẫn file nội bộ: client xem ảnh qua GET transactions/{id}/receipt. */
+    protected $hidden = ['receipt_path'];
+
+    /** Có ảnh hóa đơn đính kèm (ảnh tự xóa sau 30 ngày). */
+    public function getHasReceiptAttribute(): bool
+    {
+        return $this->receipt_path !== null;
+    }
 
     /** Chi bằng thẻ sau ngày chốt sao kê: hiện ở tháng chi nhưng tính vào tháng sau. */
     public function getNextPeriodAttribute(): bool

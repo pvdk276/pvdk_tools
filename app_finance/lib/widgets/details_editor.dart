@@ -51,16 +51,24 @@ class DetailLines {
 
 /// Khung nhập chi tiết ghi chú: các dòng tên + số tiền, nút thêm dòng, tự tính tổng.
 class DetailsEditor extends StatefulWidget {
-  const DetailsEditor(this.lines, {super.key, this.hint = 'không ảnh hưởng số tiền'});
+  const DetailsEditor(this.lines, {super.key, this.hint = 'không ảnh hưởng số tiền', this.onChanged});
 
   final DetailLines lines;
   final String hint;
+
+  /// Gọi khi thêm / xóa dòng hoặc đổi số tiền (vd để màn cha tính lại tổng).
+  final VoidCallback? onChanged;
 
   @override
   State<DetailsEditor> createState() => _DetailsEditorState();
 }
 
 class _DetailsEditorState extends State<DetailsEditor> {
+  void _update(VoidCallback fn) {
+    setState(fn);
+    widget.onChanged?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -102,7 +110,7 @@ class _DetailsEditorState extends State<DetailsEditor> {
                   textAlign: TextAlign.end,
                   keyboardType: const TextInputType.numberWithOptions(signed: true),
                   inputFormatters: [SignedMoneyFormatter()],
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (_) => _update(() {}),
                   decoration: const InputDecoration(labelText: 'Số tiền', isDense: true, suffixText: '₫'),
                 ),
               ),
@@ -110,7 +118,7 @@ class _DetailsEditorState extends State<DetailsEditor> {
                 tooltip: 'Xóa dòng',
                 visualDensity: VisualDensity.compact,
                 icon: Icon(Icons.close_rounded, size: 18, color: cs.outline),
-                onPressed: () => setState(() => rows.removeAt(i)),
+                onPressed: () => _update(() => rows.removeAt(i)),
               ),
             ],
           ),
@@ -121,7 +129,7 @@ class _DetailsEditorState extends State<DetailsEditor> {
               TextButton.icon(
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: const Text('Thêm dòng'),
-                onPressed: () => setState(widget.lines.add),
+                onPressed: () => _update(widget.lines.add),
               ),
               const Spacer(),
               if (rows.isNotEmpty)

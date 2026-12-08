@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -9,8 +12,10 @@ import '../widgets/ai_assistant.dart';
 import '../widgets/common.dart';
 import '../widgets/responsive.dart';
 import '../widgets/details_editor.dart';
+import '../widgets/receipt_image.dart';
 import '../widgets/style_mark.dart';
 import 'expense_group_screens.dart';
+import 'receipt_confirm_screen.dart';
 import 'wallets_screen.dart';
 
 /// Form thêm/sửa giao dịch Thu / Chi / Chuyển khoản nội bộ.
@@ -62,6 +67,12 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   final List<(TextEditingController, TextEditingController)> _details = [];
 
   late String _kind;
+
+  /// Ảnh hóa đơn vừa quét: tải lên kèm giao dịch khi bấm Lưu (máy chủ giữ 30 ngày).
+  Uint8List? _receiptImage;
+
+  /// Giao dịch đang sửa có ảnh hóa đơn trên máy chủ.
+  bool _hasReceipt = false;
   String _nature = 'consumption';
   String _method = 'cash';
   DateTime _date = DateTime.now();
@@ -156,6 +167,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _desc.text = e['description'] ?? '';
       _ref.text = e['reference_no'] ?? '';
       _note.text = e['note'] ?? '';
+      _hasReceipt = e['has_receipt'] == true;
       _groupId = e['expense_group_id'];
       _performerId = e['performed_by'];
       _parentId = e['recurring_expense_id'];
@@ -428,6 +440,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         await s.api.put(s.api.f('transactions/${widget.existing['id']}'), body);
       } else {
         final res = await s.api.post(s.api.f('transactions'), body);
+        final id = res['data']?['id'];
+        if (_receiptImage != null && id != null) await _uploadReceipt(id as int);
         final warnings = List<String>.from(res['warnings'] ?? []);
         if (warnings.isNotEmpty && mounted) {
           await showDialog(
@@ -451,43 +465,104 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     }
   }
 
-  /// Nhận dạng ảnh hóa đơn bằng AI rồi điền số tiền, ngày, nội dung, danh mục, chi tiết các dòng hàng.
+  /// Tải ảnh hóa đơn lên giao dịch vừa lưu. Lỗi không chặn việc lưu giao dịch (chỉ báo).
+  Future<void> _uploadReceipt(int id) async {
+    final api = context.read<AppState>().api;
+    try {
+      await api.post(api.f('transactions/$id/receipt'), {
+        'image': base64Encode(_receiptImage!),
+      }, const Duration(seconds: 60));
+    } catch (e) {
+      if (mounted) showError(context, 'Đã lưu giao dịch nhưng chưa lưu được ảnh hóa đơn: $e');
+    }
+  }
+
+  /// Ảnh vừa quét (chờ lưu) hoặc ảnh đã lưu của giao dịch đang sửa.
+  Widget? _receiptTile() {
+    final pending = _receiptImage;
+    if (pending != null) {
+      return ReceiptAttachmentTile(
+        pending: pending,
+        onView: () => showImageViewer(context, pending),
+        onRemove: () => setState(() => _receiptImage = null),
+      );
+    }
+    if (!_isEdit || !_hasReceipt) return null;
+    final id = widget.existing['id'] as int;
+    return ReceiptAttachmentTile(
+      saved: true,
+      onView: () async {
+        final ok = await openTransactionReceipt(context, id);
+        if (!ok && mounted) setState(() => _hasReceipt = false);
+      },
+      onRemove: () async {
+        if (!await confirm(
+          context,
+          'Xóa ảnh hóa đơn?',
+          'Ảnh sẽ bị xóa khỏi máy chủ, giao dịch giữ nguyên.',
+          ok: 'Xóa',
+        )) {
+          return;
+        }
+        if (!mounted) return;
+        final s = context.read<AppState>();
+        try {
+          await s.api.delete(s.api.f('transactions/$id/receipt'));
+          s.changed();
+          if (!mounted) return;
+          setState(() => _hasReceipt = false);
+          showOk(context, 'Đã xóa ảnh hóa đơn');
+        } catch (e) {
+          if (mounted) showError(context, e);
+        }
+      },
+    );
+  }
+
+  /// Nhận dạng ảnh hóa đơn / ảnh chụp màn hình chuyển khoản bằng AI → màn xác nhận (xem lại chi tiết, tổng)
+  /// → điền số tiền, ngày, nội dung, danh mục, mã GD, ghi chú, các dòng chi tiết vào form.
   Future<void> _scanReceipt() async {
-    final r = await scanReceipt(context, kind: _kind == 'income' ? 'income' : 'expense');
+    final kind = _kind == 'income' ? 'income' : 'expense';
+    final r = await scanReceipt(context, kind: kind);
     if (r == null || !mounted) return;
-    final filled = <String>[];
+    final ok = await Navigator.of(context).push<ReceiptConfirmResult>(
+      MaterialPageRoute(
+        builder: (_) => ReceiptConfirmScreen(data: r, categories: _catsForKind, kind: kind),
+      ),
+    );
+    if (ok == null || !mounted) return;
+    if (ok.rescan) return _scanReceipt();
     setState(() {
-      if (r['total'] != null) {
-        _amount.text = moneyInput(r['total']);
-        filled.add('số tiền');
+      _receiptImage = r['image_bytes'] as Uint8List?;
+      if (ok.internalTransfer) {
+        _kind = 'transfer';
+        _categoryId = null;
+        _parentId = null;
+        _catsExpanded = false;
       }
-      final d = DateTime.tryParse(r['date']?.toString() ?? '');
-      // Bỏ ngày đọc sai (tương lai hoặc quá xa).
-      if (d != null && !d.isAfter(DateTime.now()) && DateTime.now().difference(d).inDays < 366) {
-        _date = d;
-        filled.add('ngày');
-      }
-      final desc = (r['description'] ?? r['merchant'])?.toString().trim() ?? '';
-      if (desc.isNotEmpty) {
-        _desc.text = desc;
-        filled.add('nội dung');
-      }
-      final cat = r['category_id'];
-      if (cat != null && _catsForKind.any((c) => c['id'] == cat)) {
-        _categoryId = cat as int;
+      if (ok.total != null) _amount.text = moneyInput(ok.total);
+      if (ok.date != null) _date = ok.date!;
+      if (ok.description != null) _desc.text = ok.description!;
+      if (ok.referenceNo != null) _ref.text = ok.referenceNo!;
+      if (ok.note != null) _note.text = ok.note!;
+      if (ok.categoryId != null && _catsForKind.any((c) => c['id'] == ok.categoryId)) {
+        _categoryId = ok.categoryId;
         _catsExpanded = true;
-        filled.add('danh mục');
       }
-      final items = List.from(r['items'] ?? []);
-      if (items.isNotEmpty && _details.isEmpty) {
-        for (final i in items) {
+      if (ok.items.isNotEmpty) {
+        _details.clear();
+        for (final i in ok.items) {
           _addDetail(i['name']?.toString() ?? '', i['amount']);
         }
-        filled.add('${items.length} dòng chi tiết');
       }
     });
     _periodChanged();
-    if (filled.isNotEmpty) showOk(context, 'Đã điền ${filled.join(', ')} từ hóa đơn — kiểm tra lại trước khi lưu.');
+    showOk(
+      context,
+      ok.internalTransfer
+          ? 'Đã chuyển sang Chuyển khoản nội bộ — chọn tài khoản chuyển / nhận rồi bấm Lưu.'
+          : 'Đã điền thông tin từ ${r['doc_type'] == 'transfer' ? 'ảnh chuyển khoản' : 'hóa đơn'} — bấm Lưu để ghi.',
+    );
   }
 
   @override
@@ -598,6 +673,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     ]),
                     if (_kind != 'transfer' || !_isEdit) _categoryGrid(),
                     if (_kind != 'transfer') _linkSection(),
+                    ?_receiptTile(),
                     _moreSection(),
                   ],
                 ),
