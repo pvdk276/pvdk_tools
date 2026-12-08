@@ -125,8 +125,8 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
   /// Mỗi câu (kể cả giới thiệu màn hình) hiện 10 giây rồi tự đóng.
   static const _visibleFor = Duration(seconds: 10);
 
-  /// Bấm ✕ trên bong bóng: im lặng một lúc.
-  static const _pauseAfterClose = Duration(minutes: 3);
+  /// Bấm ✕ trên bong bóng: im lặng 5 phút — không hiện câu nào, kể cả hướng dẫn khi chuyển màn hình.
+  static const _pauseAfterClose = Duration(minutes: 5);
   static const _statusMaxAge = Duration(minutes: 10);
 
   /// Nhấn giữ để hỏi: đủ 3 giây mới hỏi; hiệu ứng bắt đầu ở 15% (~0,45 giây) để chạm thường không bị nhấp nháy.
@@ -261,12 +261,14 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
       _openOnboarding();
       return;
     }
+    // Vừa bấm ✕: im lặng hẳn tới hết thời gian tạm dừng (giữ _helpFirst để hết tạm dừng thì hiện hướng dẫn
+    // của màn hình đang ở trước).
+    if (_pausedUntil != null && DateTime.now().isBefore(_pausedUntil!)) return;
     // Vào màn hình mới: hướng dẫn trước. Giới thiệu màn hình (chưa bấm "Đã hiểu") luôn hiện,
     // kể cả khi tắt "Tự gợi ý"; đã xem giới thiệu thì hiện một mẹo của màn hình.
-    final paused = _pausedUntil != null && DateTime.now().isBefore(_pausedUntil!);
     if (_helpFirst) {
       _helpFirst = false;
-      final help = introNudge(s, screen) ?? (s.aiSuggest && !paused ? _tipNext(screen) : null);
+      final help = introNudge(s, screen) ?? (s.aiSuggest ? _tipNext(screen) : null);
       if (help != null) {
         _show(help);
         return;
@@ -276,7 +278,6 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
       if (_shown != null) _hide();
       return;
     }
-    if (paused) return;
 
     // Xoay vòng 3 nguồn, mỗi lượt bắt đầu từ một nguồn khác; nguồn nào trống thì lấy nguồn kế tiếp.
     final local = [
@@ -581,8 +582,8 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
                   onAsk: () => _onNudge(_shown!, ask: true),
                   onClose: () {
                     NudgeLimiter.done(context.read<AppState>(), _shown!);
-                    // Đóng giới thiệu màn hình không tính là "im lặng".
-                    if (!_shown!.sticky) _pausedUntil = DateTime.now().add(_pauseAfterClose);
+                    // Bấm ✕ (cả giới thiệu màn hình): tắt mọi gợi ý 5 phút.
+                    _pausedUntil = DateTime.now().add(_pauseAfterClose);
                     _shown!.onDone?.call();
                     _hide();
                   },
