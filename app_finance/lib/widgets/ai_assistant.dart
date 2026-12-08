@@ -204,13 +204,14 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
     super.dispose();
   }
 
-  /// Đổi màn hình: ẩn bong bóng của màn cũ, kiểm tra sớm (giới thiệu màn mới). Hoãn vì có thể đang build.
+  /// Đổi màn hình: lượt kế tiếp hiện hướng dẫn của màn mới. Bong bóng đang hiện thì để hiện hết 10 giây
+  /// (không ngắt giữa chừng), hướng dẫn màn mới hiện ở lượt sau; đang không hiện gì thì kiểm tra sớm.
+  /// Hoãn vì có thể đang build.
   void _onScreen() {
     _helpFirst = true;
     _firstTick?.cancel();
     _firstTick = Timer(const Duration(milliseconds: 700), () {
-      if (!mounted) return;
-      if (_shown != null) _hide();
+      if (!mounted || _shown != null) return;
       _tick();
     });
   }
