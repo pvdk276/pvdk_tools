@@ -538,6 +538,37 @@ class _GroupedList extends StatelessWidget {
   }
 }
 
+/// Cỡ chữ thống nhất cho danh sách giao dịch: tên, số tiền.
+const txTitleStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
+const txAmountStyle = TextStyle(fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: -.2);
+
+/// Ô bên phải mọi dòng giao dịch (ô tích đã thanh toán / dấu đã chuyển / trống): rộng cố định để số tiền thẳng cột.
+class TxMarkSlot extends StatelessWidget {
+  const TxMarkSlot({super.key, this.tx});
+
+  final dynamic tx;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = tx;
+    return SizedBox(
+      width: 40,
+      child: t == null
+          ? null
+          : canMarkPaid(t)
+          ? Center(child: PaidCheckbox(t))
+          : isTransferDone(t)
+          ? Center(child: TransferDoneMark(t))
+          : null,
+    );
+  }
+}
+
+/// Kế hoạch trong tháng: tên mục cùng cỡ chữ, cột phải rộng cố định.
+const _planTitle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
+
+Widget _planSlot(Widget child) => SizedBox(width: 32, child: Center(child: child));
+
 /// Các mục đã có kế hoạch trong tháng: khoản thu/chi cố định và danh mục có dự kiến phát sinh thêm.
 /// Bấm một mục để nhập giao dịch thuộc mục đó (khoản cố định → làm khoản cha, tính vào thực tế).
 class _MonthPlan extends StatelessWidget {
@@ -640,7 +671,7 @@ class _MonthPlan extends StatelessWidget {
   Widget _groupRow(BuildContext context, dynamic g) => InkWell(
     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ExpenseGroupDetailScreen(id: g['id']))),
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(6, 6, 16, 6),
+      padding: const EdgeInsets.fromLTRB(6, 6, 10, 6),
       child: Row(
         children: [
           GroupPaidCheck(g, compact: true),
@@ -649,12 +680,7 @@ class _MonthPlan extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  g['name'],
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
+                Text(g['name'], maxLines: 1, overflow: TextOverflow.ellipsis, style: _planTitle),
                 planMeta(context, [
                   ('Có chi tiết', null),
                   ('${g['items_count']} chi tiết', null),
@@ -670,6 +696,7 @@ class _MonthPlan extends StatelessWidget {
             done: g['paid'] == true,
             expense: true,
           ),
+          _planSlot(Icon(Icons.chevron_right_rounded, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ],
       ),
     ),
@@ -688,30 +715,41 @@ class _MonthPlan extends StatelessWidget {
     required Widget Function() open,
   }) {
     final cs = Theme.of(context).colorScheme;
-    return ListTile(
-      dense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-      leading: IconBubble(icon, color: done ? cs.outline : color, size: 34),
-      title: Text(
-        title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontWeight: FontWeight.w600),
-      ),
-      subtitle: Text(sub, style: const TextStyle(fontSize: 11)),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          PlanActualAmounts(planned: planned, actual: actual > 0 ? actual : null, done: done, expense: k == 'expense'),
-          const SizedBox(width: 4),
-          Icon(
-            done ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
-            size: 20,
-            color: done ? AppColors.income : cs.primary,
-          ),
-        ],
-      ),
+    return InkWell(
       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => open())),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(6, 6, 10, 6),
+        child: Row(
+          children: [
+            // Chừa chỗ ô tích (36) để icon / tên thẳng hàng với các dòng cố định.
+            const SizedBox(width: 40),
+            IconBubble(icon, color: done ? cs.outline : color, size: 30),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: _planTitle),
+                  planMeta(context, [(sub, null)]),
+                ],
+              ),
+            ),
+            PlanActualAmounts(
+              planned: planned,
+              actual: actual > 0 ? actual : null,
+              done: done,
+              expense: k == 'expense',
+            ),
+            _planSlot(
+              Icon(
+                done ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
+                size: 20,
+                color: done ? AppColors.income : cs.primary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -756,12 +794,7 @@ class _ParentRowState extends State<_ParentRow> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        r['name'],
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
+                      Text(r['name'], maxLines: 1, overflow: TextOverflow.ellipsis, style: _planTitle),
                       planMeta(context, [
                         ('Cố định', null),
                         (children.isEmpty ? 'Chưa có mục con' : '${children.length} mục con', null),
@@ -777,10 +810,12 @@ class _ParentRowState extends State<_ParentRow> {
                   done: done,
                   expense: k == 'expense',
                 ),
-                Icon(
-                  _open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                  size: 20,
-                  color: cs.onSurfaceVariant,
+                _planSlot(
+                  Icon(
+                    _open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                    size: 20,
+                    color: cs.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -855,7 +890,7 @@ class _ParentRowState extends State<_ParentRow> {
               ),
             ),
             Text(money(t['amount'], symbol: false), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-            if (canMarkPaid(t)) PaidCheckbox(t) else if (isTransferDone(t)) TransferDoneMark(t),
+            TxMarkSlot(tx: t),
           ],
         ),
       ),
@@ -885,14 +920,9 @@ class _GroupRow extends StatelessWidget {
         if (t['performer'] != null) t['performer']['name'],
     };
     return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+      contentPadding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
       leading: const IconBubble(Icons.folder_open_rounded, color: groupColor, size: 42),
-      title: Text(
-        g['name'],
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontWeight: FontWeight.w700),
-      ),
+      title: Text(g['name'], maxLines: 1, overflow: TextOverflow.ellipsis, style: txTitleStyle),
       subtitle: Row(
         children: [
           IconText(Icons.list_alt_rounded, '${items.length}', size: 12),
@@ -911,9 +941,12 @@ class _GroupRow extends StatelessWidget {
             Padding(padding: const EdgeInsets.only(right: 2), child: MemberAvatar(m, size: 16)),
         ],
       ),
-      trailing: Text(
-        '−${money(total, symbol: false)}',
-        style: const TextStyle(color: AppColors.expense, fontWeight: FontWeight.w800, fontSize: 15),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('−${money(total, symbol: false)}', style: txAmountStyle.copyWith(color: AppColors.expense)),
+          const TxMarkSlot(),
+        ],
       ),
       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ExpenseGroupDetailScreen(id: g['id']))),
     );
@@ -950,7 +983,7 @@ class TransactionTile extends StatelessWidget {
         : (tx['account']?['name'] ?? '');
 
     return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+      contentPadding: const EdgeInsets.fromLTRB(14, 2, 8, 2),
       leading: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -977,8 +1010,7 @@ class TransactionTile extends StatelessWidget {
         title,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontWeight: FontWeight.w600,
+        style: txTitleStyle.copyWith(
           decoration: cancelled ? TextDecoration.lineThrough : null,
           color: cancelled ? cs.outline : null,
         ),
@@ -1030,17 +1062,15 @@ class TransactionTile extends StatelessWidget {
             children: [
               Text(
                 '$sign${money(tx['amount'], symbol: false)}',
-                style: TextStyle(
+                style: txAmountStyle.copyWith(
                   color: unpaid || nextMonth ? cs.onSurfaceVariant : color,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
                   decoration: cancelled ? TextDecoration.lineThrough : null,
                 ),
               ),
               if (unpaid) Text(paidLabel(tx), style: const TextStyle(fontSize: 11, color: AppColors.warning)),
             ],
           ),
-          if (canMarkPaid(tx)) PaidCheckbox(tx) else if (isTransferDone(tx)) TransferDoneMark(tx),
+          TxMarkSlot(tx: tx),
         ],
       ),
       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TransactionDetailScreen(id: tx['id']))),

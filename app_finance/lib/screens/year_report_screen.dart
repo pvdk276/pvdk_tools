@@ -115,6 +115,7 @@ class _YearReportScreenState extends State<YearReportScreen> {
             children: [
               _summary(context, d),
               _chart(context, d),
+              _FiveYearChart(year: _year),
               _monthly(context, d),
               _categories(context, d),
               if (d['by_member'] != null) _members(context, d['by_member']),
@@ -634,4 +635,242 @@ class _YearReportScreenState extends State<YearReportScreen> {
       ),
     );
   }
+}
+
+/// Thu chi 5 năm (năm đang xem ± 2) theo từng tháng tài chính, biểu đồ đường:
+/// nét liền = thực tế (tháng đã qua / hiện tại), nét đứt = kế hoạch. Dùng timeline (cache theo năm).
+class _FiveYearChart extends StatelessWidget {
+  const _FiveYearChart({required this.year});
+
+  final int year;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.read<AppState>();
+    final years = [for (var y = year - 2; y <= year + 2; y++) y];
+    return AsyncView(
+      key: ValueKey('five-$year'),
+      watchMonth: false,
+      load: () => Future.wait([
+        for (final y in years) s.api.get(s.api.f('reports/timeline'), query: {'year': y}),
+      ]),
+      builder: (context, data, reload) {
+        final cs = Theme.of(context).colorScheme;
+        final months = [for (final d in data as List) ...List.from((d as Map)['months'] ?? const [])];
+        double v(dynamic m, String side, String key) => m[side] == null ? 0 : toNum(m[side][key]).toDouble();
+        // Đường thực tế chỉ tới tháng có số liệu; kế hoạch phủ cả 5 năm.
+        List<FlSpot> spots(String side, String key) => [
+          for (var i = 0; i < months.length; i++)
+            if (months[i][side] != null) FlSpot(i.toDouble(), v(months[i], side, key)),
+        ];
+        final lines = [
+          ('Thu KH', spots('planned', 'income'), AppColors.income.withValues(alpha: .45), true),
+          ('Chi KH', spots('planned', 'expense'), AppColors.expense.withValues(alpha: .45), true),
+          ('Thu TT', spots('actual', 'income'), AppColors.income, false),
+          ('Chi TT', spots('actual', 'expense'), AppColors.expense, false),
+        ];
+        var maxY = 0.0, minY = 0.0;
+        for (final l in lines) {
+          for (final p in l.$2) {
+            if (p.y > maxY) maxY = p.y;
+            if (p.y < minY) minY = p.y;
+          }
+        }
+        if (maxY == 0 && minY == 0) maxY = 1;
+        // Tổng từng năm: thực tế nếu đã có, không thì kế hoạch.
+        final totals = [
+          for (var i = 0; i < years.length; i++)
+            () {
+              final ms = List.from((data[i] as Map)['months'] ?? const []);
+              final hasActual = ms.any((m) => m['actual'] != null);
+              double sum(String side, String key) => ms.fold(0.0, (a, m) => a + v(m, side, key));
+              return (
+                years[i],
+                hasActual ? sum('actual', 'income') : sum('planned', 'income'),
+                hasActual ? sum('actual', 'expense') : sum('planned', 'expense'),
+                hasActual,
+              );
+            }(),
+        ];
+        return SectionCard(
+          title: 'Thu chi 5 năm (${years.first}–${years.last})',
+          icon: Icons.show_chart_rounded,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  _lineLegend(AppColors.income, 'Thu thực tế'),
+                  _lineLegend(AppColors.expense, 'Chi thực tế'),
+                  _lineLegend(AppColors.income.withValues(alpha: .45), 'Thu KH', dashed: true),
+                  _lineLegend(AppColors.expense.withValues(alpha: .45), 'Chi KH', dashed: true),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 220,
+                child: LineChart(
+                  LineChartData(
+                    minX: 0,
+                    maxX: (months.length - 1).toDouble(),
+                    maxY: maxY * 1.1,
+                    minY: minY * 1.1,
+                    gridData: FlGridData(
+                      verticalInterval: 12,
+                      getDrawingHorizontalLine: (_) =>
+                          FlLine(color: cs.outlineVariant.withValues(alpha: .4), strokeWidth: 1),
+                      getDrawingVerticalLine: (_) =>
+                          FlLine(color: cs.outlineVariant.withValues(alpha: .6), strokeWidth: 1),
+                    ),
+                    borderData: FlBorderData(show: false),
+                    titlesData: FlTitlesData(
+                      topTitles: const AxisTitles(),
+                      rightTitles: const AxisTitles(),
+                      leftTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          reservedSize: 52,
+                          getTitlesWidget: (v, meta) => Text(moneyShort(v), style: const TextStyle(fontSize: 10)),
+                        ),
+                      ),
+                      bottomTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          interval: 1,
+                          getTitlesWidget: (v, meta) {
+                            final i = v.toInt();
+                            // Nhãn năm ở giữa mỗi năm (tháng 6).
+                            if (v != i || i % 12 != 5 || i >= months.length) return const SizedBox.shrink();
+                            final y = months[i]['year'];
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                '$y',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: y == year ? FontWeight.w800 : FontWeight.w500,
+                                  color: y == year ? cs.primary : null,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    lineTouchData: LineTouchData(
+                      touchTooltipData: LineTouchTooltipData(
+                        fitInsideHorizontally: true,
+                        fitInsideVertically: true,
+                        getTooltipItems: (spots) => [
+                          for (final (k, sp) in spots.indexed)
+                            LineTooltipItem(
+                              '${k == 0 ? 'T${months[sp.x.toInt()]['month']}/${months[sp.x.toInt()]['year']}\n' : ''}'
+                              '${lines[sp.barIndex].$1} ${moneyShort(sp.y)}',
+                              TextStyle(
+                                color: lines[sp.barIndex].$3.withValues(alpha: 1),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    lineBarsData: [
+                      for (final l in lines)
+                        LineChartBarData(
+                          spots: l.$2,
+                          color: l.$3,
+                          barWidth: l.$4 ? 1.5 : 2.2,
+                          isCurved: true,
+                          preventCurveOverShooting: true,
+                          dashArray: l.$4 ? [5, 4] : null,
+                          dotData: const FlDotData(show: false),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              for (final t in totals)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 64,
+                        child: Text(
+                          '${t.$1}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: t.$1 == year ? cs.primary : null,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          '+${moneyShort(t.$2)}',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(color: AppColors.income, fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          '−${moneyShort(t.$3)}',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(color: AppColors.expense, fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          moneyShort(t.$2 - t.$3),
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 28,
+                        child: Text(
+                          t.$4 ? 'TT' : 'KH',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 4),
+              Text(
+                'Theo tháng tài chính. Chi = chi đã thanh toán (không bằng thẻ) + thanh toán thẻ. '
+                'Tổng năm: TT = thực tế các tháng đã qua, KH = năm chưa có số thực tế.',
+                style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _lineLegend(Color c, String label, {bool dashed = false}) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      SizedBox(
+        width: 18,
+        child: dashed
+            ? Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [for (var i = 0; i < 3; i++) Container(width: 4, height: 2, color: c)],
+              )
+            : Container(
+                height: 3,
+                decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(2)),
+              ),
+      ),
+      const SizedBox(width: 4),
+      Text(label, style: const TextStyle(fontSize: 12)),
+    ],
+  );
 }

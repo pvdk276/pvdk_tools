@@ -19,14 +19,13 @@ import 'planning_screens.dart';
 class BudgetScreen extends StatelessWidget {
   const BudgetScreen({super.key});
 
-  static const _remainingTab = _IconTab(Icons.savings_rounded, 'Còn lại');
+  static const _remainingTab = _IconTab(Icons.dashboard_rounded, 'Tổng quan');
   static const _tabs = [
     _IconTab(Icons.north_east_rounded, 'Chi'),
     _IconTab(Icons.south_west_rounded, 'Thu'),
     _IconTab(Icons.credit_card_rounded, 'Thẻ'),
     _IconTab(Icons.account_balance_rounded, 'Vay'),
     _IconTab(Icons.diamond_rounded, 'Tích lũy'),
-    _IconTab(Icons.emoji_events_rounded, 'Mục tiêu'),
   ];
   static const _views = [
     _BudgetTab('expense'),
@@ -34,12 +33,11 @@ class BudgetScreen extends StatelessWidget {
     _ObligationTab('card'),
     _ObligationTab('loan'),
     _SavingTab(),
-    _GoalTab(),
   ];
 
   @override
   Widget build(BuildContext context) {
-    // Màn hình lớn: cột 1 luôn hiện Còn lại, cột 2 là các tab còn lại.
+    // Màn hình lớn: cột 1 luôn hiện Tổng quan, cột 2 là các tab còn lại.
     return LayoutBuilder(builder: (context, c) => _build(context, split: SplitView.isSplit(c)));
   }
 
@@ -89,7 +87,7 @@ class BudgetScreen extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Expanded(child: _RemainingTab()),
+                    const Expanded(child: _OverviewTab()),
                     const VerticalDivider(width: 1),
                     Expanded(
                       child: Column(
@@ -103,7 +101,7 @@ class BudgetScreen extends StatelessWidget {
                   ],
                 ),
               )
-            : const ContentWidth(child: TabBarView(children: [_RemainingTab(), ..._views])),
+            : const ContentWidth(child: TabBarView(children: [_OverviewTab(), ..._views])),
       ),
     );
   }
@@ -179,115 +177,6 @@ class _YearPlanBadgeState extends State<_YearPlanBadge> {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Mục tiêu năm + ghi chú năm (năm của tháng đang chọn): đánh giá bằng số thực tế, sửa được.
-class _GoalTab extends StatelessWidget {
-  const _GoalTab();
-
-  @override
-  Widget build(BuildContext context) {
-    final s = context.read<AppState>();
-    // Theo bộ lọc thành viên: chung (Cả nhà) hoặc mục tiêu riêng của thành viên.
-    final filter = context.select<AppState, int?>((s) => s.memberFilter);
-    return AsyncView(
-      key: ValueKey(filter),
-      load: () => loadYearGoal(s, s.year),
-      builder: (context, goal, reload) {
-        final cs = Theme.of(context).colorScheme;
-        final year = s.year;
-        final note = (goal['note'] ?? '').toString();
-        final results = evaluateGoals(goal);
-        final last = goal['through'];
-        final done = results.where((r) => r.achieved).length;
-        final canEdit = canEditGoal(s, filter);
-        return ListView(
-          padding: const EdgeInsets.only(top: 8, bottom: 120),
-          children: [
-            SectionCard(
-              title: 'Mục tiêu năm $year${goalOwnerLabel(s, filter)}',
-              icon: Icons.emoji_events_rounded,
-              trailing: !canEdit
-                  ? null
-                  : IconButton(
-                      tooltip: 'Sửa mục tiêu và ghi chú năm',
-                      icon: const Icon(Icons.edit_rounded, size: 20),
-                      onPressed: () => editYearGoal(context, year, goal),
-                    ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    results.isEmpty
-                        ? 'Chưa đặt mục tiêu. Chọn Thu, Chi, Vay, Tích lũy trong tháng, Còn lại, Tích lũy hoặc Tổng tài sản.'
-                        : 'Đạt $done/${results.length} mục tiêu · đánh giá bằng số thực tế'
-                              '${last == null ? ' (chưa có tháng nào có số thực tế)' : ' đến tháng ${last['month']}/${last['year']}'}.',
-                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: 10),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: canEdit ? () => editYearGoal(context, year, goal) : null,
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: noteColor.withValues(alpha: .08),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.sticky_note_2_rounded, size: 18, color: noteColor),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              note.isEmpty ? 'Thêm ghi chú năm' : note,
-                              style: TextStyle(color: note.isEmpty ? cs.onSurfaceVariant : null),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (results.isEmpty && canEdit)
-              Center(
-                child: FilledButton.tonalIcon(
-                  onPressed: () => editYearGoal(context, year, goal),
-                  icon: const Icon(Icons.flag_rounded),
-                  label: const Text('Đặt mục tiêu năm'),
-                ),
-              )
-            else if (results.isNotEmpty)
-              SectionCard(
-                child: Column(
-                  children: [
-                    for (var i = 0; i < results.length; i++) ...[
-                      if (i > 0) const Divider(height: 24),
-                      GoalRow(results[i]),
-                    ],
-                  ],
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-              child: Text(
-                'Thu, Chi, Vay, Tích lũy trong tháng: tổng thực tế các tháng trong năm. '
-                'Còn lại, Tích lũy, Tổng tài sản: số thực tế của tháng gần nhất. '
-                'Chi, Vay: không vượt mục tiêu là đạt. '
-                'Mục tiêu riêng của thành viên: Thu/Chi = giao dịch người đó thực hiện, Còn lại = cộng dồn như cả nhà (phần của người đó), '
-                'Vay / Tích lũy = khoản vay, tài sản do người đó tạo.',
-                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-              ),
-            ),
-          ],
-        );
-      },
     );
   }
 }
@@ -718,7 +607,7 @@ Widget planItemRow(BuildContext context, dynamic i, String type) {
     onTap: () => togglePlanItem(context, i, type),
     onLongPress: () => showPlanItemForm(context, type, existing: i),
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 0, 8),
+      padding: const EdgeInsets.fromLTRB(6, 8, 0, 8),
       child: Row(
         children: [
           PlanCheck(done: paid, onTap: () => togglePlanItem(context, i, type)),
@@ -755,23 +644,27 @@ Widget planItemRow(BuildContext context, dynamic i, String type) {
               expense: !income,
             ),
           ),
-          PopupMenuButton<String>(
-            tooltip: 'Tuỳ chọn',
-            icon: Icon(Icons.more_vert_rounded, size: 20, color: cs.onSurfaceVariant),
-            padding: EdgeInsets.zero,
-            onSelected: (v) => v == 'amounts'
-                ? editPlanAmounts(context, i, kind: type, recurring: false)
-                : showPlanItemForm(context, type, existing: i),
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'amounts',
-                child: ListTile(leading: Icon(Icons.payments_rounded), title: Text('Sửa kế hoạch / thực tế')),
-              ),
-              PopupMenuItem(
-                value: 'edit',
-                child: ListTile(leading: Icon(Icons.edit_rounded), title: Text('Sửa / xóa')),
-              ),
-            ],
+          // Rộng cố định (= lề 10 + ô 32 của các dòng khác) để số tiền thẳng cột.
+          SizedBox(
+            width: 42,
+            child: PopupMenuButton<String>(
+              tooltip: 'Tuỳ chọn',
+              icon: Icon(Icons.more_vert_rounded, size: 20, color: cs.onSurfaceVariant),
+              padding: EdgeInsets.zero,
+              onSelected: (v) => v == 'amounts'
+                  ? editPlanAmounts(context, i, kind: type, recurring: false)
+                  : showPlanItemForm(context, type, existing: i),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'amounts',
+                  child: ListTile(leading: Icon(Icons.payments_rounded), title: Text('Sửa kế hoạch / thực tế')),
+                ),
+                PopupMenuItem(
+                  value: 'edit',
+                  child: ListTile(leading: Icon(Icons.edit_rounded), title: Text('Sửa / xóa')),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -2320,9 +2213,13 @@ class _AccumulationCard extends StatelessWidget {
   );
 }
 
-/// Còn lại: thẻ tổng (Thực tế / Kế hoạch) + cách tính kế hoạch + các mục thực tế do người dùng nhập.
-class _RemainingTab extends StatelessWidget {
-  const _RemainingTab();
+/// Tổng quan tháng tài chính đang chọn:
+///  1. thẻ Còn lại Thực tế / Kế hoạch;
+///  2. mục tiêu tháng này (suy ra từ mục tiêu năm);
+///  3. Còn lại: cách tính Kế hoạch và Thực tế;
+///  4. thống kê theo loại (Chi, Trả vay, Tích lũy, Còn dư) tính % trên Thu — Kế hoạch và Thực tế.
+class _OverviewTab extends StatelessWidget {
+  const _OverviewTab();
 
   @override
   Widget build(BuildContext context) {
@@ -2332,9 +2229,21 @@ class _RemainingTab extends StatelessWidget {
     final scoped = filter != null;
     return AsyncView(
       key: ValueKey(filter),
-      load: () =>
-          s.api.get(s.api.f('remaining/plan'), query: {'year': s.year, 'month': s.monthNo, 'member_id': ?filter}),
-      builder: (context, plan, reload) {
+      load: () async {
+        final year = s.year;
+        final results = await Future.wait<dynamic>([
+          s.api.get(s.api.f('remaining/plan'), query: {'year': year, 'month': s.monthNo, 'member_id': ?filter}),
+          s.api.get(s.api.f('reports/timeline'), query: {'year': year, 'member_id': ?filter}),
+          // Mục tiêu có thể không xem được (thành viên bị giới hạn) → bỏ qua.
+          loadYearGoal(s, year).then<Map?>((g) => g).catchError((_) => null),
+        ]);
+        return results;
+      },
+      builder: (context, data, reload) {
+        final plan = data[0] as Map;
+        final months = List.from((data[1] as Map)['months'] ?? const []);
+        final month = months.firstWhere((m) => m['month'] == s.monthNo, orElse: () => null) as Map?;
+        final goal = data[2] as Map?;
         final act = Map.from(plan['actual'] ?? {});
         final actual = toNum(act['actual']);
         final cs = Theme.of(context).colorScheme;
@@ -2352,6 +2261,8 @@ class _RemainingTab extends StatelessWidget {
                   'Tháng hiện tại: KH = ví − phần chưa thanh toán của chi, thẻ, vay, tích lũy. '
                   'Chi bằng thẻ chỉ trừ khi trả sao kê.',
             ),
+            if (goal != null) _MonthGoals(goal: goal, month: month),
+            const _OverviewHeader('Còn lại', Icons.savings_rounded),
             PlanSection(
               title: plan['planned_input'] != null ? 'Kế hoạch (sửa tay)' : 'Kế hoạch (tự tính)',
               icon: Icons.flag_rounded,
@@ -2500,9 +2411,271 @@ class _RemainingTab extends StatelessWidget {
                 ),
               ],
             ),
+            const _OverviewHeader('Thống kê theo loại', Icons.pie_chart_rounded),
+            _ShareSection(title: 'Kế hoạch', icon: Icons.flag_rounded, values: month?['planned'] as Map?),
+            _ShareSection(
+              title: 'Thực tế',
+              icon: Icons.task_alt_rounded,
+              values: month?['actual'] as Map?,
+              empty: 'Tháng tương lai, chưa có số thực tế',
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              child: Text(
+                'Tỷ lệ % trên Thu của tháng. Chi gồm thanh toán thẻ; Tích lũy = phần tăng tích lũy trong tháng; '
+                'Còn dư = Thu − Chi − Trả vay − Tích lũy.',
+                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+              ),
+            ),
           ],
         );
       },
+    );
+  }
+}
+
+/// Tiêu đề nhóm lớn trong Tổng quan.
+class _OverviewHeader extends StatelessWidget {
+  const _OverviewHeader(this.title, this.icon);
+
+  final String title;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 22, 16, 0),
+    child: SectionHeader(title, icon: icon),
+  );
+}
+
+/// Mục tiêu tháng này, suy ra từ mục tiêu năm:
+///  - Thu, Chi, Vay, Tích lũy trong tháng: mục tiêu năm / 12, so với thực tế của tháng;
+///  - Còn lại, Tích lũy, Tổng tài sản: mục tiêu năm, so với thực tế cuối tháng.
+class _MonthGoals extends StatelessWidget {
+  const _MonthGoals({required this.goal, required this.month});
+
+  final Map goal;
+  final Map? month;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.read<AppState>();
+    final cs = Theme.of(context).colorScheme;
+    final g = (goal['goals'] as Map?) ?? const {};
+    final actual = month?['actual'] as Map?;
+    final results = [
+      for (final m in goalMetrics)
+        if (g[m.key] != null)
+          GoalResult(m, toNum(g[m.key]) / (m.flow ? 12 : 1), actual == null ? null : toNum(actual[m.key])),
+    ];
+    final note = (goal['note'] ?? '').toString();
+    final canEdit = canEditGoal(s, goal['member_id'] as int?);
+    final done = results.where((r) => r.achieved).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 22, 16, 0),
+          child: SectionHeader(
+            'Mục tiêu tháng này${goalOwnerLabel(s, goal['member_id'] as int?)}',
+            icon: Icons.emoji_events_rounded,
+            trailing: canEdit
+                ? IconButton(
+                    tooltip: 'Sửa mục tiêu năm ${s.year}',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(results.isEmpty ? Icons.add_rounded : Icons.edit_rounded, size: 20),
+                    onPressed: () => editYearGoal(context, s.year, goal),
+                  )
+                : null,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (note.isNotEmpty) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.sticky_note_2_rounded, size: 16, color: noteColor),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            note,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13, color: noteColor, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (results.isEmpty)
+                    Text(
+                      canEdit ? 'Chưa đặt mục tiêu năm ${s.year} — bấm + để thêm.' : 'Chưa đặt mục tiêu năm ${s.year}.',
+                      style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+                    )
+                  else ...[
+                    Text(
+                      actual == null
+                          ? 'Tháng tương lai, chưa có số thực tế để đánh giá.'
+                          : 'Đạt $done/${results.length} mục tiêu trong tháng',
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 12),
+                    for (var i = 0; i < results.length; i++) ...[
+                      if (i > 0) const Divider(height: 22),
+                      GoalRow(results[i]),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (results.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: Text(
+              'Thu, Chi, Vay, Tích lũy trong tháng: mục tiêu năm / 12. Còn lại, Tích lũy, Tổng tài sản: '
+              'mục tiêu năm, so với số thực tế cuối tháng.',
+              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Cơ cấu dòng tiền tháng theo loại, % trên Thu: [values] = planned / actual của một tháng trong timeline.
+class _ShareSection extends StatelessWidget {
+  const _ShareSection({required this.title, required this.icon, required this.values, this.empty});
+
+  final String title;
+  final IconData icon;
+  final Map? values;
+  final String? empty;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = values;
+    final income = v == null ? 0.0 : toNum(v['income']).toDouble();
+    final rows = v == null
+        ? <(String, double, Color, IconData)>[]
+        : () {
+            final expense = toNum(v['expense']).toDouble();
+            final loan = toNum(v['loan']).toDouble();
+            final saving = toNum(v['saving']).toDouble();
+            return [
+              ('Chi (gồm thẻ)', expense, AppColors.expense, Icons.north_east_rounded),
+              ('Trả vay', loan, const Color(0xFF7C3AED), Icons.account_balance_rounded),
+              ('Tích lũy', saving, AppColors.warning, Icons.diamond_rounded),
+              ('Còn dư', income - expense - loan - saving, const Color(0xFF2563EB), Icons.savings_rounded),
+            ];
+          }();
+    return PlanSection(
+      title: title,
+      icon: icon,
+      empty: empty ?? 'Chưa có số liệu',
+      actions: [
+        if (v != null)
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  const TextSpan(text: 'Thu '),
+                  TextSpan(
+                    text: money(income, symbol: false),
+                    style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.income),
+                  ),
+                ],
+              ),
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+      ],
+      children: [for (final r in rows) _ShareLine(r.$1, r.$2, income, r.$3, r.$4)],
+    );
+  }
+}
+
+class _ShareLine extends StatelessWidget {
+  const _ShareLine(this.label, this.amount, this.income, this.color, this.icon);
+
+  final String label;
+  final double amount;
+  final double income;
+  final Color color;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final pct = income > 0 ? amount / income * 100 : null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      child: Row(
+        children: [
+          IconBubble(icon, color: color, size: 30),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                    ),
+                    Text(
+                      money(amount, symbol: false),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        color: amount < 0 ? AppColors.expense : null,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: pct == null ? 0 : (pct / 100).clamp(0, 1).toDouble(),
+                          minHeight: 6,
+                          color: color,
+                          backgroundColor: color.withValues(alpha: .12),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 56,
+                      child: Text(
+                        pct == null ? '—' : '${pct.toStringAsFixed(1)}%',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: pct != null && pct < 0 ? AppColors.expense : cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

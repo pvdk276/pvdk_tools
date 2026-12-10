@@ -135,9 +135,11 @@ class TransferDoneMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
     message: tx['kind'] == 'income' ? 'Đã nhận (chuyển tiền)' : 'Đã thanh toán (chuyển tiền)',
-    child: const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 12),
-      child: Icon(Icons.check_circle_rounded, color: AppColors.income, size: 22),
+    // Cùng kích thước với ô tích (PlanCheck) để số tiền các dòng thẳng cột.
+    child: const SizedBox(
+      width: 36,
+      height: 36,
+      child: Center(child: Icon(Icons.check_circle_rounded, color: AppColors.income, size: 22)),
     ),
   );
 }
