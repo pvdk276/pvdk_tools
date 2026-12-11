@@ -87,7 +87,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                       const SizedBox(height: 20),
-                      Text('Dẫn Đường', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+                      Text('KP Auto', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
                       const SizedBox(height: 6),
                       Text(
                         _register

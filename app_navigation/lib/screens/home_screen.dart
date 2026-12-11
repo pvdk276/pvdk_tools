@@ -205,21 +205,18 @@ class _HomeScreenState extends State<HomeScreen> {
             onRefresh: _load,
             child: CustomScrollView(
               slivers: [
-                if (short)
-                  SliverAppBar(
-                    pinned: true,
-                    title: const Text('Dẫn Đường'),
-                    backgroundColor: cs.surfaceContainerLow,
-                    surfaceTintColor: Colors.transparent,
-                    actions: actions,
-                  )
-                else
-                  SliverAppBar.large(
-                    title: const Text('Dẫn Đường'),
-                    backgroundColor: cs.surfaceContainerLow,
-                    surfaceTintColor: Colors.transparent,
-                    actions: actions,
+                // Tiêu đề nằm cùng hàng với các nút (không dùng tiêu đề lớn ở dòng dưới) để dành chỗ cho nội dung.
+                SliverAppBar(
+                  pinned: true,
+                  centerTitle: false,
+                  title: Text(
+                    'KP Auto',
+                    style: TextStyle(fontSize: short ? 20 : 24, fontWeight: FontWeight.w800, letterSpacing: -.3),
                   ),
+                  backgroundColor: cs.surfaceContainerLow,
+                  surfaceTintColor: Colors.transparent,
+                  actions: actions,
+                ),
                 SliverPadding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   sliver: SliverList.list(

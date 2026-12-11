@@ -192,9 +192,8 @@ class _DrivingScreenState extends State<DrivingScreen> {
     super.dispose();
   }
 
-  void _voiceNote() => Navigator.of(context).push(
-    MaterialPageRoute<void>(builder: (_) => const AssistantScreen(listenOnOpen: true, noteMode: true)),
-  );
+  void _voiceNote() =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AssistantScreen(listenOnOpen: true, noteMode: true)));
 
   @override
   Widget build(BuildContext context) {
@@ -209,9 +208,8 @@ class _DrivingScreenState extends State<DrivingScreen> {
             Favorites.instance,
             Notes.instance,
           ]),
-          builder: (context, _) => LayoutBuilder(
-            builder: (context, box) => box.maxWidth > box.maxHeight ? _landscape(box) : _portrait(box),
-          ),
+          builder: (context, _) =>
+              LayoutBuilder(builder: (context, box) => box.maxWidth > box.maxHeight ? _landscape(box) : _portrait(box)),
         ),
       ),
     );
@@ -221,7 +219,7 @@ class _DrivingScreenState extends State<DrivingScreen> {
 
   /// Màn dọc: thanh trên · thông tin đường gọn · lưới nút tab 4×2 · danh sách địa điểm (phần lớn màn hình).
   Widget _portrait(BoxConstraints box) {
-    final tabH = (box.maxHeight * .1).clamp(64.0, 84.0);
+    final tabH = (box.maxHeight * .08).clamp(56.0, 72.0);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
       child: Column(
@@ -233,7 +231,10 @@ class _DrivingScreenState extends State<DrivingScreen> {
           if (RoadTracker.instance.noteAhead case final n?)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: ClipRRect(borderRadius: BorderRadius.circular(14), child: NoteAlert(note: n, large: true)),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: NoteAlert(note: n, large: true),
+              ),
             ),
           const SizedBox(height: 10),
           _tabGrid(columns: 4, height: tabH),
@@ -255,12 +256,21 @@ class _DrivingScreenState extends State<DrivingScreen> {
           SizedBox(width: left, child: _roadPanel(box)),
           const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              children: [
-                _tabGrid(columns: 8, height: (box.maxHeight * .2).clamp(64.0, 84.0)),
-                const SizedBox(height: 10),
-                Expanded(child: _list()),
-              ],
+            child: LayoutBuilder(
+              builder: (context, right) {
+                // Một hàng 8 nút nếu mỗi nút rộng ≥ 48 dp (vùng chạm tối thiểu), không thì 2 hàng × 4.
+                final oneRow = (right.maxWidth - 7 * 8) / 8 >= 48;
+                return Column(
+                  children: [
+                    _tabGrid(
+                      columns: oneRow ? 8 : 4,
+                      height: oneRow ? (box.maxHeight * .17).clamp(56.0, 72.0) : (box.maxHeight * .15).clamp(52.0, 64.0),
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(child: _list()),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -277,7 +287,11 @@ class _DrivingScreenState extends State<DrivingScreen> {
     final car = DrivingMode.instance.carConnected;
     return Row(
       children: [
-        Icon(car ? Icons.directions_car_filled_rounded : Icons.directions_car_outlined, color: car ? const Color(0xFF30D158) : _sub, size: 20),
+        Icon(
+          car ? Icons.directions_car_filled_rounded : Icons.directions_car_outlined,
+          color: car ? const Color(0xFF30D158) : _sub,
+          size: 20,
+        ),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
@@ -343,7 +357,12 @@ class _DrivingScreenState extends State<DrivingScreen> {
                         ),
                         if ([if (info?.ref != null && info!.ref != info.street) info.ref!, if (note.isNotEmpty) note].join(' · ')
                             case final sub when sub.isNotEmpty)
-                          Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _sub, fontSize: 13)),
+                          Text(
+                            sub,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: _sub, fontSize: 13),
+                          ),
                       ],
                     ),
                   ),
@@ -399,16 +418,19 @@ class _DrivingScreenState extends State<DrivingScreen> {
                     style: const TextStyle(color: _text, fontSize: 22, fontWeight: FontWeight.w800, height: 1.15),
                   ),
                   if (info?.ref != null && info!.ref != info.street)
-                    Text(info.ref!, style: const TextStyle(color: _sub, fontSize: 15, fontWeight: FontWeight.w600)),
+                    Text(
+                      info.ref!,
+                      style: const TextStyle(color: _sub, fontSize: 15, fontWeight: FontWeight.w600),
+                    ),
                   const SizedBox(height: 10),
                   Wrap(spacing: 8, runSpacing: 8, children: _signs(info, signSize)),
-                  if (note.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(note, style: const TextStyle(color: _sub, fontSize: 12)),
-                  ],
+                  if (note.isNotEmpty) ...[const SizedBox(height: 8), Text(note, style: const TextStyle(color: _sub, fontSize: 12))],
                   if (t.noteAhead case final n?) ...[
                     const SizedBox(height: 10),
-                    ClipRRect(borderRadius: BorderRadius.circular(12), child: NoteAlert(note: n)),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: NoteAlert(note: n),
+                    ),
                   ],
                 ],
               ),
@@ -443,7 +465,14 @@ class _DrivingScreenState extends State<DrivingScreen> {
     final buttons = <Widget>[
       for (final c in PlaceCategory.tabs)
         _TabButton(icon: c.icon, label: c.short, color: c.color, selected: c.code == _tab.code, onTap: () => _select(c)),
-      _TabButton(icon: Icons.mic_rounded, label: 'Nói ghi chú', color: const Color(0xFF0A84FF), selected: false, filled: true, onTap: _voiceNote),
+      _TabButton(
+        icon: Icons.mic_rounded,
+        label: 'Nói ghi chú',
+        color: const Color(0xFF0A84FF),
+        selected: false,
+        filled: true,
+        onTap: _voiceNote,
+      ),
     ];
     final rows = <Widget>[];
     for (var i = 0; i < buttons.length; i += columns) {
@@ -469,10 +498,7 @@ class _DrivingScreenState extends State<DrivingScreen> {
 
   Widget _list() {
     if (_tab.isFavorites) {
-      return _rows(
-        _sorted(Favorites.instance.items),
-        empty: 'Chưa có địa điểm yêu thích.\nLưu bằng nút ☆ ở màn hình chính.',
-      );
+      return _rows(_sorted(Favorites.instance.items), empty: 'Chưa có địa điểm yêu thích.\nLưu bằng nút ☆ ở màn hình chính.');
     }
     if (_tab.isNotes) {
       final notes = Notes.instance.items;
@@ -504,9 +530,7 @@ class _DrivingScreenState extends State<DrivingScreen> {
               ],
             ),
           ),
-        Expanded(
-          child: _rows(_sorted(_places ?? const []), empty: 'Không có ${_tab.label.toLowerCase()} nào gần đây.', retry: true),
-        ),
+        Expanded(child: _rows(_sorted(_places ?? const []), empty: 'Không có ${_tab.label.toLowerCase()} nào gần đây.', retry: true)),
       ],
     );
   }
@@ -553,7 +577,11 @@ class _DrivingScreenState extends State<DrivingScreen> {
         children: [
           Icon(icon, color: _sub, size: 40),
           const SizedBox(height: 10),
-          Text(text, textAlign: TextAlign.center, style: const TextStyle(color: _sub, fontSize: 17, height: 1.3)),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: _sub, fontSize: 17, height: 1.3),
+          ),
           if (retry) ...[
             const SizedBox(height: 12),
             FilledButton.tonal(
@@ -568,7 +596,7 @@ class _DrivingScreenState extends State<DrivingScreen> {
   );
 }
 
-/// Nút tab cỡ lớn: biểu tượng + nhãn ngắn; tab đang chọn có nền màu.
+/// Nút tab cỡ lớn chỉ có biểu tượng; tab đang chọn có nền màu + viền.
 class _TabButton extends StatelessWidget {
   const _TabButton({
     required this.icon,
@@ -602,30 +630,18 @@ class _TabButton extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
           onTap: onTap,
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final iconSize = (box.maxHeight * .42).clamp(24.0, 36.0);
-              return Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: iconSize, color: filled || selected ? Colors.white : color),
-                  SizedBox(height: box.maxHeight * .05),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: filled || selected ? Colors.white : _DrivingScreenState._sub,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
+          // Chỉ icon (không chữ) cho gọn khi lái; tên đọc được qua trợ năng (Semantics) và khi nhấn giữ (Tooltip).
+          child: Tooltip(
+            message: label,
+            child: LayoutBuilder(
+              builder: (context, box) => Center(
+                child: Icon(
+                  icon,
+                  size: (math.min(box.maxWidth, box.maxHeight) * .5).clamp(26.0, 40.0),
+                  color: filled || selected ? Colors.white : color,
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -733,7 +749,11 @@ class _Speed extends StatelessWidget {
           ),
           Text(
             'km/h',
-            style: TextStyle(color: exceeding ? color : _DrivingScreenState._sub, fontSize: math.max(11, size * .24), fontWeight: FontWeight.w600),
+            style: TextStyle(
+              color: exceeding ? color : _DrivingScreenState._sub,
+              fontSize: math.max(11, size * .24),
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ],
       ),

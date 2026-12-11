@@ -187,7 +187,7 @@ class CategoryScreen(carContext: CarContext) : Screen(carContext) {
             )
         }
         return ListTemplate.Builder()
-            .setTitle("Dẫn Đường")
+            .setTitle("KP Auto")
             .setHeaderAction(Action.APP_ICON)
             .setSingleList(list.build())
             .build()
@@ -325,7 +325,7 @@ class PlacesScreen(
                 val loc = NavBackend.location(ctx, maxAgeMs = 30_000)
                     ?: throw IllegalStateException(
                         if (NavBackend.hasLocationPermission(ctx)) "Chưa lấy được vị trí. Thử lại sau ít giây."
-                        else "Mở app Dẫn Đường trên điện thoại và cấp quyền vị trí."
+                        else "Mở app KP Auto trên điện thoại và cấp quyền vị trí."
                     )
                 loader(ctx, loc)
             }

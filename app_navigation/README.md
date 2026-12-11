@@ -1,4 +1,4 @@
-# Dẫn Đường (app_navigation)
+# KP Auto (app_navigation)
 
 Tìm cây xăng, bãi đỗ xe, nhà hàng, cửa hàng, trạm dừng nghỉ quanh vị trí hiện tại; lưu **địa điểm yêu thích** (trên máy, không cần tài khoản). Bấm vào địa điểm thì mở **Google Maps** hoặc **Vietmap / app bản đồ khác** với tọa độ để dẫn đường. Có trợ lý AI hiểu tiếng Việt (gõ hoặc nói), thanh thông tin đường luôn hiển thị và phần chạy trên **Android Auto**.
 
@@ -71,7 +71,7 @@ Tab **Ghi chú** (sau Yêu thích) trên màn hình chính, hoặc nói / gõ v�
 
 Dùng khi **màn hình xe (Android Auto) chạy Google Maps dẫn đường** và điện thoại gắn trên giá đỡ mở app này:
 - Toàn màn hình, nền tối. **Nội dung chính là danh sách địa điểm** của tab đang chọn (dòng cao ≥ 72 dp, tên + khoảng cách to, bấm là mở app bản đồ dẫn đường); khoảng cách tính lại liên tục, danh sách tự làm mới khi xe đi thêm ~1 km (trạm dừng nghỉ ~5 km); mất mạng thì dùng kết quả đã lưu.
-- **Nút tab cỡ lớn**: Yêu thích, Ghi chú, Cây xăng, Bãi đỗ, Nhà hàng, Cửa hàng, Dừng nghỉ + nút *Nói ghi chú* — màn dọc lưới 4×2, màn ngang một hàng. Nhớ tab dùng lần trước.
+- **Nút tab cỡ lớn, chỉ icon** (không chữ; nhấn giữ hiện tên): Yêu thích, Ghi chú, Cây xăng, Bãi đỗ, Nhà hàng, Cửa hàng, Dừng nghỉ + nút mic *Nói ghi chú* — màn dọc lưới 4×2, màn ngang một hàng (nút ≥ 48 dp). Nhớ tab dùng lần trước.
 - **Nội dung phụ** (bấm để xem giải thích biển): tốc độ hiện tại (đỏ khi vượt tốc độ tối đa), tên đường, các biển — màn dọc là một khối gọn phía trên, màn ngang là cột bên trái.
 - Giữ màn hình sáng, vị trí cập nhật mỗi giây, thông tin đường mỗi 30 m.
 - Bật / tắt bằng tay: nút ô tô trên màn hình chính (hoặc menu ⋮), nút **Thoát** để tắt.

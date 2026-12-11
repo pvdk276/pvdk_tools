@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Chính sách quyền riêng tư — Dẫn Đường</title>
+    <title>Chính sách quyền riêng tư — KP Auto</title>
     <style>
         body { font-family: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; max-width: 720px; margin: 0 auto; padding: 32px 20px; line-height: 1.6; color: #1c1c1e; }
         h1 { font-size: 1.6rem; } h2 { font-size: 1.15rem; margin-top: 1.8rem; }
@@ -11,7 +11,7 @@
     </style>
 </head>
 <body>
-<h1>Chính sách quyền riêng tư — ứng dụng Dẫn Đường</h1>
+<h1>Chính sách quyền riêng tư — ứng dụng KP Auto</h1>
 <p class="muted">Cập nhật: 11/12/2026</p>
 
 <h2>1. Dữ liệu ứng dụng sử dụng</h2>
