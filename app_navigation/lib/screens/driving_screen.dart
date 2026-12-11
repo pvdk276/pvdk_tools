@@ -367,6 +367,11 @@ class _DrivingScreenState extends State<DrivingScreen> {
                       ],
                     ),
                   ),
+                  IconButton(
+                    tooltip: 'Bản đồ biển báo',
+                    icon: const Icon(Icons.map_rounded, color: Color(0xFF0A84FF), size: 30),
+                    onPressed: () => RoadInfoBar.openMap(context),
+                  ),
                 ],
               ),
               if (signs.isNotEmpty) ...[
@@ -410,7 +415,17 @@ class _DrivingScreenState extends State<DrivingScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(12),
                 children: [
-                  _Speed(speed: t.speedKmh, exceeding: t.exceeding, size: (box.maxHeight * .17).clamp(44.0, 72.0)),
+                  Row(
+                    children: [
+                      _Speed(speed: t.speedKmh, exceeding: t.exceeding, size: (box.maxHeight * .17).clamp(44.0, 72.0)),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: 'Bản đồ biển báo',
+                        icon: const Icon(Icons.map_rounded, color: Color(0xFF0A84FF), size: 30),
+                        onPressed: () => RoadInfoBar.openMap(context),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     _street(),

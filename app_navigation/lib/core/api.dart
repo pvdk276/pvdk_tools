@@ -83,21 +83,21 @@ class NavApi {
   Future<dynamic> _get(String path, [Map<String, Object?>? query, Duration timeout = const Duration(seconds: 30)]) =>
       _send(() => http.get(_uri(path, query), headers: _json), timeout: timeout);
 
-  Future<dynamic> post(String path, Map<String, Object?> body, {Duration timeout = const Duration(seconds: 30)}) =>
-      _send(() => http.post(_uri(path), headers: _json, body: jsonEncode(body)), timeout: timeout);
+  Future<dynamic> post(String path, Map<String, Object?> body, {Duration timeout = const Duration(seconds: 30)}) => _send(
+    () => http.post(_uri(path), headers: _json, body: jsonEncode(body)),
+    timeout: timeout,
+  );
 
   Future<dynamic> _delete(String path) => _send(() => http.delete(_uri(path), headers: _json));
 
   List<Place> _places(dynamic body) => [
-    for (final p in ((body is Map ? body['items'] : body) as List? ?? const []))
-      Place.fromJson(Map<String, dynamic>.from(p as Map)),
+    for (final p in ((body is Map ? body['items'] : body) as List? ?? const [])) Place.fromJson(Map<String, dynamic>.from(p as Map)),
   ];
 
   Future<List<Place>> nearby({String? category, String? query, required double lat, required double lng, int? radius}) async =>
       _places(await _get('nearby', {'category': category, 'q': query, 'lat': lat, 'lng': lng, 'radius': radius}));
 
-  Future<List<Place>> search(String q, {double? lat, double? lng}) async =>
-      _places(await _get('search', {'q': q, 'lat': lat, 'lng': lng}));
+  Future<List<Place>> search(String q, {double? lat, double? lng}) async => _places(await _get('search', {'q': q, 'lat': lat, 'lng': lng}));
 
   /// Bổ sung tọa độ cho gợi ý autocomplete.
   Future<Place> resolve(Place p) async {
@@ -122,10 +122,17 @@ class NavApi {
     for (final r in ((await _get('road/regions') as Map)['items'] as List)) RoadRegion.fromJson(Map<String, dynamic>.from(r as Map)),
   ];
 
-  Future<RoadRegion> createRegion(String name, {required double south, required double west, required double north, required double east}) async =>
-      RoadRegion.fromJson(Map<String, dynamic>.from(
-        await post('road/regions', {'name': name, 'south': south, 'west': west, 'north': north, 'east': east}) as Map,
-      ));
+  Future<RoadRegion> createRegion(
+    String name, {
+    required double south,
+    required double west,
+    required double north,
+    required double east,
+  }) async => RoadRegion.fromJson(
+    Map<String, dynamic>.from(
+      await post('road/regions', {'name': name, 'south': south, 'west': west, 'north': north, 'east': east}) as Map,
+    ),
+  );
 
   Future<RoadRegion> refreshRegion(int id) async =>
       RoadRegion.fromJson(Map<String, dynamic>.from(await post('road/regions/$id/refresh', const {}) as Map));
@@ -136,13 +143,23 @@ class NavApi {
   Future<Map<String, dynamic>> regionTiles(int id, int offset) async =>
       Map<String, dynamic>.from(await _get('road/regions/$id/tiles', {'offset': offset}, const Duration(seconds: 60)) as Map);
 
+  /// Thống kê dữ liệu đường máy chủ đã lưu trong vùng.
+  Future<Map<String, dynamic>> regionStats(int id) async =>
+      Map<String, dynamic>.from(await _get('road/regions/$id/stats', null, const Duration(seconds: 120)) as Map);
+
+  /// Biển báo trong khung bản đồ, từ dữ liệu đường máy chủ đã lưu (lấy từ OpenStreetMap).
+  Future<RoadMapData> roadMap({required double south, required double west, required double north, required double east}) async =>
+      RoadMapData.fromJson(
+        Map<String, dynamic>.from(
+          await _get('road/map', {'south': south, 'west': west, 'north': north, 'east': east}, const Duration(seconds: 20)) as Map,
+        ),
+      );
+
   /// Gửi thay đổi yêu thích + ghi chú, nhận thay đổi từ máy chủ (cần đăng nhập).
-  Future<Map<String, dynamic>> sync(Map<String, Object?> body) async =>
-      Map<String, dynamic>.from(await post('sync', body) as Map);
+  Future<Map<String, dynamic>> sync(Map<String, Object?> body) async => Map<String, dynamic>.from(await post('sync', body) as Map);
 
   /// Tình trạng dịch vụ máy chủ (lượt dùng / quota khóa Vietmap, AI, dữ liệu đường) cho màn Cài đặt.
-  Future<Map<String, dynamic>> status() async =>
-      Map<String, dynamic>.from(await _get('status', null, const Duration(seconds: 10)) as Map);
+  Future<Map<String, dynamic>> status() async => Map<String, dynamic>.from(await _get('status', null, const Duration(seconds: 10)) as Map);
 
   Future<bool> aiOnline() async {
     try {
@@ -157,7 +174,11 @@ class NavApi {
   Future<ChatMessage> chat(List<ChatMessage> history, {double? lat, double? lng}) async {
     final body = await post(
       'ai/chat',
-      {'messages': [for (final m in history) m.toJson()], 'lat': lat, 'lng': lng},
+      {
+        'messages': [for (final m in history) m.toJson()],
+        'lat': lat,
+        'lng': lng,
+      },
       // Model chạy trên máy chủ riêng: lần đầu nạp model có thể mất cả phút.
       timeout: const Duration(seconds: 150),
     );

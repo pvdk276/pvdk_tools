@@ -45,14 +45,7 @@ double _d(dynamic v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
 int? _i(dynamic v) => v is num ? v.round() : int.tryParse('$v');
 
 class Place {
-  const Place({
-    required this.id,
-    required this.name,
-    required this.address,
-    this.lat,
-    this.lng,
-    this.distanceM,
-  });
+  const Place({required this.id, required this.name, required this.address, this.lat, this.lng, this.distanceM});
 
   factory Place.fromJson(Map<String, dynamic> j) => Place(
     id: '${j['id'] ?? ''}',
@@ -96,15 +89,7 @@ class ChatMessage {
 
 /// Thông tin đoạn đường đang đi (OpenStreetMap). null = chưa có dữ liệu — KHÔNG có nghĩa là không có biển.
 class RoadInfo {
-  const RoadInfo({
-    this.street,
-    this.ref,
-    this.maxSpeed,
-    this.minSpeed,
-    this.stopping,
-    this.signs = const [],
-    this.source = 'none',
-  });
+  const RoadInfo({this.street, this.ref, this.maxSpeed, this.minSpeed, this.stopping, this.signs = const [], this.source = 'none'});
 
   factory RoadInfo.fromJson(Map<String, dynamic> j) => RoadInfo(
     street: j['street'] as String?,
@@ -203,4 +188,71 @@ class RoadRegion {
 
   bool get done => status == 'done';
   double get progress => tilesTotal == 0 ? 0 : tilesDone / tilesTotal;
+}
+
+/// Một điểm biển báo trên bản đồ: biển của một đoạn đường (đặt ở giữa đoạn), lấy từ dữ liệu OSM máy chủ đã lưu.
+class RoadMapMarker {
+  const RoadMapMarker({
+    required this.lat,
+    required this.lng,
+    this.bearing,
+    this.street,
+    this.highway,
+    this.maxSpeed,
+    this.minSpeed,
+    this.stopping,
+    this.signs = const [],
+  });
+
+  factory RoadMapMarker.fromJson(Map<String, dynamic> j) => RoadMapMarker(
+    lat: (j['lat'] as num).toDouble(),
+    lng: (j['lng'] as num).toDouble(),
+    bearing: (j['bearing'] as num?)?.toDouble(),
+    street: j['street'] as String?,
+    highway: j['highway'] as String?,
+    maxSpeed: (j['max_speed'] as num?)?.toInt(),
+    minSpeed: (j['min_speed'] as num?)?.toInt(),
+    stopping: j['stopping'] as String?,
+    signs: [for (final s in (j['signs'] as List? ?? const [])) RoadSign.fromJson(Map<String, dynamic>.from(s as Map))],
+  );
+
+  final double lat;
+  final double lng;
+
+  /// Hướng đi (độ) khi biển chỉ áp một chiều; null = cả hai chiều.
+  final double? bearing;
+  final String? street;
+  final String? highway;
+  final int? maxSpeed;
+  final int? minSpeed;
+  final String? stopping;
+  final List<RoadSign> signs;
+}
+
+/// Biển báo + camera trong một khung bản đồ.
+class RoadMapData {
+  const RoadMapData({
+    required this.markers,
+    required this.cameras,
+    required this.tilesTotal,
+    required this.tilesSaved,
+    this.truncated = false,
+  });
+
+  factory RoadMapData.fromJson(Map<String, dynamic> j) => RoadMapData(
+    markers: [for (final m in (j['markers'] as List? ?? const [])) RoadMapMarker.fromJson(Map<String, dynamic>.from(m as Map))],
+    cameras: [
+      for (final c in (j['cameras'] as List? ?? const []))
+        (lat: ((c as Map)['lat'] as num).toDouble(), lng: (c['lng'] as num).toDouble(), maxSpeed: (c['max_speed'] as num?)?.toInt()),
+    ],
+    tilesTotal: (j['tiles_total'] as num?)?.toInt() ?? 0,
+    tilesSaved: (j['tiles_saved'] as num?)?.toInt() ?? 0,
+    truncated: j['truncated'] == true,
+  );
+
+  final List<RoadMapMarker> markers;
+  final List<({double lat, double lng, int? maxSpeed})> cameras;
+  final int tilesTotal;
+  final int tilesSaved;
+  final bool truncated;
 }

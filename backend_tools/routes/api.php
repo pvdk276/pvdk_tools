@@ -51,6 +51,8 @@ Route::prefix('navigation')->middleware('app:navigation')->group(function () {
     Route::get('road', [NavigationController::class, 'road'])->middleware('throttle:120,1,nav-road');
     // Tải trước dữ liệu đường cả ô ~2 km (khoảng 1 lần / 1–2 km khi lái).
     Route::get('road/area', [NavigationController::class, 'roadArea'])->middleware('throttle:30,1,nav-area');
+    // Biển báo đã lưu trong khung bản đồ (vẽ lên bản đồ khi sửa biển).
+    Route::get('road/map', [NavigationController::class, 'roadMap'])->middleware('throttle:60,1,nav-map');
     Route::post('sync', [NavigationController::class, 'sync'])->middleware(['auth:sanctum', 'throttle:30,1,nav-sync']);
     // Vùng bản đồ chọn lưu: máy chủ tải sẵn dữ liệu đường (nav:road-regions), app tải về máy để dùng khi mất mạng.
     Route::middleware(['auth:sanctum', 'throttle:60,1,nav-region'])->group(function () {
@@ -59,6 +61,7 @@ Route::prefix('navigation')->middleware('app:navigation')->group(function () {
         Route::post('road/regions/{id}/refresh', [NavigationController::class, 'refreshRegion'])->whereNumber('id');
         Route::delete('road/regions/{id}', [NavigationController::class, 'destroyRegion'])->whereNumber('id');
         Route::get('road/regions/{id}/tiles', [NavigationController::class, 'regionTiles'])->whereNumber('id');
+        Route::get('road/regions/{id}/stats', [NavigationController::class, 'regionStats'])->whereNumber('id');
     });
     Route::post('ai/chat', [NavigationController::class, 'chat'])->middleware('throttle:20,1,nav-ai');
 });

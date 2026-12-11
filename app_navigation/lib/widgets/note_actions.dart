@@ -12,6 +12,7 @@ Future<void> deleteNote(BuildContext context, RoadNote n) async {
       SnackBar(
         content: Text('Đã xóa ghi chú "${n.text}"', maxLines: 1, overflow: TextOverflow.ellipsis),
         duration: const Duration(seconds: 4),
+        persist: false,
         action: SnackBarAction(label: 'Hoàn tác', onPressed: () => Notes.instance.restore(n)),
       ),
     );

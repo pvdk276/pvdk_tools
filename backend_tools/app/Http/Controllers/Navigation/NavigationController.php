@@ -8,6 +8,7 @@ use App\Models\Navigation\NavRoadTile;
 use App\Services\Navigation\NavigationAiService;
 use App\Services\Navigation\NavigationSyncService;
 use App\Services\Navigation\RoadInfoService;
+use App\Services\Navigation\RoadMapService;
 use App\Services\Navigation\RoadRegionService;
 use App\Services\Navigation\VietmapService;
 use App\Services\OllamaClient;
@@ -159,6 +160,32 @@ class NavigationController extends Controller
             'total' => $total,
             'next' => $offset + $tiles->count() < $total ? $offset + $tiles->count() : null,
         ];
+    }
+
+    /** Thống kê dữ liệu đường máy chủ đã lưu trong vùng (đường, biển, tốc độ, camera…). */
+    public function regionStats(Request $request, int $id, RoadMapService $map)
+    {
+        $region = $this->region($request, $id);
+        set_time_limit(120);
+        $key = 'nav:region-stats:'.$region->id.':'.$region->updated_at?->timestamp.':'.$region->tiles_done;
+
+        return ['region' => $region->toApi(), ...Cache::remember($key, now()->addHour(), fn () => $map->stats(RoadRegionService::range($region)))];
+    }
+
+    /** Biển báo trong khung bản đồ, từ dữ liệu đường đã lưu (không gọi OpenStreetMap). */
+    public function roadMap(Request $request, RoadMapService $map)
+    {
+        $data = $request->validate([
+            'south' => 'required|numeric|between:-90,90',
+            'west' => 'required|numeric|between:-180,180',
+            'north' => 'required|numeric|between:-90,90|gt:south',
+            'east' => 'required|numeric|between:-180,180|gt:west',
+        ]);
+        if ($data['north'] - $data['south'] > RoadMapService::MAX_SPAN || $data['east'] - $data['west'] > RoadMapService::MAX_SPAN) {
+            return response()->json(['message' => 'Khung bản đồ quá lớn — hãy phóng to.'], 422);
+        }
+
+        return $map->markers((float) $data['south'], (float) $data['west'], (float) $data['north'], (float) $data['east']);
     }
 
     private function region(Request $request, int $id): NavRoadRegion

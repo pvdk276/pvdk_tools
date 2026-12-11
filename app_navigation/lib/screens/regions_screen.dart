@@ -12,7 +12,9 @@ import '../core/location.dart';
 import '../core/models.dart';
 import '../core/road_area.dart';
 import '../widgets/common.dart';
+import '../widgets/sign_map_layer.dart';
 import 'login_screen.dart';
+import 'region_stats_screen.dart';
 
 /// Vùng bản đồ đã chọn lưu: máy chủ tải sẵn dữ liệu đường (biển báo, tốc độ, camera) cho cả vùng để vẫn có
 /// thông tin khi OpenStreetMap lỗi; app tải về máy để dùng khi mất mạng.
@@ -60,7 +62,10 @@ class _RegionsScreenState extends State<RegionsScreen> {
   }
 
   Future<void> _add() async {
-    final region = await Navigator.push<RoadRegion>(context, MaterialPageRoute(builder: (_) => RegionPickScreen(existing: _items ?? const [])));
+    final region = await Navigator.push<RoadRegion>(
+      context,
+      MaterialPageRoute(builder: (_) => RegionPickScreen(existing: _items ?? const [])),
+    );
     if (region != null) _load();
   }
 
@@ -95,7 +100,10 @@ class _RegionsScreenState extends State<RegionsScreen> {
         content: const Text('Dữ liệu đường đã tải về máy vẫn giữ (xóa trong Cài đặt → Xóa dữ liệu đã tải).'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Xóa', style: TextStyle(color: Color(0xFFFF3B30)))),
+          TextButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Xóa', style: TextStyle(color: Color(0xFFFF3B30))),
+          ),
         ],
       ),
     );
@@ -107,6 +115,8 @@ class _RegionsScreenState extends State<RegionsScreen> {
       _snack('$e');
     }
   }
+
+  void _stats(RoadRegion r) => Navigator.push(context, MaterialPageRoute(builder: (_) => RegionStatsScreen(region: r)));
 
   void _snack(String m) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
@@ -125,7 +135,10 @@ class _RegionsScreenState extends State<RegionsScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const MessageView(icon: Icons.lock_outline_rounded, message: 'Vùng bản đồ được lưu theo tài khoản trên máy chủ — hãy đăng nhập.'),
+                  const MessageView(
+                    icon: Icons.lock_outline_rounded,
+                    message: 'Vùng bản đồ được lưu theo tài khoản trên máy chủ — hãy đăng nhập.',
+                  ),
                   FilledButton(
                     onPressed: () async {
                       await Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen(canSkip: false)));
@@ -140,7 +153,9 @@ class _RegionsScreenState extends State<RegionsScreen> {
               ),
             )
           : _error != null && _items == null
-          ? Center(child: MessageView(icon: Icons.cloud_off_rounded, message: _error!, onRetry: _load))
+          ? Center(
+              child: MessageView(icon: Icons.cloud_off_rounded, message: _error!, onRetry: _load),
+            )
           : _items == null
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
@@ -179,8 +194,14 @@ class _RegionsScreenState extends State<RegionsScreen> {
       leading: Container(
         width: 40,
         height: 40,
-        decoration: BoxDecoration(color: (r.done ? const Color(0xFF34C759) : const Color(0xFF007AFF)).withValues(alpha: .15), borderRadius: BorderRadius.circular(10)),
-        child: Icon(r.done ? Icons.check_circle_rounded : Icons.cloud_download_rounded, color: r.done ? const Color(0xFF34C759) : const Color(0xFF007AFF)),
+        decoration: BoxDecoration(
+          color: (r.done ? const Color(0xFF34C759) : const Color(0xFF007AFF)).withValues(alpha: .15),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(
+          r.done ? Icons.check_circle_rounded : Icons.cloud_download_rounded,
+          color: r.done ? const Color(0xFF34C759) : const Color(0xFF007AFF),
+        ),
       ),
       title: Text(r.name, style: const TextStyle(fontWeight: FontWeight.w600)),
       subtitle: Column(
@@ -201,6 +222,7 @@ class _RegionsScreenState extends State<RegionsScreen> {
       trailing: PopupMenuButton<String>(
         enabled: dl == null,
         onSelected: (v) => switch (v) {
+          'stats' => _stats(r),
           'download' => _download(r),
           'refresh' => _refresh(r),
           'map' => launchUrl(
@@ -210,16 +232,33 @@ class _RegionsScreenState extends State<RegionsScreen> {
           _ => _delete(r),
         },
         itemBuilder: (_) => [
-          PopupMenuItem(value: 'download', enabled: r.tilesDone > 0, child: const ListTile(leading: Icon(Icons.download_rounded), title: Text('Tải về máy'))),
-          const PopupMenuItem(value: 'refresh', child: ListTile(leading: Icon(Icons.refresh_rounded), title: Text('Cập nhật lại từ OSM'))),
-          const PopupMenuItem(value: 'map', child: ListTile(leading: Icon(Icons.map_rounded), title: Text('Xem trên bản đồ'))),
+          const PopupMenuItem(
+            value: 'stats',
+            child: ListTile(leading: Icon(Icons.bar_chart_rounded), title: Text('Thống kê dữ liệu')),
+          ),
+          PopupMenuItem(
+            value: 'download',
+            enabled: r.tilesDone > 0,
+            child: const ListTile(leading: Icon(Icons.download_rounded), title: Text('Tải về máy')),
+          ),
+          const PopupMenuItem(
+            value: 'refresh',
+            child: ListTile(leading: Icon(Icons.refresh_rounded), title: Text('Cập nhật lại từ OSM')),
+          ),
+          const PopupMenuItem(
+            value: 'map',
+            child: ListTile(leading: Icon(Icons.map_rounded), title: Text('Xem trên bản đồ')),
+          ),
           const PopupMenuItem(
             value: 'delete',
-            child: ListTile(leading: Icon(Icons.delete_outline_rounded, color: Color(0xFFFF3B30)), title: Text('Xóa vùng')),
+            child: ListTile(
+              leading: Icon(Icons.delete_outline_rounded, color: Color(0xFFFF3B30)),
+              title: Text('Xóa vùng'),
+            ),
           ),
         ],
       ),
-      onTap: dl == null && r.tilesDone > 0 ? () => _download(r) : null,
+      onTap: () => _stats(r),
     );
   }
 
@@ -307,7 +346,13 @@ class _RegionPickScreenState extends State<RegionPickScreen> {
     setState(() => _saving = true);
     try {
       double r(double v) => (v * 100000).roundToDouble() / 100000;
-      final region = await NavApi.instance.createRegion(name.trim(), south: r(b.south), west: r(b.west), north: r(b.north), east: r(b.east));
+      final region = await NavApi.instance.createRegion(
+        name.trim(),
+        south: r(b.south),
+        west: r(b.west),
+        north: r(b.north),
+        east: r(b.east),
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã lưu vùng. Máy chủ đang tải dữ liệu đường…')));
         Navigator.pop(context, region);
@@ -347,12 +392,20 @@ class _RegionPickScreenState extends State<RegionPickScreen> {
                         onPositionChanged: (camera, _) => _update(camera),
                       ),
                       children: [
-                        TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'vn.pvdk.navigation'),
+                        TileLayer(
+                          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                          userAgentPackageName: 'vn.pvdk.navigation',
+                        ),
                         PolygonLayer(
                           polygons: [
                             for (final r in widget.existing)
                               Polygon(
-                                points: [LatLng(r.south, r.west), LatLng(r.south, r.east), LatLng(r.north, r.east), LatLng(r.north, r.west)],
+                                points: [
+                                  LatLng(r.south, r.west),
+                                  LatLng(r.south, r.east),
+                                  LatLng(r.north, r.east),
+                                  LatLng(r.north, r.west),
+                                ],
                                 color: const Color(0xFF34C759).withValues(alpha: .18),
                                 borderColor: const Color(0xFF34C759),
                                 borderStrokeWidth: 1.5,
@@ -360,6 +413,7 @@ class _RegionPickScreenState extends State<RegionPickScreen> {
                               ),
                           ],
                         ),
+                        const SignMapLayer(statusTop: _inset + 8),
                         SimpleAttributionLayer.singleLink(text: '© OpenStreetMap contributors'),
                       ],
                     ),

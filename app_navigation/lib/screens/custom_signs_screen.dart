@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -10,6 +12,7 @@ import '../core/models.dart';
 import '../core/road_tracker.dart';
 import '../core/sync.dart';
 import '../widgets/common.dart';
+import '../widgets/sign_map_layer.dart';
 import '../widgets/traffic_sign.dart';
 
 /// Hình biển cho một loại biển + giá trị (dùng giá trị mẫu khi chưa nhập).
@@ -21,10 +24,14 @@ Widget signPreview(String code, String? value, {double size = 40}) {
     'no_stopping' || 'no_parking' || 'allowed' => TrafficSign.stopping(code, size: size),
     _ =>
       TrafficSign.fromRoadSign(
-        RoadSign(code: code, value: t.kind == 'measure' ? '${value ?? (t.unit == 't' ? '10' : '3,5')} ${t.unit}' : null, label: t.label),
-        size: size,
-      ) ??
-      Icon(Icons.signpost_rounded, size: size),
+            RoadSign(
+              code: code,
+              value: t.kind == 'measure' ? '${value ?? (t.unit == 't' ? '10' : '3,5')} ${t.unit}' : null,
+              label: t.label,
+            ),
+            size: size,
+          ) ??
+          Icon(Icons.signpost_rounded, size: size),
   };
 }
 
@@ -37,7 +44,16 @@ class CustomSignsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Sửa biển báo')),
+      appBar: AppBar(
+        title: const Text('Sửa biển báo'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SignsMapScreen())),
+            icon: const Icon(Icons.map_rounded),
+            label: const Text('Bản đồ'),
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => editCustomSign(context),
         icon: const Icon(Icons.add_rounded),
@@ -79,7 +95,10 @@ class CustomSignsScreen extends StatelessWidget {
                           onDismissed: (_) => _deleted(context, s),
                           child: ListTile(
                             leading: _SignIcon(sign: s),
-                            title: Text(s.hides ? 'Ẩn: ${signType(s.code).label}' : s.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+                            title: Text(
+                              s.hides ? 'Ẩn: ${signType(s.code).label}' : s.label,
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
                             subtitle: Text(_describe(s, pos)),
                             trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: () => editCustomSign(context, existing: s),
@@ -109,6 +128,8 @@ class CustomSignsScreen extends StatelessWidget {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Đã xóa "${s.label}"'),
+        duration: const Duration(seconds: 4),
+        persist: false,
         action: SnackBarAction(label: 'Hoàn tác', onPressed: () => CustomSigns.instance.upsert(s.copyWith())),
       ),
     );
@@ -134,9 +155,9 @@ class _SignIcon extends StatelessWidget {
   );
 }
 
-/// Mở bảng thêm / sửa biển. Không có [existing]: biển mới tại vị trí xe hiện tại.
-Future<void> editCustomSign(BuildContext context, {CustomSign? existing}) async {
-  var sign = existing;
+/// Mở bảng thêm / sửa biển. Không có [existing]: biển mới — theo [draft] (vd chọn từ bản đồ) hoặc tại vị trí xe.
+Future<void> editCustomSign(BuildContext context, {CustomSign? existing, CustomSign? draft}) async {
+  var sign = existing ?? draft;
   if (sign == null) {
     final tracker = RoadTracker.instance;
     Position? p = tracker.position ?? LocationService.last;
@@ -144,7 +165,9 @@ Future<void> editCustomSign(BuildContext context, {CustomSign? existing}) async 
       p ??= await LocationService.current();
     } catch (_) {}
     if (p == null) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Chưa lấy được vị trí — hãy chọn trên bản đồ.')));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Chưa lấy được vị trí — hãy chọn trên bản đồ.')));
+      }
     }
     sign = CustomSign(
       id: newUid(),
@@ -230,22 +253,27 @@ class _SignEditorState extends State<_SignEditor> {
   }
 
   Future<void> _pickOnMap() async {
-    final picked = await Navigator.push<LatLng>(context, MaterialPageRoute(builder: (_) => _PointPickScreen(start: LatLng(_s.lat, _s.lng))));
+    final picked = await Navigator.push<LatLng>(
+      context,
+      MaterialPageRoute(builder: (_) => _PointPickScreen(start: LatLng(_s.lat, _s.lng))),
+    );
     if (picked == null) return;
     // Vị trí chọn tay: không biết chiều đi → áp cả hai chiều.
-    _set(CustomSign(
-      id: _s.id,
-      code: _s.code,
-      value: _s.value,
-      action: _s.action,
-      lat: picked.latitude,
-      lng: picked.longitude,
-      street: _s.street,
-      scope: _s.scope,
-      radius: _s.radius,
-      createdAt: _s.createdAt,
-      updatedAt: _s.updatedAt,
-    ));
+    _set(
+      CustomSign(
+        id: _s.id,
+        code: _s.code,
+        value: _s.value,
+        action: _s.action,
+        lat: picked.latitude,
+        lng: picked.longitude,
+        street: _s.street,
+        scope: _s.scope,
+        radius: _s.radius,
+        createdAt: _s.createdAt,
+        updatedAt: _s.updatedAt,
+      ),
+    );
   }
 
   @override
@@ -268,7 +296,10 @@ class _SignEditorState extends State<_SignEditor> {
             onSelectionChanged: (v) => _set(_s.copyWith(action: v.first)),
           ),
           const SizedBox(height: 16),
-          Text(_s.hides ? 'Biển cần ẩn ở đoạn này' : 'Loại biển', style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+          Text(
+            _s.hides ? 'Biển cần ẩn ở đoạn này' : 'Loại biển',
+            style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -320,7 +351,10 @@ class _SignEditorState extends State<_SignEditor> {
             ),
           ],
           const SizedBox(height: 18),
-          Text('Áp dụng', style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+          Text(
+            'Áp dụng',
+            style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 8),
           SegmentedButton<String>(
             segments: const [
@@ -346,14 +380,19 @@ class _SignEditorState extends State<_SignEditor> {
               trailing: DropdownButton<int>(
                 value: CustomSigns.radiusOptions.contains(_s.radius) ? _s.radius : 300,
                 underline: const SizedBox(),
-                items: [for (final r in CustomSigns.radiusOptions) DropdownMenuItem(value: r, child: Text(r >= 1000 ? '${r ~/ 1000} km' : '$r m'))],
+                items: [
+                  for (final r in CustomSigns.radiusOptions)
+                    DropdownMenuItem(value: r, child: Text(r >= 1000 ? '${r ~/ 1000} km' : '$r m')),
+                ],
                 onChanged: (v) => v == null ? null : _set(_s.copyWith(radius: v)),
               ),
             ),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               title: const Text('Chỉ chiều đang đi'),
-              subtitle: Text(_heading == null ? 'Không rõ chiều đi (xe đứng yên / chọn trên bản đồ): áp cả hai chiều' : 'Tắt để áp cả hai chiều'),
+              subtitle: Text(
+                _heading == null ? 'Không rõ chiều đi (xe đứng yên / chọn trên bản đồ): áp cả hai chiều' : 'Tắt để áp cả hai chiều',
+              ),
               value: _s.heading != null,
               onChanged: _heading == null ? null : (v) => _set(v ? _s.copyWith(heading: _heading) : _s.copyWith(clearHeading: true)),
             ),
@@ -372,7 +411,11 @@ class _SignEditorState extends State<_SignEditor> {
             subtitle: const Text('Vị trí đặt biển'),
             trailing: TextButton(onPressed: _pickOnMap, child: const Text('Chọn trên bản đồ')),
           ),
-          if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_error!, style: const TextStyle(color: Color(0xFFFF3B30)))),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(_error!, style: const TextStyle(color: Color(0xFFFF3B30))),
+            ),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -435,10 +478,16 @@ class _PointPickScreenState extends State<_PointPickScreen> {
           ),
           children: [
             TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'vn.pvdk.navigation'),
+            const SignMapLayer(),
             SimpleAttributionLayer.singleLink(text: '© OpenStreetMap contributors'),
           ],
         ),
-        const IgnorePointer(child: Padding(padding: EdgeInsets.only(bottom: 40), child: Icon(Icons.location_on_rounded, size: 48, color: Color(0xFFFF3B30)))),
+        const IgnorePointer(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: 40),
+            child: Icon(Icons.location_on_rounded, size: 48, color: Color(0xFFFF3B30)),
+          ),
+        ),
       ],
     ),
     bottomNavigationBar: SafeArea(
@@ -449,6 +498,206 @@ class _PointPickScreenState extends State<_PointPickScreen> {
           icon: const Icon(Icons.check_rounded),
           label: const Text('Đặt biển ở đây'),
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Bản đồ biển báo: xem biển OSM máy chủ đã lưu + biển của bạn. Chạm biển OSM để sửa / ẩn, chạm biển của bạn để
+/// sửa, nhấn giữ bản đồ để thêm biển tại điểm đó.
+class SignsMapScreen extends StatefulWidget {
+  const SignsMapScreen({super.key});
+
+  @override
+  State<SignsMapScreen> createState() => _SignsMapScreenState();
+}
+
+class _SignsMapScreenState extends State<SignsMapScreen> {
+  final _map = MapController();
+
+  static LatLng? get _here {
+    final p = RoadTracker.instance.position ?? LocationService.last;
+    return p == null ? null : LatLng(p.latitude, p.longitude);
+  }
+
+  LatLng get _start => _here ?? const LatLng(21.0285, 105.8542);
+
+  Future<void> _recenter() async {
+    var at = _here;
+    if (at == null) {
+      try {
+        final p = await LocationService.current();
+        at = LatLng(p.latitude, p.longitude);
+      } catch (_) {}
+    }
+    if (at != null && mounted) _map.move(at, math.max(_map.camera.zoom, 16));
+  }
+
+  CustomSign _draft(LatLng at, {String code = 'max_speed', String? value, String action = 'set', double? heading, String? street}) =>
+      CustomSign(
+        id: newUid(),
+        code: code,
+        value: value,
+        action: action,
+        lat: at.latitude,
+        lng: at.longitude,
+        heading: heading,
+        street: street,
+        createdAt: DateTime.now(),
+        updatedAt: syncNow(),
+      );
+
+  /// Giá trị biển OSM ("10 t", "4,5 m") → số nhập trong bảng sửa.
+  static String? _number(String? v) => v == null ? null : RegExp(r'[0-9]+([.,][0-9]+)?').firstMatch(v)?.group(0);
+
+  Future<void> _osmTap(RoadMapMarker m) async {
+    final at = LatLng(m.lat, m.lng);
+    final items = <({Widget icon, String label, String code, String? value})>[
+      if (m.maxSpeed != null)
+        (
+          icon: TrafficSign.maxSpeed(m.maxSpeed!, size: 34),
+          label: 'Tốc độ tối đa ${m.maxSpeed} km/h',
+          code: 'max_speed',
+          value: '${m.maxSpeed}',
+        ),
+      if (m.minSpeed != null)
+        (
+          icon: TrafficSign.minSpeed(m.minSpeed!, size: 34),
+          label: 'Tốc độ tối thiểu ${m.minSpeed} km/h',
+          code: 'min_speed',
+          value: '${m.minSpeed}',
+        ),
+      if (m.stopping != null)
+        (icon: TrafficSign.stopping(m.stopping!, size: 34), label: signType(m.stopping!).label, code: m.stopping!, value: null),
+      for (final s in m.signs)
+        (
+          icon: TrafficSign.fromRoadSign(s, size: 34) ?? const Icon(Icons.signpost_rounded),
+          label: s.label,
+          code: s.code,
+          value: _number(s.value),
+        ),
+    ];
+    final picked = await showModalBottomSheet<(String, String, String?)>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: [
+            Text(m.street ?? 'Đoạn đường', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            Text(
+              'Dữ liệu OpenStreetMap máy chủ đã lưu · ${m.bearing == null ? 'cả hai chiều' : 'một chiều (theo mũi tên)'}',
+              style: TextStyle(color: Theme.of(ctx).colorScheme.onSurfaceVariant, fontSize: 13),
+            ),
+            const SizedBox(height: 8),
+            for (final i in items)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: SizedBox(width: 40, child: Center(child: i.icon)),
+                title: Text(i.label),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (signTypes.any((t) => t.code == i.code))
+                      IconButton(
+                        tooltip: 'Sửa',
+                        icon: const Icon(Icons.edit_rounded),
+                        onPressed: () => Navigator.pop(ctx, ('set', i.code, i.value)),
+                      ),
+                    IconButton(
+                      tooltip: 'Ẩn biển sai',
+                      icon: const Icon(Icons.block_rounded, color: Color(0xFFFF3B30)),
+                      onPressed: () => Navigator.pop(ctx, ('hide', i.code, null)),
+                    ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 4),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.pop(ctx, ('set', 'max_speed', null)),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Thêm biển khác ở đoạn này'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final (action, code, value) = picked;
+    final known = signTypes.any((t) => t.code == code);
+    await editCustomSign(
+      context,
+      draft: _draft(at, code: known ? code : 'max_speed', value: value, action: action, heading: m.bearing, street: m.street),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Bản đồ biển báo')),
+    floatingActionButton: FloatingActionButton.small(
+      tooltip: 'Về vị trí của tôi',
+      onPressed: _recenter,
+      child: const Icon(Icons.my_location_rounded),
+    ),
+    body: FlutterMap(
+      mapController: _map,
+      options: MapOptions(
+        initialCenter: _start,
+        initialZoom: 16,
+        maxZoom: 19,
+        interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
+        onLongPress: (_, at) => editCustomSign(context, draft: _draft(at)),
+      ),
+      children: [
+        TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'vn.pvdk.navigation'),
+        SignMapLayer(
+          onOsmTap: _osmTap,
+          onCustomTap: (s) => editCustomSign(context, existing: s),
+        ),
+        // Vị trí xe hiện tại (chấm xanh, mũi tên theo hướng đi khi xe chạy).
+        ListenableBuilder(
+          listenable: RoadTracker.instance,
+          builder: (context, _) {
+            final p = RoadTracker.instance.position ?? LocationService.last;
+            if (p == null) return const SizedBox.shrink();
+            final moving = p.speed > 2 && p.heading >= 0;
+            return MarkerLayer(
+              markers: [
+                Marker(
+                  point: LatLng(p.latitude, p.longitude),
+                  width: 30,
+                  height: 30,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF007AFF),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 3),
+                      boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 6)],
+                    ),
+                    child: moving
+                        ? Transform.rotate(
+                            angle: p.heading * math.pi / 180,
+                            child: const Icon(Icons.navigation_rounded, color: Colors.white, size: 16),
+                          )
+                        : null,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        SimpleAttributionLayer.singleLink(text: '© OpenStreetMap contributors'),
+      ],
+    ),
+    bottomNavigationBar: SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+        child: Text(
+          'Chạm biển để sửa / ẩn · nhấn giữ bản đồ để thêm biển · viền xanh = biển của bạn',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13),
         ),
       ),
     ),

@@ -9,6 +9,7 @@ import 'traffic_sign.dart';
 
 export 'traffic_sign.dart';
 import '../core/nav_key.dart';
+import '../screens/custom_signs_screen.dart' show SignsMapScreen;
 
 /// Thanh thông tin đường luôn hiển thị ở đáy màn hình: tên đường, tốc độ hiện tại,
 /// biển tốc độ tối đa / tối thiểu và biển dừng đỗ (chỉ khi có dữ liệu).
@@ -91,15 +92,21 @@ class RoadInfoBar extends StatelessWidget {
             ],
           );
           final speedBox = _SpeedNow(speed: speed, exceeding: t.exceeding, compact: compact);
+          final mapButton = IconButton(
+            tooltip: 'Bản đồ biển báo',
+            visualDensity: compact ? VisualDensity.compact : VisualDensity.standard,
+            icon: Icon(Icons.map_rounded, color: cs.primary),
+            onPressed: () => openMap(),
+          );
           final hPad = compact ? 10.0 : 16.0;
           final gap = compact ? 6.0 : 8.0;
 
           // Phần cố định: lề + ô tốc độ + các biển. Tên đường còn < 110dp thì đưa biển xuống dòng dưới.
-          final fixed = hPad + 12 + (compact ? 42 : 52) + 12 + signs.length * (signSize + gap);
+          final fixed = hPad + 12 + (compact ? 42 : 52) + 12 + signs.length * (signSize + gap) + 44;
           final stacked = signs.isNotEmpty && width - fixed < 110;
 
           return Padding(
-            padding: EdgeInsets.fromLTRB(hPad, compact ? 6 : 10, 12, compact ? 6 : 10),
+            padding: EdgeInsets.fromLTRB(hPad, compact ? 6 : 10, 2, compact ? 6 : 10),
             child: stacked
                 ? Column(
                     mainAxisSize: MainAxisSize.min,
@@ -110,10 +117,14 @@ class RoadInfoBar extends StatelessWidget {
                           speedBox,
                           const SizedBox(width: 10),
                           Expanded(child: text),
+                          mapButton,
                         ],
                       ),
                       const SizedBox(height: 6),
-                      Wrap(spacing: gap, runSpacing: gap, children: signs),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: Wrap(spacing: gap, runSpacing: gap, children: signs),
+                      ),
                     ],
                   )
                 : Row(
@@ -122,6 +133,8 @@ class RoadInfoBar extends StatelessWidget {
                       const SizedBox(width: 12),
                       Expanded(child: text),
                       for (final sign in signs) ...[SizedBox(width: gap), sign],
+                      const SizedBox(width: 2),
+                      mapButton,
                     ],
                   ),
           );
@@ -130,22 +143,104 @@ class RoadInfoBar extends StatelessWidget {
     );
   }
 
-  /// Bảng giải thích biển báo. Thanh này nằm ngoài Navigator nên mặc định dùng context của Navigator gốc.
-  static void explain([BuildContext? from]) {
+  static bool _explaining = false;
+  static bool _mapOpen = false;
+
+  /// Mở Bản đồ biển báo quanh vị trí xe. Bấm nhiều lần chỉ mở một màn.
+  static Future<void> openMap([BuildContext? from]) async {
+    if (_mapOpen) return;
+    final nav = from != null ? Navigator.of(from) : navigatorKey.currentState;
+    if (nav == null) return;
+    _mapOpen = true;
+    try {
+      await nav.push(MaterialPageRoute<void>(builder: (_) => const SignsMapScreen()));
+    } finally {
+      _mapOpen = false;
+    }
+  }
+
+  /// Bảng thông tin đoạn đường đang đi (biển thật, nguồn dữ liệu) + chú giải các loại biển.
+  /// Thanh này nằm ngoài Navigator (lớp nền mờ của bảng không che nó) → chặn mở chồng nhiều bảng khi bấm liên tục.
+  static Future<void> explain([BuildContext? from]) async {
+    if (_explaining) return;
     final context = from ?? navigatorKey.currentContext;
     if (context == null) return;
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (_) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+    _explaining = true;
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (ctx) => ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .8),
+          child: SafeArea(
+            child: ListenableBuilder(listenable: RoadTracker.instance, builder: (ctx, _) => _sheet(ctx, RoadTracker.instance.info)),
+          ),
+        ),
+      );
+    } finally {
+      _explaining = false;
+    }
+  }
+
+  static Widget _sheet(BuildContext context, RoadInfo? info) {
+    final cs = Theme.of(context).colorScheme;
+    final current = <(Widget, String)>[
+      if (info?.maxSpeed case final v?) (TrafficSign.maxSpeed(v), 'Tốc độ tối đa $v km/h'),
+      if (info?.minSpeed case final v?) (TrafficSign.minSpeed(v), 'Tốc độ tối thiểu $v km/h'),
+      if (info?.stopping case final v?)
+        (
+          TrafficSign.stopping(v),
+          switch (v) {
+            'no_stopping' => 'Cấm dừng và đỗ xe',
+            'no_parking' => 'Cấm đỗ xe',
+            _ => 'Được đỗ xe bên phải đường',
+          },
+        ),
+      for (final s in info?.signs ?? const <RoadSign>[])
+        if (TrafficSign.fromRoadSign(s) case final w?) (w, s.label),
+    ];
+    final source = switch (info?.source) {
+      'osm' => 'OpenStreetMap (trực tuyến)',
+      'saved' => 'Dữ liệu đường đã lưu (máy chủ / máy này)',
+      'offline' => 'Dữ liệu tải trước trên máy — đang mất mạng',
+      'unavailable' => 'Không lấy được dữ liệu đường lúc này',
+      'none' => 'Không có đường OpenStreetMap ở gần',
+      _ => 'Đang lấy thông tin…',
+    };
+    Widget row(Widget sign, String text) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          sign,
+          const SizedBox(width: 14),
+          Expanded(child: Text(text)),
+        ],
+      ),
+    );
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      children: [
+        Text(
+          [info?.street ?? 'Đường chưa có tên', if (info?.ref != null && info!.ref != info.street) info.ref].join(' · '),
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 2),
+        Text('Nguồn: $source', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+        const SizedBox(height: 12),
+        if (current.isEmpty)
+          Text(info == null ? 'Chưa có vị trí.' : 'Chưa có dữ liệu biển báo cho đoạn này.', style: TextStyle(color: cs.onSurfaceVariant))
+        else
+          for (final (sign, text) in current) row(sign, text),
+        const SizedBox(height: 8),
+        Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
+            title: const Text('Ý nghĩa các loại biển', style: TextStyle(fontWeight: FontWeight.w600)),
             children: [
-              const Text('Thông tin đoạn đường', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 12),
               for (final (sign, text) in [
                 (TrafficSign.maxSpeed(50), 'Tốc độ tối đa cho phép (P.127)'),
                 (TrafficSign.minSpeed(30), 'Tốc độ tối thiểu (R.306)'),
@@ -155,26 +250,18 @@ class RoadInfoBar extends StatelessWidget {
                 for (final (code, value, text) in _otherSigns)
                   (TrafficSign.fromRoadSign(RoadSign(code: code, value: value, label: text))!, text),
               ])
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Row(
-                    children: [
-                      sign,
-                      const SizedBox(width: 14),
-                      Expanded(child: Text(text)),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 12),
-              const Text(
-                'Dữ liệu lấy từ bản đồ cộng đồng OpenStreetMap, nhiều đoạn đường ở Việt Nam chưa có. '
-                'Biển chỉ hiện khi có dữ liệu; không hiện biển KHÔNG có nghĩa là không có quy định. '
-                'Luôn tuân theo biển báo thực tế trên đường.',
-              ),
+                row(sign, text),
             ],
           ),
         ),
-      ),
+        const SizedBox(height: 8),
+        Text(
+          'Dữ liệu lấy từ bản đồ cộng đồng OpenStreetMap, nhiều đoạn đường ở Việt Nam chưa có. '
+          'Không hiện biển KHÔNG có nghĩa là không có quy định. Luôn tuân theo biển báo thực tế trên đường. '
+          'Biển sai / thiếu: sửa trong Cài đặt → Sửa biển báo.',
+          style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+        ),
+      ],
     );
   }
 }
