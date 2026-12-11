@@ -70,7 +70,9 @@ Tab **Ghi chú** (sau Yêu thích) trên màn hình chính, hoặc nói / gõ v�
 ## Chế độ lái xe
 
 Dùng khi **màn hình xe (Android Auto) chạy Google Maps dẫn đường** và điện thoại gắn trên giá đỡ mở app này:
-- Toàn màn hình, nền tối, tốc độ hiện tại cỡ lớn (đỏ khi vượt tốc độ tối đa), tên đường, biển tốc độ tối đa / tối thiểu, dừng đỗ.
+- Toàn màn hình, nền tối. **Nội dung chính là danh sách địa điểm** của tab đang chọn (dòng cao ≥ 72 dp, tên + khoảng cách to, bấm là mở app bản đồ dẫn đường); khoảng cách tính lại liên tục, danh sách tự làm mới khi xe đi thêm ~1 km (trạm dừng nghỉ ~5 km); mất mạng thì dùng kết quả đã lưu.
+- **Nút tab cỡ lớn**: Yêu thích, Ghi chú, Cây xăng, Bãi đỗ, Nhà hàng, Cửa hàng, Dừng nghỉ + nút *Nói ghi chú* — màn dọc lưới 4×2, màn ngang một hàng. Nhớ tab dùng lần trước.
+- **Nội dung phụ** (bấm để xem giải thích biển): tốc độ hiện tại (đỏ khi vượt tốc độ tối đa), tên đường, các biển — màn dọc là một khối gọn phía trên, màn ngang là cột bên trái.
 - Giữ màn hình sáng, vị trí cập nhật mỗi giây, thông tin đường mỗi 30 m.
 - Bật / tắt bằng tay: nút ô tô trên màn hình chính (hoặc menu ⋮), nút **Thoát** để tắt.
 - Tự bật khi điện thoại kết nối Android Auto, tự đóng khi ngắt (chỉ khi do xe tự mở). Tắt tính năng tự bật trong menu ⋮ → *Tự bật khi kết nối Android Auto*.
