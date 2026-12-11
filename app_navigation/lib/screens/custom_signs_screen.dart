@@ -12,6 +12,8 @@ import '../core/models.dart';
 import '../core/road_tracker.dart';
 import '../core/sync.dart';
 import '../widgets/common.dart';
+import '../widgets/glass.dart';
+import '../widgets/places_map_layer.dart';
 import '../widgets/sign_map_layer.dart';
 import '../widgets/traffic_sign.dart';
 
@@ -513,8 +515,15 @@ class SignsMapScreen extends StatefulWidget {
   State<SignsMapScreen> createState() => _SignsMapScreenState();
 }
 
-class _SignsMapScreenState extends State<SignsMapScreen> {
+class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProviderStateMixin {
   final _map = MapController();
+  final _places = PlacesController();
+  final _status = ValueNotifier<SignLayerStatus?>(null);
+  late final _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 550));
+
+  /// Bám theo xe: bản đồ tự đi theo vị trí; chạm / kéo bản đồ là thôi bám.
+  bool _follow = false;
+  LatLng? _lastFollow;
 
   static LatLng? get _here {
     final p = RoadTracker.instance.position ?? LocationService.last;
@@ -523,15 +532,73 @@ class _SignsMapScreenState extends State<SignsMapScreen> {
 
   LatLng get _start => _here ?? const LatLng(21.0285, 105.8542);
 
-  Future<void> _recenter() async {
+  @override
+  void initState() {
+    super.initState();
+    RoadTracker.instance.addListener(_onPosition);
+  }
+
+  @override
+  void dispose() {
+    RoadTracker.instance.removeListener(_onPosition);
+    _anim.dispose();
+    _places.dispose();
+    _status.dispose();
+    super.dispose();
+  }
+
+  void _onPosition() {
+    final at = _here;
+    if (!_follow || at == null || at == _lastFollow) return;
+    _lastFollow = at;
+    _flyTo(at, _map.camera.zoom, duration: const Duration(milliseconds: 900));
+  }
+
+  /// Bước di chuyển đang chạy (gỡ ra trước khi bắt đầu bước mới, kể cả khi bước cũ bị dừng giữa chừng).
+  VoidCallback? _tick;
+
+  /// Di chuyển bản đồ mượt (nội suy tâm + mức phóng).
+  void _flyTo(LatLng to, double zoom, {Duration duration = const Duration(milliseconds: 550)}) {
+    final from = _map.camera.center, z0 = _map.camera.zoom;
+    final curve = CurvedAnimation(parent: _anim, curve: Curves.easeInOutCubic);
+    _anim.stop();
+    if (_tick != null) _anim.removeListener(_tick!);
+    _tick = () {
+      final t = curve.value;
+      _map.move(
+        LatLng(from.latitude + (to.latitude - from.latitude) * t, from.longitude + (to.longitude - from.longitude) * t),
+        z0 + (zoom - z0) * t,
+      );
+    };
+    _anim
+      ..duration = duration
+      ..addListener(_tick!)
+      ..forward(from: 0);
+  }
+
+  Future<void> _locate() async {
+    HapticFeedback.selectionClick();
     var at = _here;
     if (at == null) {
       try {
         final p = await LocationService.current();
         at = LatLng(p.latitude, p.longitude);
-      } catch (_) {}
+      } catch (_) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Chưa lấy được vị trí.')));
+        return;
+      }
     }
-    if (at != null && mounted) _map.move(at, math.max(_map.camera.zoom, 16));
+    if (!mounted) return;
+    // Bấm lần nữa khi đã ở vị trí: bật / tắt bám theo xe.
+    final centered = const Distance().as(LengthUnit.Meter, _map.camera.center, at) < 30;
+    setState(() => _follow = centered ? !_follow : true);
+    _lastFollow = at;
+    _flyTo(at, math.max(_map.camera.zoom, 16));
+  }
+
+  void _addAtCenter() {
+    HapticFeedback.selectionClick();
+    editCustomSign(context, draft: _draft(_map.camera.center));
   }
 
   CustomSign _draft(LatLng at, {String code = 'max_speed', String? value, String action = 'set', double? heading, String? street}) =>
@@ -634,72 +701,207 @@ class _SignsMapScreenState extends State<SignsMapScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Bản đồ biển báo')),
-    floatingActionButton: FloatingActionButton.small(
-      tooltip: 'Về vị trí của tôi',
-      onPressed: _recenter,
-      child: const Icon(Icons.my_location_rounded),
-    ),
-    body: FlutterMap(
-      mapController: _map,
-      options: MapOptions(
-        initialCenter: _start,
-        initialZoom: 16,
-        maxZoom: 19,
-        interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
-        onLongPress: (_, at) => editCustomSign(context, draft: _draft(at)),
-      ),
-      children: [
-        TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'vn.pvdk.navigation'),
-        SignMapLayer(
-          onOsmTap: _osmTap,
-          onCustomTap: (s) => editCustomSign(context, existing: s),
+  Widget build(BuildContext context) {
+    final pad = MediaQuery.paddingOf(context);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        body: Stack(
+          children: [
+            FlutterMap(
+              mapController: _map,
+              options: MapOptions(
+                initialCenter: _start,
+                initialZoom: 16,
+                minZoom: 5,
+                maxZoom: 19,
+                interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
+                onPositionChanged: (_, gesture) {
+                  if (gesture && _follow) setState(() => _follow = false);
+                  if (gesture) _anim.stop();
+                },
+                onTap: (_, _) => _places.select(null),
+                onLongPress: (_, at) {
+                  HapticFeedback.mediumImpact();
+                  editCustomSign(context, draft: _draft(at));
+                },
+              ),
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'vn.pvdk.navigation',
+                  maxNativeZoom: 19,
+                  // Nạp sẵn một vòng ô quanh khung nhìn + giữ ô cũ: kéo không thấy ô trắng.
+                  panBuffer: 1,
+                  keepBuffer: 4,
+                  tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 160)),
+                ),
+                SignMapLayer(
+                  status: _status,
+                  onOsmTap: _osmTap,
+                  onCustomTap: (s) => editCustomSign(context, existing: s),
+                ),
+                PlacesMapLayer(controller: _places),
+                const _MyLocation(),
+              ],
+            ),
+            // Thanh trên: nút quay lại + trạng thái biển báo, dưới là nhóm địa điểm.
+            Positioned(
+              top: pad.top + 8,
+              left: 12,
+              right: 12,
+              child: Row(
+                children: [
+                  GlassIconButton(
+                    icon: Icons.arrow_back_rounded,
+                    size: 44,
+                    tooltip: 'Quay lại',
+                    onPressed: () => Navigator.maybePop(context),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: _StatusPill(status: _status)),
+                ],
+              ),
+            ),
+            Positioned(
+              top: pad.top + 60,
+              left: 0,
+              right: 0,
+              child: PlaceFilterChips(controller: _places),
+            ),
+            // Nút nổi bên phải + thẻ địa điểm ở đáy.
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: pad.bottom + 12,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  GlassIconButton(icon: Icons.add_rounded, size: 50, tooltip: 'Thêm biển tại tâm bản đồ', onPressed: _addAtCenter),
+                  const SizedBox(height: 10),
+                  GlassIconButton(
+                    icon: _follow ? Icons.navigation_rounded : Icons.my_location_rounded,
+                    size: 50,
+                    tint: _follow ? const Color(0xFF007AFF) : null,
+                    tooltip: _follow ? 'Đang bám theo xe — bấm để thôi' : 'Về vị trí của tôi (bấm lần nữa để bám theo xe)',
+                    onPressed: _locate,
+                  ),
+                  const SizedBox(height: 12),
+                  PlaceCard(controller: _places),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('© OpenStreetMap', style: TextStyle(fontSize: 10.5, color: Color(0xAA3A3A3C))),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-        // Vị trí xe hiện tại (chấm xanh, mũi tên theo hướng đi khi xe chạy).
-        ListenableBuilder(
-          listenable: RoadTracker.instance,
-          builder: (context, _) {
-            final p = RoadTracker.instance.position ?? LocationService.last;
-            if (p == null) return const SizedBox.shrink();
-            final moving = p.speed > 2 && p.heading >= 0;
-            return MarkerLayer(
-              markers: [
-                Marker(
-                  point: LatLng(p.latitude, p.longitude),
-                  width: 30,
-                  height: 30,
-                  child: Container(
+      ),
+    );
+  }
+}
+
+/// Thanh trạng thái kính: tên màn + số biển / camera đang thấy.
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.status});
+
+  final ValueNotifier<SignLayerStatus?> status;
+
+  @override
+  Widget build(BuildContext context) => Glass(
+    borderRadius: BorderRadius.circular(22),
+    padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+    child: SizedBox(
+      height: 32,
+      child: ValueListenableBuilder(
+        valueListenable: status,
+        builder: (context, st, _) => Row(
+          children: [
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: st?.loading ?? true
+                  ? const SizedBox(key: ValueKey('l'), width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Icon(st!.icon, key: ValueKey(st.icon), size: 18, color: const Color(0xFF3A3A3C)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Bản đồ biển báo', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1.1)),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, ?cur]),
+                    child: Text(
+                      st?.text ?? 'Đang tải…',
+                      key: ValueKey(st?.text),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11.5, color: Color(0xFF6C6C70), height: 1.2),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Chấm vị trí hiện tại: quầng mờ + chấm xanh, có mũi tên hướng đi khi xe chạy.
+class _MyLocation extends StatelessWidget {
+  const _MyLocation();
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: RoadTracker.instance,
+    builder: (context, _) {
+      final p = RoadTracker.instance.position ?? LocationService.last;
+      if (p == null) return const SizedBox.shrink();
+      final moving = p.speed > 2 && p.heading >= 0;
+      return MarkerLayer(
+        markers: [
+          Marker(
+            point: LatLng(p.latitude, p.longitude),
+            width: 56,
+            height: 56,
+            child: IgnorePointer(
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFF007AFF).withValues(alpha: .14)),
+                  ),
+                  Container(
+                    width: 24,
+                    height: 24,
                     decoration: BoxDecoration(
                       color: const Color(0xFF007AFF),
                       shape: BoxShape.circle,
                       border: Border.all(color: Colors.white, width: 3),
-                      boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 6)],
+                      boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 6, offset: Offset(0, 2))],
                     ),
                     child: moving
                         ? Transform.rotate(
                             angle: p.heading * math.pi / 180,
-                            child: const Icon(Icons.navigation_rounded, color: Colors.white, size: 16),
+                            child: const Icon(Icons.navigation_rounded, color: Colors.white, size: 13),
                           )
                         : null,
                   ),
-                ),
-              ],
-            );
-          },
-        ),
-        SimpleAttributionLayer.singleLink(text: '© OpenStreetMap contributors'),
-      ],
-    ),
-    bottomNavigationBar: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-        child: Text(
-          'Chạm biển để sửa / ẩn · nhấn giữ bản đồ để thêm biển · viền xanh = biển của bạn',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13),
-        ),
-      ),
-    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    },
   );
 }
