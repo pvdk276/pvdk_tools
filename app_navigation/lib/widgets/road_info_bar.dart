@@ -34,42 +34,64 @@ class RoadInfoBar extends StatelessWidget {
             top: false,
             child: InkWell(
               onTap: _explain,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
-                child: Row(
-                  children: [
-                    _SpeedNow(speed: speed, exceeding: t.exceeding),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            [street, if (info?.ref != null && info!.ref != street) info.ref].join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  // Chia đôi màn hình: cửa sổ hẹp / thấp → biển nhỏ hơn, bỏ dòng ghi chú.
+                  final width = box.maxWidth;
+                  final compact = width < 360 || MediaQuery.sizeOf(context).height < 420;
+                  final signSize = compact ? 36.0 : TrafficSign.defaultSize;
+                  final signs = <Widget>[
+                    if (info?.maxSpeed != null) TrafficSign.maxSpeed(info!.maxSpeed!, size: signSize),
+                    if (info?.minSpeed != null) TrafficSign.minSpeed(info!.minSpeed!, size: signSize),
+                    if (info?.stopping != null) TrafficSign.stopping(info!.stopping!, size: signSize),
+                  ];
+                  final title = Text(
+                    [street, if (info?.ref != null && info!.ref != street) info.ref].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: compact ? 15 : 17, fontWeight: FontWeight.w700),
+                  );
+                  final text = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      title,
+                      if (!compact) ...[
+                        const SizedBox(height: 2),
+                        Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                      ],
+                    ],
+                  );
+                  final speedBox = _SpeedNow(speed: speed, exceeding: t.exceeding, compact: compact);
+                  final hPad = compact ? 10.0 : 16.0;
+                  final gap = compact ? 6.0 : 8.0;
+
+                  // Phần cố định: lề + ô tốc độ + các biển. Tên đường còn < 110dp thì đưa biển xuống dòng dưới.
+                  final fixed = hPad + 12 + (compact ? 42 : 52) + 12 + signs.length * (signSize + gap);
+                  final stacked = signs.isNotEmpty && width - fixed < 110;
+
+                  return Padding(
+                    padding: EdgeInsets.fromLTRB(hPad, compact ? 6 : 10, 12, compact ? 6 : 10),
+                    child: stacked
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(children: [speedBox, const SizedBox(width: 10), Expanded(child: text)]),
+                              const SizedBox(height: 6),
+                              Wrap(spacing: gap, runSpacing: gap, children: signs),
+                            ],
+                          )
+                        : Row(
+                            children: [
+                              speedBox,
+                              const SizedBox(width: 12),
+                              Expanded(child: text),
+                              for (final sign in signs) ...[SizedBox(width: gap), sign],
+                            ],
                           ),
-                          const SizedBox(height: 2),
-                          Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-                        ],
-                      ),
-                    ),
-                    if (info?.maxSpeed != null) ...[
-                      const SizedBox(width: 8),
-                      TrafficSign.maxSpeed(info!.maxSpeed!),
-                    ],
-                    if (info?.minSpeed != null) ...[
-                      const SizedBox(width: 8),
-                      TrafficSign.minSpeed(info!.minSpeed!),
-                    ],
-                    if (info?.stopping != null) ...[
-                      const SizedBox(width: 8),
-                      TrafficSign.stopping(info!.stopping!),
-                    ],
-                  ],
-                ),
+                  );
+                },
               ),
             ),
           ),
@@ -119,23 +141,24 @@ class RoadInfoBar extends StatelessWidget {
 }
 
 class _SpeedNow extends StatelessWidget {
-  const _SpeedNow({required this.speed, required this.exceeding});
+  const _SpeedNow({required this.speed, required this.exceeding, this.compact = false});
 
   final double? speed;
   final bool exceeding;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final color = exceeding ? const Color(0xFFFF3B30) : cs.onSurface;
     return SizedBox(
-      width: 52,
+      width: compact ? 42 : 52,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             speed == null ? '–' : speed!.round().toString(),
-            style: TextStyle(fontSize: 24, height: 1.1, fontWeight: FontWeight.w800, color: color, fontFeatures: const [FontFeature.tabularFigures()]),
+            style: TextStyle(fontSize: compact ? 20 : 24, height: 1.1, fontWeight: FontWeight.w800, color: color, fontFeatures: const [FontFeature.tabularFigures()]),
           ),
           Text('km/h', style: TextStyle(fontSize: 11, color: exceeding ? color : cs.onSurfaceVariant)),
         ],
@@ -146,29 +169,33 @@ class _SpeedNow extends StatelessWidget {
 
 /// Biển báo giao thông Việt Nam vẽ bằng CustomPainter (không cần ảnh).
 class TrafficSign extends StatelessWidget {
-  const TrafficSign._(this._kind, {this.value, required this.label});
+  const TrafficSign._(this._kind, {this.value, required this.label, this.size = defaultSize});
 
-  factory TrafficSign.maxSpeed(int v) => TrafficSign._(_Kind.maxSpeed, value: v, label: 'Tốc độ tối đa $v km/h');
+  factory TrafficSign.maxSpeed(int v, {double size = defaultSize}) =>
+      TrafficSign._(_Kind.maxSpeed, value: v, label: 'Tốc độ tối đa $v km/h', size: size);
 
-  factory TrafficSign.minSpeed(int v) => TrafficSign._(_Kind.minSpeed, value: v, label: 'Tốc độ tối thiểu $v km/h');
+  factory TrafficSign.minSpeed(int v, {double size = defaultSize}) =>
+      TrafficSign._(_Kind.minSpeed, value: v, label: 'Tốc độ tối thiểu $v km/h', size: size);
 
-  factory TrafficSign.stopping(String s) => switch (s) {
-    'no_stopping' => const TrafficSign._(_Kind.noStopping, label: 'Cấm dừng và đỗ xe'),
-    'no_parking' => const TrafficSign._(_Kind.noParking, label: 'Cấm đỗ xe'),
-    _ => const TrafficSign._(_Kind.parking, label: 'Được đỗ xe'),
+  factory TrafficSign.stopping(String s, {double size = defaultSize}) => switch (s) {
+    'no_stopping' => TrafficSign._(_Kind.noStopping, label: 'Cấm dừng và đỗ xe', size: size),
+    'no_parking' => TrafficSign._(_Kind.noParking, label: 'Cấm đỗ xe', size: size),
+    _ => TrafficSign._(_Kind.parking, label: 'Được đỗ xe', size: size),
   };
 
   final _Kind _kind;
   final int? value;
   final String label;
 
-  static const size = 46.0;
+  static const defaultSize = 46.0;
+
+  final double size;
 
   @override
   Widget build(BuildContext context) => Semantics(
     label: label,
     // Không dùng Tooltip: thanh thông tin đường nằm ngoài Navigator nên không có Overlay.
-    child: CustomPaint(size: const Size.square(size), painter: _SignPainter(_kind, value)),
+    child: CustomPaint(size: Size.square(size), painter: _SignPainter(_kind, value)),
   );
 }
 

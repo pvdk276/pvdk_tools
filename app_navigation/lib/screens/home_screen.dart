@@ -66,6 +66,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    // Chia đôi màn hình: cửa sổ thấp → tiêu đề nhỏ, nút micro nhỏ; cửa sổ hẹp → nút nhóm gọn hơn.
+    final window = MediaQuery.sizeOf(context);
+    final short = window.height < 500;
+    final narrow = window.width < 360;
+    final actions = [
+      IconButton(
+        tooltip: 'App bản đồ để dẫn đường',
+        icon: const Icon(Icons.map_outlined),
+        onPressed: () => chooseDefaultMapApp(context),
+      ),
+    ];
     return Scaffold(
       body: Stack(
         children: [
@@ -73,18 +84,21 @@ class _HomeScreenState extends State<HomeScreen> {
             onRefresh: _load,
             child: CustomScrollView(
               slivers: [
-                SliverAppBar.large(
-                  title: const Text('Dẫn Đường'),
-                  backgroundColor: cs.surfaceContainerLow,
-                  surfaceTintColor: Colors.transparent,
-                  actions: [
-                    IconButton(
-                      tooltip: 'App bản đồ để dẫn đường',
-                      icon: const Icon(Icons.map_outlined),
-                      onPressed: () => chooseDefaultMapApp(context),
-                    ),
-                  ],
-                ),
+                if (short)
+                  SliverAppBar(
+                    pinned: true,
+                    title: const Text('Dẫn Đường'),
+                    backgroundColor: cs.surfaceContainerLow,
+                    surfaceTintColor: Colors.transparent,
+                    actions: actions,
+                  )
+                else
+                  SliverAppBar.large(
+                    title: const Text('Dẫn Đường'),
+                    backgroundColor: cs.surfaceContainerLow,
+                    surfaceTintColor: Colors.transparent,
+                    actions: actions,
+                  ),
                 SliverPadding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   sliver: SliverList.list(
@@ -97,7 +111,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         children: [
                           for (final c in PlaceCategory.all)
                             Expanded(
-                              child: _CategoryButton(category: c, selected: c.code == _category.code, onTap: () => _select(c)),
+                              child: _CategoryButton(category: c, selected: c.code == _category.code, compact: narrow || short, onTap: () => _select(c)),
                             ),
                         ],
                       ),
@@ -121,7 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       _results(),
-                      const SizedBox(height: 120),
+                      SizedBox(height: short ? 84 : 120),
                     ],
                   ),
                 ),
@@ -130,10 +144,10 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           Positioned(
             right: 20,
-            bottom: 28 + MediaQuery.paddingOf(context).bottom,
+            bottom: (short ? 14 : 28) + MediaQuery.paddingOf(context).bottom,
             child: GlassIconButton(
               icon: Icons.mic_rounded,
-              size: 64,
+              size: short ? 52 : 64,
               tint: cs.primary,
               tooltip: 'Hỏi trợ lý',
               onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AssistantScreen())),
@@ -199,11 +213,12 @@ class _SearchBox extends StatelessWidget {
 }
 
 class _CategoryButton extends StatelessWidget {
-  const _CategoryButton({required this.category, required this.selected, required this.onTap});
+  const _CategoryButton({required this.category, required this.selected, required this.onTap, this.compact = false});
 
   final PlaceCategory category;
   final bool selected;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -222,19 +237,22 @@ class _CategoryButton extends StatelessWidget {
             children: [
               AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
-                width: 60,
-                height: 60,
+                width: compact ? 48 : 60,
+                height: compact ? 48 : 60,
                 decoration: BoxDecoration(
                   color: selected ? c : c.withValues(alpha: .14),
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(compact ? 14 : 18),
                   boxShadow: selected ? [BoxShadow(color: c.withValues(alpha: .35), blurRadius: 14, offset: const Offset(0, 6))] : null,
                 ),
-                child: Icon(category.icon, size: 30, color: selected ? Colors.white : c),
+                child: Icon(category.icon, size: compact ? 24 : 30, color: selected ? Colors.white : c),
               ),
-              const SizedBox(height: 6),
+              SizedBox(height: compact ? 4 : 6),
               Text(
                 category.label,
-                style: TextStyle(fontSize: 13, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: cs.onSurface),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: compact ? 12 : 13, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: cs.onSurface),
               ),
             ],
           ),
