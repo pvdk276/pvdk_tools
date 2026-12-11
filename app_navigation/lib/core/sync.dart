@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'auth.dart';
+import 'custom_signs.dart';
 import 'favorites.dart';
 import 'notes.dart';
 
@@ -225,18 +226,22 @@ class SyncService extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await Favorites.instance.load();
       await Notes.instance.load();
+      await CustomSigns.instance.load();
       final prefs = await SharedPreferences.getInstance();
       final (favSent, favChanges) = Favorites.instance.changes();
       final (noteSent, noteChanges) = Notes.instance.changes();
+      final (signSent, signChanges) = CustomSigns.instance.changes();
       final res = await NavApi.instance.sync({
         'since': prefs.getString('sync_since'),
         'favorites': favChanges,
         'notes': noteChanges,
+        'signs': signChanges,
       });
       // Đăng xuất trong lúc chờ: bỏ kết quả.
       if (!Auth.instance.loggedIn) return;
       await Favorites.instance.applyRemote(res['favorites'] as List? ?? const [], favSent);
       await Notes.instance.applyRemote(res['notes'] as List? ?? const [], noteSent);
+      await CustomSigns.instance.applyRemote(res['signs'] as List? ?? const [], signSent);
       await prefs.setString('sync_since', '${res['server_time']}');
       lastSync = DateTime.now();
       await prefs.setString('sync_last', lastSync!.toIso8601String());

@@ -61,7 +61,8 @@ return [
     // OpenStreetMap Overpass: tên đường, tốc độ tối đa / tối thiểu, quy định dừng đỗ (Vietmap API không có).
     // Máy chủ công cộng có giới hạn: lượng dùng lớn nên tự dựng Overpass riêng.
     'overpass' => [
-        'url' => env('OVERPASS_URL', 'https://overpass-api.de/api/interpreter'),
+        // Nhiều máy chủ cách nhau dấu phẩy: lỗi / quá tải thì thử máy tiếp theo (RoadInfoService::overpass).
+        'url' => env('OVERPASS_URL', 'https://overpass-api.de/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass.private.coffee/api/interpreter'),
     ],
 
     'slack' => [

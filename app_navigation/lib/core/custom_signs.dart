@@ -1,0 +1,251 @@
+import 'dart:math' as math;
+
+import 'package:geolocator/geolocator.dart';
+
+import 'keywords.dart';
+import 'models.dart';
+import 'sync.dart';
+
+/// Kiểu giá trị của một loại biển: speed (km/h, bắt buộc), measure (t / m, bắt buộc), time (khung giờ, tùy chọn),
+/// limit (giới hạn km/h, tùy chọn), none.
+typedef SignType = ({String code, String label, String kind, String? unit});
+
+/// Loại biển người dùng thêm / sửa được — cùng mã với máy chủ (RoadInfoService) và TrafficSign.
+const List<SignType> signTypes = [
+  (code: 'max_speed', label: 'Tốc độ tối đa', kind: 'speed', unit: 'km/h'),
+  (code: 'min_speed', label: 'Tốc độ tối thiểu', kind: 'speed', unit: 'km/h'),
+  (code: 'no_stopping', label: 'Cấm dừng và đỗ xe', kind: 'none', unit: null),
+  (code: 'no_parking', label: 'Cấm đỗ xe', kind: 'none', unit: null),
+  (code: 'allowed', label: 'Được đỗ xe', kind: 'none', unit: null),
+  (code: 'speed_camera', label: 'Camera tốc độ', kind: 'limit', unit: 'km/h'),
+  (code: 'no_overtaking', label: 'Cấm vượt', kind: 'none', unit: null),
+  (code: 'one_way', label: 'Đường một chiều', kind: 'none', unit: null),
+  (code: 'no_cars', label: 'Cấm ô tô', kind: 'time', unit: null),
+  (code: 'no_trucks', label: 'Cấm xe tải', kind: 'time', unit: null),
+  (code: 'no_motorcycles', label: 'Cấm mô tô, xe máy', kind: 'time', unit: null),
+  (code: 'no_motor_vehicles', label: 'Cấm xe cơ giới', kind: 'time', unit: null),
+  (code: 'max_weight', label: 'Hạn chế tải trọng', kind: 'measure', unit: 't'),
+  (code: 'max_height', label: 'Hạn chế chiều cao', kind: 'measure', unit: 'm'),
+  (code: 'max_width', label: 'Hạn chế chiều rộng', kind: 'measure', unit: 'm'),
+  (code: 'toll', label: 'Đường thu phí', kind: 'none', unit: null),
+];
+
+SignType signType(String code) => signTypes.firstWhere((t) => t.code == code, orElse: () => (code: code, label: code, kind: 'none', unit: null));
+
+const _stoppingCodes = {'no_stopping', 'no_parking', 'allowed'};
+
+/// Biển báo người dùng tự thêm / sửa / ẩn tại một đoạn đường (bổ sung khi OpenStreetMap thiếu hoặc sai).
+///
+/// - [action] "set": thêm biển (hoặc thay biển cùng loại của OSM, vd sửa tốc độ 50 → 60);
+///   "hide": xóa biển loại này của OSM ở đoạn đó (biển sai / đã dỡ).
+/// - [scope] "point": trong bán kính [radius] m quanh vị trí, chỉ chiều đi [heading] (null = cả hai chiều);
+///   "street": cả tuyến đường tên [street] (trong 20 km quanh vị trí, vì tên đường trùng ở nhiều tỉnh).
+class CustomSign {
+  const CustomSign({
+    required this.id,
+    required this.code,
+    this.value,
+    this.action = 'set',
+    required this.lat,
+    required this.lng,
+    this.heading,
+    this.street,
+    this.scope = 'point',
+    this.radius = 300,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  factory CustomSign.fromJson(Map<String, dynamic> j) => CustomSign(
+    id: '${j['uid'] ?? j['id']}',
+    code: '${j['code']}',
+    value: (j['value'] as String?)?.isNotEmpty == true ? j['value'] as String : null,
+    action: j['action'] == 'hide' ? 'hide' : 'set',
+    lat: (j['lat'] as num).toDouble(),
+    lng: (j['lng'] as num).toDouble(),
+    heading: (j['heading'] as num?)?.toDouble(),
+    street: j['street'] as String?,
+    scope: j['scope'] == 'street' ? 'street' : 'point',
+    radius: (j['radius'] as num?)?.toInt() ?? 300,
+    createdAt: DateTime.tryParse('${j['created_at']}')?.toLocal() ?? DateTime.now(),
+    updatedAt: DateTime.tryParse('${j['updated_at']}')?.toUtc() ?? DateTime.now().toUtc(),
+  );
+
+  final String id;
+  final String code;
+
+  /// "60" (km/h), "3,5" (t / m), "06:00–21:00" (khung giờ cấm) — null khi loại biển không cần.
+  final String? value;
+  final String action;
+  final double lat;
+  final double lng;
+  final double? heading;
+  final String? street;
+  final String scope;
+  final int radius;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  bool get hides => action == 'hide';
+
+  /// Giá trị hiển thị kèm đơn vị: "3,5 t"; tốc độ giữ số trơn như dữ liệu máy chủ.
+  String? get displayValue {
+    final t = signType(code);
+    if (value == null) return null;
+    return t.kind == 'measure' ? '$value ${t.unit}' : value;
+  }
+
+  String get label {
+    final t = signType(code);
+    final v = value;
+    return switch (t.kind) {
+      'speed' when v != null => '${t.label} $v km/h',
+      'measure' when v != null => '${t.label} $v ${t.unit}',
+      'time' when v != null => '${t.label} $v',
+      'limit' when v != null => '${t.label} (giới hạn $v km/h)',
+      _ => t.label,
+    };
+  }
+
+  CustomSign copyWith({
+    String? code,
+    String? value,
+    bool clearValue = false,
+    String? action,
+    double? heading,
+    bool clearHeading = false,
+    String? street,
+    String? scope,
+    int? radius,
+  }) => CustomSign(
+    id: id,
+    code: code ?? this.code,
+    value: clearValue ? null : (value ?? this.value),
+    action: action ?? this.action,
+    lat: lat,
+    lng: lng,
+    heading: clearHeading ? null : (heading ?? this.heading),
+    street: street ?? this.street,
+    scope: scope ?? this.scope,
+    radius: radius ?? this.radius,
+    createdAt: createdAt,
+    updatedAt: syncNow(),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'uid': id,
+    'code': code,
+    'value': value,
+    'action': action,
+    // Android Auto (CustomSignsStore.kt) dùng nhãn này, không phải tự ghép lại.
+    'label': label,
+    'lat': lat,
+    'lng': lng,
+    'heading': heading,
+    'street': street,
+    'scope': scope,
+    'radius': radius,
+    'created_at': createdAt.toUtc().toIso8601String(),
+    'updated_at': updatedAt.toUtc().toIso8601String(),
+  };
+}
+
+/// Biển báo tự thêm: lưu trên máy (dùng được khi mất mạng; Android Auto đọc khóa "flutter.custom_signs")
+/// và đồng bộ lên tài khoản khi đã đăng nhập. Áp lên thông tin đường trong RoadTracker.
+class CustomSigns extends SyncedList<CustomSign> {
+  CustomSigns._();
+
+  static final instance = CustomSigns._();
+
+  /// Phạm vi "cả tuyến đường": chỉ áp trong bán kính này quanh vị trí đã đặt.
+  static const streetRange = 20000.0;
+
+  static const radiusOptions = [100, 200, 300, 500, 1000, 2000];
+
+  @override
+  String get prefsKey => 'custom_signs';
+
+  @override
+  String uidOf(CustomSign x) => x.id;
+
+  @override
+  DateTime updatedOf(CustomSign x) => x.updatedAt;
+
+  @override
+  Map<String, dynamic> encode(CustomSign x) => x.toJson();
+
+  @override
+  CustomSign decode(Map<String, dynamic> j) => CustomSign.fromJson(j);
+
+  @override
+  void sortEntries() => entries.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  List<CustomSign> get items => List.unmodifiable(entries);
+
+  Future<void> upsert(CustomSign s) async {
+    await load();
+    await put(s);
+  }
+
+  Future<void> remove(CustomSign s) => delete(s.id);
+
+  /// Biển tự thêm đang áp dụng tại vị trí xe; "cả tuyến" trước, "tại điểm" sau (cụ thể hơn thì thắng).
+  List<CustomSign> activeAt(Position p, double? heading, String? street) {
+    final out = <CustomSign>[];
+    final name = street == null ? null : unaccent(street).trim();
+    for (final s in entries) {
+      final d = Geolocator.distanceBetween(p.latitude, p.longitude, s.lat, s.lng);
+      if (s.scope == 'street') {
+        if (name == null || s.street == null || d > streetRange || unaccent(s.street!).trim() != name) continue;
+      } else {
+        if (d > s.radius) continue;
+        if (s.heading != null && heading != null && _diff(heading, s.heading!) > 60) continue;
+      }
+      out.add(s);
+    }
+    out.sort((a, b) => (a.scope == 'street' ? 0 : 1).compareTo(b.scope == 'street' ? 0 : 1));
+    return out;
+  }
+
+  /// Áp biển tự thêm lên thông tin đường. [base] null (chưa có dữ liệu) mà không có biển nào áp dụng → null.
+  RoadInfo? apply(RoadInfo? base, Position p, double? heading) {
+    final active = activeAt(p, heading, base?.street);
+    if (active.isEmpty) return base;
+    final b = base ?? const RoadInfo();
+    int? max = b.maxSpeed, min = b.minSpeed;
+    var stopping = b.stopping;
+    final signs = [...b.signs];
+    for (final s in active) {
+      if (s.hides) {
+        switch (s.code) {
+          case 'max_speed':
+            max = null;
+          case 'min_speed':
+            min = null;
+          case _ when _stoppingCodes.contains(s.code):
+            if (stopping == s.code) stopping = null;
+          default:
+            signs.removeWhere((x) => x.code == s.code);
+        }
+        continue;
+      }
+      switch (s.code) {
+        case 'max_speed':
+          max = int.tryParse(s.value ?? '') ?? max;
+        case 'min_speed':
+          min = int.tryParse(s.value ?? '') ?? min;
+        case _ when _stoppingCodes.contains(s.code):
+          stopping = s.code;
+        default:
+          signs.removeWhere((x) => x.code == s.code);
+          signs.add(RoadSign(code: s.code, value: s.displayValue, label: s.label));
+      }
+    }
+    return RoadInfo(street: b.street, ref: b.ref, maxSpeed: max, minSpeed: min, stopping: stopping, signs: signs, source: b.source);
+  }
+
+  static double _diff(double a, double b) {
+    final d = ((a - b) % 360 + 360) % 360;
+    return math.min(d, 360 - d);
+  }
+}

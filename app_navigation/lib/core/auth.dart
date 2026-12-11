@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'custom_signs.dart';
 import 'favorites.dart';
 import 'notes.dart';
 import 'sync.dart';
@@ -63,6 +64,7 @@ class Auth extends ChangeNotifier {
     // Dữ liệu đã có trên máy (dùng khi chưa đăng nhập) được gộp lên tài khoản.
     await Favorites.instance.markAllPending();
     await Notes.instance.markAllPending();
+    await CustomSigns.instance.markAllPending();
     await SyncService.instance.reset();
     SyncService.instance.sync();
   }
@@ -78,7 +80,7 @@ class Auth extends ChangeNotifier {
   Future<bool> logout({bool force = false}) async {
     if (!force) {
       await SyncService.instance.sync();
-      if (Favorites.instance.hasPending || Notes.instance.hasPending) return false;
+      if (Favorites.instance.hasPending || Notes.instance.hasPending || CustomSigns.instance.hasPending) return false;
     }
     try {
       await NavApi.instance.post('auth/logout', const {}, timeout: const Duration(seconds: 8));
@@ -88,6 +90,7 @@ class Auth extends ChangeNotifier {
     await expire();
     await Favorites.instance.clearLocal();
     await Notes.instance.clearLocal();
+    await CustomSigns.instance.clearLocal();
     await SyncService.instance.reset();
     return true;
   }

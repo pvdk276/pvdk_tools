@@ -2,7 +2,9 @@
 
 namespace App\Services\Navigation;
 
+use App\Models\Navigation\NavRoadTile;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -27,91 +29,224 @@ class RoadInfoService
     /** Kích thước ô tải trước (độ) ≈ 2,2 km. */
     public const TILE = 0.02;
 
+    /** Ô đã lưu quá số ngày này thì tải lại khi có người dùng tới (Overpass lỗi thì vẫn dùng bản cũ). */
+    public const FRESH_DAYS = 30;
+
+    /** Lề ~200 m quanh ô: xe ở mép ô vẫn khớp được đường bên kia ranh giới. */
+    private const MARGIN = 0.002;
+
     public function __construct(private VietmapService $maps) {}
 
     /**
      * Dữ liệu đường chính của cả ô chứa (lat, lng) để app lưu sẵn và tự tra khi mất mạng (hầm, đèo...).
      * Mỗi đường đã tính sẵn thông tin cho từng chiều đi (fwd = cùng chiều vẽ, bwd = ngược chiều; null nếu một chiều).
      *
-     * @return array{tile:string,south:float,west:float,north:float,east:float,ways:list<array>,cameras:list<array>,source:string}
+     * Lưu lâu dài trong bảng navigation_road_tiles: Overpass lỗi / quá tải thì vẫn trả bản đã lưu.
+     *
+     * @return array{tile:string,south:float,west:float,north:float,east:float,ways:list<array>,cameras:list<array>,source:string,fetched_at:?string}
      */
     public function area(float $lat, float $lng): array
     {
         $ty = (int) floor($lat / self::TILE);
         $tx = (int) floor($lng / self::TILE);
-        $tile = "$ty:$tx";
-        $box = [$ty * self::TILE, $tx * self::TILE, ($ty + 1) * self::TILE, ($tx + 1) * self::TILE];
-        $data = Cache::get("nav:area:v1:$tile");
-        if ($data === null && ($data = $this->fetchArea($box)) !== null) {
-            // Thẻ đường ít đổi: giữ 7 ngày. Lỗi (null) thì không lưu để lần sau thử lại.
-            Cache::put("nav:area:v1:$tile", $data, now()->addDays(7));
+        $row = NavRoadTile::where('ty', $ty)->where('tx', $tx)->first();
+        $data = $row?->data;
+        $fetchedAt = $row?->fetched_at;
+        // Bản cũ đang chờ tải lại mà Overpass lỗi: thử lại sau 10 phút, không gọi Overpass ở mỗi request.
+        $retryKey = "nav:area:retry:$ty:$tx";
+        if ((! $row || $fetchedAt->lt(now()->subDays(self::FRESH_DAYS))) && ! Cache::has($retryKey)) {
+            $fresh = $this->fetchTiles($ty, $tx, $ty, $tx);
+            if ($fresh !== null) {
+                $this->saveTiles($fresh);
+                $data = $fresh["$ty:$tx"];
+                $fetchedAt = now();
+            } elseif ($row) {
+                Cache::put($retryKey, true, 600);
+            }
         }
 
+        return self::tilePayload($ty, $tx, $data, $fetchedAt);
+    }
+
+    /** Dạng trả về của một ô (GET road/area, road/regions/{id}/tiles). */
+    public static function tilePayload(int $ty, int $tx, ?array $data, ?\DateTimeInterface $fetchedAt): array
+    {
         return [
-            'tile' => $tile,
-            'south' => $box[0], 'west' => $box[1], 'north' => $box[2], 'east' => $box[3],
+            'tile' => "$ty:$tx",
+            'south' => $ty * self::TILE, 'west' => $tx * self::TILE,
+            'north' => ($ty + 1) * self::TILE, 'east' => ($tx + 1) * self::TILE,
             'ways' => $data['ways'] ?? [],
             'cameras' => $data['cameras'] ?? [],
             'source' => $data === null ? 'unavailable' : 'osm',
+            'fetched_at' => $fetchedAt ? Carbon::instance($fetchedAt)->toIso8601ZuluString() : null,
         ];
     }
 
-    /** @param array{0:float,1:float,2:float,3:float} $box */
-    private function fetchArea(array $box): ?array
+    /**
+     * Tải một khối ô [ty0..ty1] × [tx0..tx1] bằng MỘT truy vấn Overpass rồi chia đường / camera vào từng ô
+     * (đường nằm vắt qua nhiều ô thì có ở mọi ô nó đi qua, tính cả lề). Ô không có đường vẫn có mặt (rỗng).
+     *
+     * @return array<string, array{ways:list<array>,cameras:list<array>}>|null null = Overpass lỗi
+     */
+    public function fetchTiles(int $ty0, int $tx0, int $ty1, int $tx1): ?array
+    {
+        $t = self::TILE;
+        $m = self::MARGIN;
+        $big = ($ty1 - $ty0 + 1) * ($tx1 - $tx0 + 1) > 1;
+        $bbox = sprintf('%F,%F,%F,%F', $ty0 * $t - $m, $tx0 * $t - $m, ($ty1 + 1) * $t + $m, ($tx1 + 1) * $t + $m);
+        $query = sprintf(
+            '[out:json][timeout:%3$d];(way(%1$s)[highway~"^(%2$s)$"];node(%1$s)[highway=speed_camera];);out tags geom;',
+            $bbox, self::AREA_HIGHWAYS, $big ? 120 : 25,
+        );
+        $elements = $this->overpass($query, $big ? 130 : 30);
+        if ($elements === null) {
+            return null;
+        }
+
+        $out = [];
+        for ($y = $ty0; $y <= $ty1; $y++) {
+            for ($x = $tx0; $x <= $tx1; $x++) {
+                $out["$y:$x"] = ['ways' => [], 'cameras' => []];
+            }
+        }
+        // Các ô (trong khối) mà hình chữ nhật [lat0..lat1] × [lng0..lng1] (cộng lề) chạm vào.
+        $touch = function (float $lat0, float $lng0, float $lat1, float $lng1) use ($t, $m, $ty0, $tx0, $ty1, $tx1): array {
+            $keys = [];
+            $ya = max($ty0, (int) floor((min($lat0, $lat1) - $m) / $t));
+            $yb = min($ty1, (int) floor((max($lat0, $lat1) + $m) / $t));
+            $xa = max($tx0, (int) floor((min($lng0, $lng1) - $m) / $t));
+            $xb = min($tx1, (int) floor((max($lng0, $lng1) + $m) / $t));
+            for ($y = $ya; $y <= $yb; $y++) {
+                for ($x = $xa; $x <= $xb; $x++) {
+                    $keys["$y:$x"] = true;
+                }
+            }
+
+            return $keys;
+        };
+
+        foreach ($elements as $e) {
+            if (($e['type'] ?? '') === 'way' && count($e['geometry'] ?? []) >= 2) {
+                $way = self::areaWay($e);
+                $keys = [];
+                $g = $way['g'];
+                for ($i = 0; $i < count($g) - 1; $i++) {
+                    $keys += $touch($g[$i][0], $g[$i][1], $g[$i + 1][0], $g[$i + 1][1]);
+                }
+                foreach (array_keys($keys) as $k) {
+                    $out[$k]['ways'][] = $way;
+                }
+            } elseif (($e['type'] ?? '') === 'node' && isset($e['lat'], $e['lon'])) {
+                $cam = [round((float) $e['lat'], 5), round((float) $e['lon'], 5), self::speed($e['tags']['maxspeed'] ?? null)];
+                foreach (array_keys($touch($cam[0], $cam[1], $cam[0], $cam[1])) as $k) {
+                    $out[$k]['cameras'][] = $cam;
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /** Ghi (ghi đè) các ô vừa tải vào bảng navigation_road_tiles. */
+    public function saveTiles(array $tiles): void
+    {
+        $now = now();
+        $rows = [];
+        foreach ($tiles as $key => $data) {
+            [$ty, $tx] = array_map('intval', explode(':', $key));
+            $rows[] = [
+                'ty' => $ty, 'tx' => $tx, 'ways' => count($data['ways']),
+                'data' => json_encode($data, JSON_UNESCAPED_UNICODE), 'fetched_at' => $now,
+                'created_at' => $now, 'updated_at' => $now,
+            ];
+        }
+        // Mỗi ô có thể vài trăm KB (nội thành): ghi từng nhóm nhỏ.
+        foreach (array_chunk($rows, 10) as $chunk) {
+            NavRoadTile::upsert($chunk, ['ty', 'tx'], ['ways', 'data', 'fetched_at', 'updated_at']);
+        }
+    }
+
+    /** Mọi ô trong khối đều đã lưu sau mốc $after. */
+    public function tilesFresh(int $ty0, int $tx0, int $ty1, int $tx1, \DateTimeInterface $after): bool
+    {
+        $count = NavRoadTile::whereBetween('ty', [$ty0, $ty1])->whereBetween('tx', [$tx0, $tx1])
+            ->where('fetched_at', '>=', $after)->count();
+
+        return $count >= ($ty1 - $ty0 + 1) * ($tx1 - $tx0 + 1);
+    }
+
+    /** Một đường của ô: tọa độ 5 chữ số (~1 m) cho gọn, thông tin tính sẵn theo từng chiều đi. */
+    private static function areaWay(array $e): array
+    {
+        $tags = $e['tags'] ?? [];
+        $oneway = self::oneway($tags);
+        // oneway=-1: chỉ đi ngược chiều vẽ đường.
+        $reverse = ($tags['oneway'] ?? null) === '-1';
+
+        return [
+            'g' => array_map(fn ($p) => [round((float) $p['lat'], 5), round((float) $p['lon'], 5)], $e['geometry']),
+            'street' => $tags['name:vi'] ?? $tags['name'] ?? null,
+            'ref' => $tags['ref'] ?? null,
+            'highway' => $tags['highway'] ?? null,
+            'oneway' => $oneway,
+            'fwd' => $oneway && $reverse ? null : self::directional($tags, true),
+            'bwd' => $oneway && ! $reverse ? null : self::directional($tags, false),
+        ];
+    }
+
+    /**
+     * Gửi truy vấn tới lần lượt các máy chủ Overpass (OVERPASS_URL, cách nhau dấu phẩy) tới khi có máy trả đúng.
+     * Máy lỗi (không kết nối, 5xx, quá tải, trả trang HTML, "runtime error") tạm bỏ qua 5 phút. Mọi máy đều lỗi
+     * thì nghỉ 30 giây (nav:overpass:down) để request khác không phải chờ timeout.
+     *
+     * @param  float|null  $budget  tổng thời gian tối đa (giây) cho cả các lần thử — dùng cho tra trực tiếp khi lái
+     * @return list<array>|null
+     */
+    private function overpass(string $query, int $timeout, ?float $budget = null): ?array
     {
         if (Cache::has('nav:overpass:down')) {
             return null;
         }
-        // Lề ~200 m: xe ở mép ô vẫn khớp được đường bên kia ranh giới.
-        $m = 0.002;
-        $bbox = sprintf('%F,%F,%F,%F', $box[0] - $m, $box[1] - $m, $box[2] + $m, $box[3] + $m);
-        $query = sprintf(
-            '[out:json][timeout:25];(way(%1$s)[highway~"^(%2$s)$"];node(%1$s)[highway=speed_camera];);out tags geom;',
-            $bbox, self::AREA_HIGHWAYS,
-        );
-        try {
-            $res = Http::timeout(30)->asForm()->withHeaders(['User-Agent' => 'pvdk-tools-navigation/1.0'])
-                ->post(config('services.overpass.url'), ['data' => $query]);
-        } catch (ConnectionException $e) {
-            Log::warning('Overpass (area) không kết nối được', ['error' => $e->getMessage()]);
-            Cache::put('nav:overpass:down', true, 30);
+        $start = microtime(true);
+        foreach (self::overpassUrls() as $url) {
+            $bad = 'nav:overpass:bad:'.md5($url);
+            if (Cache::has($bad)) {
+                continue;
+            }
+            $left = $budget === null ? $timeout : (int) floor($budget - (microtime(true) - $start));
+            if ($left < 2) {
+                return null; // Hết thời gian cho lần này, chưa phải lỗi của máy chủ.
+            }
+            try {
+                $res = Http::timeout(min($timeout, $left))->connectTimeout(min(5, $left))->asForm()
+                    ->withHeaders(['User-Agent' => 'pvdk-tools-navigation/1.0'])
+                    ->post($url, ['data' => $query]);
+            } catch (ConnectionException $e) {
+                Log::warning('Overpass không kết nối được', ['url' => $url, 'error' => $e->getMessage()]);
+                Cache::put($bad, true, 300);
 
-            return null;
+                continue;
+            }
+            $json = $res->successful() ? $res->json() : null;
+            $remark = is_array($json) ? (string) ($json['remark'] ?? '') : '';
+            if (! is_array($json) || ! is_array($json['elements'] ?? null) || str_contains($remark, 'error')) {
+                Log::warning('Overpass lỗi', ['url' => $url, 'status' => $res->status(), 'remark' => mb_substr($remark, 0, 200)]);
+                Cache::put($bad, true, $res->status() === 429 ? 60 : 300);
+
+                continue;
+            }
+
+            return $json['elements'];
         }
-        if (! $res->successful()) {
-            Log::warning('Overpass (area) lỗi', ['status' => $res->status()]);
-            Cache::put('nav:overpass:down', true, 30);
+        Cache::put('nav:overpass:down', true, 30);
 
-            return null;
-        }
+        return null;
+    }
 
-        $elements = collect($res->json('elements') ?? []);
-
-        return [
-            'ways' => $elements
-                ->filter(fn ($e) => ($e['type'] ?? '') === 'way' && ! empty($e['geometry']))
-                ->map(function ($e) {
-                    $tags = $e['tags'] ?? [];
-                    $oneway = self::oneway($tags);
-                    // oneway=-1: chỉ đi ngược chiều vẽ đường.
-                    $reverse = ($tags['oneway'] ?? null) === '-1';
-
-                    return [
-                        // Tọa độ 5 chữ số (~1 m) cho gọn.
-                        'g' => array_map(fn ($p) => [round((float) $p['lat'], 5), round((float) $p['lon'], 5)], $e['geometry']),
-                        'street' => $tags['name:vi'] ?? $tags['name'] ?? null,
-                        'ref' => $tags['ref'] ?? null,
-                        'highway' => $tags['highway'] ?? null,
-                        'oneway' => $oneway,
-                        'fwd' => $oneway && $reverse ? null : self::directional($tags, true),
-                        'bwd' => $oneway && ! $reverse ? null : self::directional($tags, false),
-                    ];
-                })->values()->all(),
-            'cameras' => $elements
-                ->filter(fn ($e) => ($e['type'] ?? '') === 'node' && isset($e['lat'], $e['lon']))
-                ->map(fn ($e) => [round((float) $e['lat'], 5), round((float) $e['lon'], 5), self::speed($e['tags']['maxspeed'] ?? null)])
-                ->values()->all(),
-        ];
+    /** @return list<string> */
+    public static function overpassUrls(): array
+    {
+        return array_values(array_filter(array_map('trim', explode(',', (string) config('services.overpass.url')))));
     }
 
     /** Thông tin theo một chiều đi của đường (dùng cho cả tra trực tiếp và tải trước). */
@@ -138,17 +273,20 @@ class RoadInfoService
         $data = Cache::remember("nav:road:v2:$cell", now()->addDay(), fn () => $this->fetch($lat, $lng));
         $ways = $data['ways'] ?? null;
 
+        if ($data === null && ($saved = $this->fromSaved($lat, $lng, $heading)) !== null) {
+            // Overpass lỗi: tra từ dữ liệu đường đã lưu (chỉ có đường chính).
+            $saved['street'] ??= $this->street($cell, $lat, $lng);
+
+            return $saved;
+        }
+
         $way = $this->nearest($ways ?? [], $lat, $lng, $heading);
         $tags = $way['tags'] ?? [];
         $forward = $way['forward'] ?? true;
 
-        $street = $tags['name:vi'] ?? $tags['name'] ?? null;
-        // unavailable: Overpass lỗi (app ghi "không lấy được"), none: không có đường OSM gần đây.
+        // unavailable: Overpass lỗi và chưa lưu ô này (app ghi "không lấy được"), none: không có đường OSM gần đây.
         $source = $data === null ? 'unavailable' : ($way ? 'osm' : 'none');
-        if (! $street) {
-            // Lưu '' khi không có tên: Cache::remember không lưu null nên sẽ gọi lại Vietmap mỗi lần.
-            $street = Cache::remember("nav:road:street:$cell", now()->addDay(), fn () => $this->streetFromVietmap($lat, $lng) ?? '') ?: null;
-        }
+        $street = ($tags['name:vi'] ?? $tags['name'] ?? null) ?? $this->street($cell, $lat, $lng);
 
         $dir = $way ? self::directional($tags, $forward) : ['max_speed' => null, 'min_speed' => null, 'stopping' => null, 'signs' => []];
 
@@ -169,33 +307,54 @@ class RoadInfoService
         ];
     }
 
+    /** Tên đường từ Vietmap khi OSM không có (lưu '' khi không có tên: Cache::remember không lưu null). */
+    private function street(string $cell, float $lat, float $lng): ?string
+    {
+        return Cache::remember("nav:road:street:$cell", now()->addDay(), fn () => $this->streetFromVietmap($lat, $lng) ?? '') ?: null;
+    }
+
+    /** Tra từ ô đã lưu (navigation_road_tiles). null = chưa lưu ô này. */
+    private function fromSaved(float $lat, float $lng, ?float $heading): ?array
+    {
+        $row = NavRoadTile::where('ty', (int) floor($lat / self::TILE))->where('tx', (int) floor($lng / self::TILE))->first();
+        if (! $row) {
+            return null;
+        }
+        $ways = array_map(fn ($w) => ['geometry' => $w['g'], 'way' => $w], $row->data['ways'] ?? []);
+        $best = $this->nearest($ways, $lat, $lng, $heading);
+        $w = $best['way'] ?? null;
+        $dir = $w ? ($best['forward'] ? $w['fwd'] : $w['bwd']) ?? $w['fwd'] ?? $w['bwd'] : null;
+
+        return [
+            'street' => $w['street'] ?? null,
+            'ref' => $w['ref'] ?? null,
+            'highway' => $w['highway'] ?? null,
+            'max_speed' => $dir['max_speed'] ?? null,
+            'min_speed' => $dir['min_speed'] ?? null,
+            'stopping' => $dir['stopping'] ?? null,
+            'oneway' => (bool) ($w['oneway'] ?? false),
+            'signs' => [
+                ...($dir['signs'] ?? []),
+                ...self::camerasAhead($row->data['cameras'] ?? [], $lat, $lng, $heading),
+            ],
+            'source' => 'saved',
+        ];
+    }
+
     /** Các đường trong 30 m + camera tốc độ trong 600 m (null = Overpass lỗi, không cache lâu). */
     private function fetch(float $lat, float $lng): ?array
     {
-        if (Cache::has('nav:overpass:down')) {
-            return null;
-        }
         $query = sprintf(
             '[out:json][timeout:8];(way(around:30,%1$F,%2$F)[highway~"^(%3$s)$"];node(around:600,%1$F,%2$F)[highway=speed_camera];);out tags geom;',
             $lat, $lng, self::HIGHWAYS,
         );
-        try {
-            $res = Http::timeout(10)->asForm()->withHeaders(['User-Agent' => 'pvdk-tools-navigation/1.0'])
-                ->post(config('services.overpass.url'), ['data' => $query]);
-        } catch (ConnectionException $e) {
-            Log::warning('Overpass không kết nối được', ['error' => $e->getMessage()]);
-            Cache::put('nav:overpass:down', true, 30); // Tạm nghỉ 30 giây: không bắt từng request chờ timeout.
-
+        // Khi lái cần trả lời ngay: thử các máy chủ trong ~3 giây, quá thì dùng dữ liệu đã lưu (app chờ tối đa 4 giây
+        // và vẫn hiện thông tin tra trên máy trong lúc chờ).
+        $elements = $this->overpass($query, 3, 3.0);
+        if ($elements === null) {
             return null;
         }
-        if (! $res->successful()) {
-            Log::warning('Overpass lỗi', ['status' => $res->status()]);
-            Cache::put('nav:overpass:down', true, 30);
-
-            return null;
-        }
-
-        $elements = collect($res->json('elements') ?? []);
+        $elements = collect($elements);
 
         return [
             'ways' => $elements

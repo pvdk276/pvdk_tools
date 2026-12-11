@@ -4,13 +4,14 @@ namespace App\Services\Navigation;
 
 use App\Models\Navigation\NavFavorite;
 use App\Models\Navigation\NavNote;
+use App\Models\Navigation\NavSign;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Đồng bộ yêu thích + ghi chú giữa app (lưu trên máy trước, dùng được khi mất mạng) và máy chủ.
+ * Đồng bộ yêu thích + ghi chú + biển báo tự thêm giữa app (lưu trên máy trước, dùng được khi mất mạng) và máy chủ.
  *
  * App gửi các mục đã đổi kể từ lần đồng bộ trước (kể cả mục đã xóa), máy chủ ghi theo quy tắc
  * "bản sửa mới hơn thắng" (client_updated_at), rồi trả mọi mục đổi trên máy chủ kể từ mốc `since`.
@@ -18,8 +19,8 @@ use Illuminate\Support\Facades\DB;
 class NavigationSyncService
 {
     /**
-     * @param  array{favorites?:list<array>,notes?:list<array>}  $changes
-     * @return array{favorites:list<array>,notes:list<array>,server_time:string}
+     * @param  array{favorites?:list<array>,notes?:list<array>,signs?:list<array>}  $changes
+     * @return array{favorites:list<array>,notes:list<array>,signs:list<array>,server_time:string}
      */
     public function sync(User $user, array $changes, ?Carbon $since): array
     {
@@ -46,6 +47,20 @@ class NavigationSyncService
                     'noted_at' => self::time($c['created_at'] ?? $c['updated_at']),
                 ]);
             }
+            foreach ($changes['signs'] ?? [] as $c) {
+                $this->apply(NavSign::class, $user, $c, fn () => [
+                    'code' => (string) $c['code'],
+                    'value' => isset($c['value']) && $c['value'] !== '' ? mb_substr((string) $c['value'], 0, 50) : null,
+                    'action' => ($c['action'] ?? 'set') === 'hide' ? 'hide' : 'set',
+                    'lat' => (float) $c['lat'],
+                    'lng' => (float) $c['lng'],
+                    'heading' => isset($c['heading']) ? (float) $c['heading'] : null,
+                    'street' => isset($c['street']) ? mb_substr((string) $c['street'], 0, 255) : null,
+                    'scope' => ($c['scope'] ?? 'point') === 'street' ? 'street' : 'point',
+                    'radius' => (int) ($c['radius'] ?? 300),
+                    'signed_at' => self::time($c['created_at'] ?? $c['updated_at']),
+                ]);
+            }
         });
 
         $changed = fn (string $model) => $model::withTrashed()
@@ -60,6 +75,7 @@ class NavigationSyncService
         return [
             'favorites' => $changed(NavFavorite::class),
             'notes' => $changed(NavNote::class),
+            'signs' => $changed(NavSign::class),
             'server_time' => $serverTime->toIso8601ZuluString('millisecond'),
         ];
     }
@@ -74,7 +90,7 @@ class NavigationSyncService
     private function apply(string $model, User $user, array $c, callable $fields): void
     {
         $at = self::time($c['updated_at']);
-        /** @var NavFavorite|NavNote|null $row */
+        /** @var NavFavorite|NavNote|NavSign|null $row */
         $row = $model::withTrashed()->where('user_id', $user->id)->where('uid', $c['uid'])->first();
         if ($row && $row->client_updated_at->gte($at)) {
             return; // Máy chủ có bản mới hơn (máy khác vừa sửa): giữ, app sẽ nhận lại bản này.

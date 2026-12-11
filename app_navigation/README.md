@@ -31,6 +31,10 @@ Khi Google Maps đang dẫn đường, màn hình xe là của Google Maps — m
 
 Tốc độ tối đa / tối thiểu, cấm dừng đỗ / cấm đỗ / được đỗ, và nếu OpenStreetMap có: cấm vượt, cấm ô tô / xe tải (kể cả theo khung giờ) / mô tô / xe cơ giới, hạn chế tải trọng / chiều cao / chiều rộng, đường một chiều, đường thu phí, camera tốc độ phía trước (≤ 600 m, theo hướng đi).
 
+### Sửa biển báo (Cài đặt → Sửa biển báo)
+
+Thêm biển còn thiếu, sửa biển sai (vd tốc độ 50 → 60) hoặc **ẩn** biển OSM sai / đã dỡ. Mỗi biển áp cho *đoạn quanh một điểm* (bán kính 100 m – 2 km, một chiều hoặc hai chiều) hoặc *cả tuyến đường* cùng tên (trong 20 km). Vị trí lấy từ xe hoặc chọn trên bản đồ. Biển của người dùng thắng dữ liệu OSM, dùng được khi mất mạng, áp cả trên Android Auto (`CustomSignsStore.kt`) và đồng bộ theo tài khoản (bảng `navigation_signs`).
+
 ## Ghi chú đoạn đường
 
 Tab **Ghi chú** (sau Yêu thích) trên màn hình chính, hoặc nói / gõ với trợ lý:
@@ -62,6 +66,9 @@ Tab **Ghi chú** (sau Yêu thích) trên màn hình chính, hoặc nói / gõ v�
 
 ## Khi mất mạng / AI tắt
 
+- **Chuyển online / offline tức thì**: mỗi lần GPS cập nhật (1 giây) app tra ngay trên dữ liệu đường đã tải (vài ms) và hiện luôn; kết quả máy chủ chỉ được ưu tiên khi còn đúng chỗ (≤ 25 m, < 15 giây). Gọi máy chủ chờ tối đa 4 giây; lỗi mạng thì không gọi lại trong 10 giây, nhưng bất kỳ request nào thành công là chuyển online ngay. Ô đã có trên máy (kể cả bản cũ) dùng ngay, làm mới qua mạng sau.
+- **Máy chủ lưu dữ liệu đường lâu dài** (bảng `navigation_road_tiles`, làm mới sau 30 ngày): Overpass lỗi thì `road/area` vẫn trả bản đã lưu và `road` tra từ ô đã lưu (`source: saved`). `OVERPASS_URL` nhận nhiều máy chủ cách nhau dấu phẩy: máy lỗi / quá tải / trả trang HTML được bỏ qua 5 phút.
+- **Vùng bản đồ đã lưu** (Cài đặt → Ngoại tuyến → Vùng bản đồ đã lưu, cần đăng nhập): chọn một vùng trên bản đồ (tối đa ~110 × 110 km) → máy chủ tải sẵn dữ liệu đường cả vùng chạy nền (lệnh `nav:road-regions`, scheduler mỗi phút, mỗi khối ~11 km một truy vấn) → *Tải về máy* để lưu vào `road_saved/` (không hết hạn, không bị dọn).
 - **Thông tin đường**: app tải trước đường chính (motorway…tertiary, unclassified) theo ô ~2,2 km quanh xe và các ô phía trước 1 / 2,5 / 5 km theo hướng đi (`GET /api/navigation/road/area`), lưu file 7 ngày (tối đa 300 ô). Mất mạng (hầm, đèo) thì tự tra trên máy: tên đường, tốc độ, dừng đỗ, biển khác, camera; thanh thông tin ghi "Mất mạng — dùng dữ liệu đường đã tải trước". Android Auto đọc chung các file này (`RoadTiles.kt`).
 - **Tìm quanh đây**: kết quả mỗi nhóm được lưu lại; mất mạng thì hiện kết quả đã lưu (khoảng cách tính lại). Khi đang ở Chế độ lái xe, cứ ~10 km app tải sẵn cây xăng (5 km) và trạm dừng nghỉ (50 km).
 - **Trợ lý**: Ollama tắt / lỗi thì máy chủ hiểu câu theo từ khóa (`NavigationRuleParser`): "cây xăng gần nhất", "đi tới Hồ Gươm", "tìm nhà thuốc gần đây", "ghi chú …". Mất mạng hẳn thì app tự hiểu nhóm địa điểm và trả kết quả đã lưu; lệnh ghi chú luôn chạy trên máy.
@@ -82,10 +89,10 @@ Dùng khi **màn hình xe (Android Auto) chạy Google Maps dẫn đường** v�
 
 ```
 VIETMAP_API_KEY=...            # khóa "services" từ maps.vietmap.vn
-OVERPASS_URL=https://...       # NÊN tự dựng Overpass (xem dưới)
+OVERPASS_URL=https://a,https://b   # nhiều máy chủ, cách nhau dấu phẩy; bỏ trống = danh sách công cộng mặc định
 ```
 
-Sau đó chạy `php artisan migrate` để đăng ký app `navigation`.
+Sau đó chạy `php artisan migrate` (đăng ký app `navigation`, tạo bảng đồng bộ, dữ liệu đường, vùng, biển báo). Cần cron `* * * * * php artisan schedule:run` (đã dùng cho Finance) để tải vùng bản đồ.
 
 > **Overpass:** máy chủ công cộng `overpass-api.de` thường quá tải (502/504) và yêu cầu ứng dụng tự động phải tự dựng máy chủ riêng. Trước khi phát hành, hãy dựng Overpass với bản trích Việt Nam (Geofabrik `vietnam-latest.osm.pbf`, khoảng 300 MB), ví dụ bằng Docker image `wiktorn/overpass-api`. Nếu không làm, thanh thông tin đường sẽ thường xuyên báo "Không lấy được dữ liệu đường".
 

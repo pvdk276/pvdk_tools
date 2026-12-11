@@ -59,10 +59,13 @@ private class RoadWatcher(private val screen: Screen, private val onChange: () -
 
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
+
+    /** Mất mạng: tra trên máy, không gọi mạng tới thời điểm này (tránh chờ timeout mỗi lần). */
+    @Volatile private var offlineUntil = 0L
     private val tick = object : Runnable {
         override fun run() {
             refresh()
-            handler.postDelayed(this, 10_000)
+            handler.postDelayed(this, 5_000)
         }
     }
 
@@ -88,12 +91,22 @@ private class RoadWatcher(private val screen: Screen, private val onChange: () -
                         else "Mở app trên điện thoại để cấp quyền vị trí"
                     )
                 newNote = NotesStore.ahead(ctx, loc)?.let { (n, d) -> n to (d / 10) * 10 }
-                val road = try {
-                    NavBackend.road(ctx, loc)
+                val offline = System.currentTimeMillis() < offlineUntil
+                // Tra trên máy trước (vài ms): mất mạng / máy chủ lỗi thì dùng luôn, không chờ.
+                val local = RoadTiles.match(ctx, loc, offline)
+                val base = if (offline) {
+                    local ?: throw java.io.IOException("offline")
+                } else try {
+                    NavBackend.road(ctx, loc).let { r ->
+                        if (r.source == "unavailable" && local?.street != null) local else r
+                    }
                 } catch (e: java.io.IOException) {
-                    // Mất mạng (hầm, đèo): tra dữ liệu đường app điện thoại đã tải trước.
-                    RoadTiles.match(ctx, loc) ?: throw e
+                    // Mất mạng (hầm, đèo): dữ liệu đường app điện thoại đã tải trước; thử lại mạng sau 10 giây.
+                    offlineUntil = System.currentTimeMillis() + 10_000
+                    local?.copy(source = "offline") ?: throw e
                 }
+                // Biển người dùng tự thêm / sửa / ẩn trên điện thoại.
+                val road = CustomSignsStore.apply(ctx, loc, base)
                 // Cài đặt trên điện thoại (lib/core/settings.dart): các biển người dùng đã ẩn.
                 val hidden = ctx.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
                     .getString("flutter.set_hidden_signs", null).orEmpty().split(',').filter { it.isNotEmpty() }.toSet()

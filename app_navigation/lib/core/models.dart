@@ -129,10 +129,21 @@ class RoadInfo {
   /// Biển khác: cấm vượt, cấm xe tải, hạn chế tải trọng, một chiều, camera tốc độ phía trước...
   final List<RoadSign> signs;
 
-  /// osm | none | unavailable (máy chủ dữ liệu đường đang lỗi) | offline (mất mạng, tra từ dữ liệu đã tải trước).
+  /// osm | saved (dữ liệu đường đã lưu: máy chủ khi Overpass lỗi, hoặc tra ngay trên máy) | none |
+  /// unavailable (máy chủ dữ liệu đường đang lỗi, chưa lưu đoạn này) | offline (mất mạng, tra từ dữ liệu đã tải trước).
   final String source;
 
   bool get hasSigns => maxSpeed != null || minSpeed != null || stopping != null || signs.isNotEmpty;
+
+  RoadInfo copyWith({String? source}) => RoadInfo(
+    street: street,
+    ref: ref,
+    maxSpeed: maxSpeed,
+    minSpeed: minSpeed,
+    stopping: stopping,
+    signs: signs,
+    source: source ?? this.source,
+  );
 }
 
 class RoadSign {
@@ -148,4 +159,48 @@ class RoadSign {
   /// vd "10 t", "4,5 m", "06:00–21:00", "350 m".
   final String? value;
   final String label;
+}
+
+/// Vùng bản đồ đã chọn lưu: máy chủ tải sẵn dữ liệu đường, app tải về máy để dùng khi mất mạng.
+class RoadRegion {
+  const RoadRegion({
+    required this.id,
+    required this.name,
+    required this.south,
+    required this.west,
+    required this.north,
+    required this.east,
+    required this.tilesTotal,
+    required this.tilesDone,
+    required this.status,
+    this.error,
+    this.finishedAt,
+  });
+
+  factory RoadRegion.fromJson(Map<String, dynamic> j) => RoadRegion(
+    id: (j['id'] as num).toInt(),
+    name: '${j['name'] ?? ''}',
+    south: (j['south'] as num).toDouble(),
+    west: (j['west'] as num).toDouble(),
+    north: (j['north'] as num).toDouble(),
+    east: (j['east'] as num).toDouble(),
+    tilesTotal: (j['tiles_total'] as num?)?.toInt() ?? 0,
+    tilesDone: (j['tiles_done'] as num?)?.toInt() ?? 0,
+    status: '${j['status'] ?? 'pending'}',
+    error: j['error'] as String?,
+    finishedAt: DateTime.tryParse('${j['finished_at'] ?? ''}')?.toLocal(),
+  );
+
+  final int id;
+  final String name;
+  final double south, west, north, east;
+  final int tilesTotal, tilesDone;
+
+  /// pending | running | done
+  final String status;
+  final String? error;
+  final DateTime? finishedAt;
+
+  bool get done => status == 'done';
+  double get progress => tilesTotal == 0 ? 0 : tilesDone / tilesTotal;
 }

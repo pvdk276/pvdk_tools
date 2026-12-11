@@ -98,7 +98,7 @@ object NavBackend {
         // Hướng chỉ tin được khi xe đang chạy.
         val heading = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 2) "&heading=${loc.bearing}" else ""
         // Timeout ngắn: sóng yếu (hầm) thì chuyển sớm sang dữ liệu tải trước (RoadTiles).
-        val o = JSONObject(get("$base/navigation/road?lat=${loc.latitude}&lng=${loc.longitude}$heading", timeoutMs = 6_000))
+        val o = JSONObject(get("$base/navigation/road?lat=${loc.latitude}&lng=${loc.longitude}$heading", timeoutMs = 4_000))
         val arr = o.optJSONArray("signs")
         val signs = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
             val x = arr!!.optJSONObject(i) ?: return@mapNotNull null

@@ -1,9 +1,10 @@
 <?php
 
-use Illuminate\Foundation\Inspiring;
 use App\Models\Finance\Family;
 use App\Services\Finance\AiHabitService;
 use App\Services\Finance\ReceiptImageService;
+use App\Services\Navigation\RoadRegionService;
+use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
@@ -39,3 +40,11 @@ Artisan::command('finance:habits {--rebuild : Dựng lại từ lịch sử giao
     })->purpose('Dựng lại / dọn bảng thói quen nhập liệu (ai_habits)');
 
 Schedule::command('finance:habits --prune')->weeklyOn(0, '03:45')->withoutOverlapping();
+
+// Dẫn đường: tải dữ liệu đường cho các vùng bản đồ người dùng chọn lưu (chạy nền, làm tiếp lần sau nếu chưa xong).
+Artisan::command('nav:road-regions {--budget=50 : Số giây tối đa cho một lượt}', function (RoadRegionService $regions) {
+    $n = $regions->process((int) $this->option('budget'), fn (string $m) => $this->line($m));
+    $this->info("Đã tải $n khối dữ liệu đường.");
+})->purpose('Tải dữ liệu đường (OpenStreetMap) cho các vùng bản đồ đã chọn lưu');
+
+Schedule::command('nav:road-regions')->everyMinute()->withoutOverlapping(15)->runInBackground();

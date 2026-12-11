@@ -680,9 +680,10 @@ class _PlaceRow extends StatelessWidget {
                   children: [
                     Text(
                       place.name,
-                      maxLines: 1,
+                      // Tên dài (vd "Petrolimex CH số 12 - Đại lộ Thăng Long") xuống 2 dòng thay vì bị cắt.
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: _DrivingScreenState._text, fontSize: 19, fontWeight: FontWeight.w700),
+                      style: const TextStyle(color: _DrivingScreenState._text, fontSize: 19, fontWeight: FontWeight.w700, height: 1.2),
                     ),
                     if (place.address.isNotEmpty)
                       Text(

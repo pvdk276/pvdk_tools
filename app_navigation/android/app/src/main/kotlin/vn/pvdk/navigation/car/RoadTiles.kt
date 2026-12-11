@@ -15,20 +15,25 @@ import kotlin.math.sqrt
 
 /**
  * Tra thông tin đoạn đường khi mất mạng (hầm, đèo) từ các ô đường app điện thoại đã tải trước
- * (lib/core/road_area.dart lưu ở filesDir/road_tiles/<ô>.json). Cùng quy tắc với RoadInfoService::nearest.
+ * (lib/core/road_area.dart lưu ở filesDir/road_tiles/<ô>.json khi lái và filesDir/road_saved/<ô>.json khi tải vùng bản
+ * đồ về máy — lấy bản mới hơn). Cùng quy tắc với RoadInfoService::nearest.
  */
 object RoadTiles {
     private const val TILE = 0.02
     private var cachedId: String? = null
     private var cached: JSONObject? = null
 
-    fun match(ctx: Context, loc: Location): CarRoadInfo? {
+    /** @param offline đang mất mạng (nguồn "offline"); có mạng thì "saved" — tra trên máy cho nhanh. */
+    fun match(ctx: Context, loc: Location, offline: Boolean = true): CarRoadInfo? {
         val lat = loc.latitude
         val lng = loc.longitude
         val id = "${floor(lat / TILE).toInt()}_${floor(lng / TILE).toInt()}"
-        val tile = if (id == cachedId) cached else runCatching {
-            JSONObject(File(ctx.filesDir, "road_tiles/$id.json").readText())
+        val tile = if (id == cachedId && cached != null) cached else runCatching {
+            val file = listOf(File(ctx.filesDir, "road_tiles/$id.json"), File(ctx.filesDir, "road_saved/$id.json"))
+                .filter { it.exists() }.maxByOrNull { it.lastModified() } ?: return@runCatching null
+            JSONObject(file.readText())
         }.getOrNull().also { cachedId = id; cached = it }
+        val source = if (offline) "offline" else "saved"
         tile ?: return null
         val heading = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 2) loc.bearing.toDouble() else null
 
@@ -60,7 +65,7 @@ object RoadTiles {
             }
         }
         val way = best
-        if (way == null || bestDist > 35) return CarRoadInfo(null, null, null, null, null, emptyList(), "offline")
+        if (way == null || bestDist > 35) return CarRoadInfo(null, null, null, null, null, emptyList(), source)
         val dir = (if (bestForward) way.optJSONObject("fwd") else way.optJSONObject("bwd"))
             ?: way.optJSONObject("fwd") ?: way.optJSONObject("bwd") ?: JSONObject()
         val arr = dir.optJSONArray("signs") ?: JSONArray()
@@ -75,7 +80,7 @@ object RoadTiles {
             minSpeed = if (dir.isNull("min_speed")) null else dir.optInt("min_speed"),
             stopping = dir.str("stopping"),
             signs = signs,
-            source = "offline",
+            source = source,
         )
     }
 

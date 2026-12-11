@@ -41,7 +41,9 @@ class _Tile {
 /// Tải trước dữ liệu đường chính (tên, biển tốc độ, dừng đỗ, biển khác, camera) theo ô ~2,2 km quanh xe và ô phía
 /// trước theo hướng đi, để khi mất mạng (hầm, đèo, vùng sóng yếu) vẫn tự tra được thông tin đoạn đường trên máy.
 ///
-/// Ô đã tải lưu vào bộ nhớ máy 7 ngày: đi lại tuyến quen (vd đường đi làm) thì không cần tải lại.
+/// Ô đã tải lưu vào bộ nhớ máy (road_tiles, làm mới sau 7 ngày, tối đa 300 ô): đi lại tuyến quen thì không cần
+/// tải lại. Vùng bản đồ tải về từ màn "Vùng đã lưu" nằm riêng ở road_saved: không hết hạn, không bị dọn bớt.
+/// Có bản trên đĩa (kể cả bản cũ) thì dùng ngay, làm mới qua mạng sau — tra đường không phải chờ mạng.
 class RoadArea {
   RoadArea._();
 
@@ -53,15 +55,20 @@ class RoadArea {
   static const _maxMemory = 32;
   static const _maxDisk = 300;
   static const _diskAge = Duration(days: 7);
+  static const _savedAge = Duration(days: 30);
 
   final _tiles = <String, _Tile>{}; // Giữ thứ tự chèn: bỏ ô cũ nhất khi đầy.
   final _loading = <String>{};
   final _failedAt = <String, DateTime>{};
   Directory? _dir;
+  Directory? _savedDir;
 
   static String _id(double lat, double lng) => '${(lat / _tile).floor()}_${(lng / _tile).floor()}';
 
   bool has(double lat, double lng) => _tiles.containsKey(_id(lat, lng));
+
+  /// Vừa có mạng lại: cho tải lại ngay các ô vừa lỗi.
+  void retryFailed() => _failedAt.clear();
 
   /// Gọi mỗi khi có vị trí mới (rẻ: chỉ tải ô chưa có). Tải ô hiện tại và các ô xe sắp đi vào.
   void prefetch(Position p) {
@@ -104,19 +111,26 @@ class RoadArea {
     return ok;
   }
 
-  Future<Directory> _directory() async => _dir ??= Directory('${(await getApplicationSupportDirectory()).path}/road_tiles');
+  Future<Directory> _directory() async {
+    final base = (await getApplicationSupportDirectory()).path;
+    _savedDir ??= Directory('$base/road_saved');
+    return _dir ??= Directory('$base/road_tiles');
+  }
 
   File _file(String id) => File('${_dir!.path}/$id.json');
+  File _savedFile(String id) => File('${_savedDir!.path}/$id.json');
 
-  /// (số ô, dung lượng byte) đã lưu trên máy.
+  /// (số ô, dung lượng byte) đã lưu trên máy (cả ô tải khi lái và vùng đã tải về).
   Future<(int, int)> diskUsage() async {
-    final dir = await _directory();
-    if (!await dir.exists()) return (0, 0);
+    await _directory();
     var count = 0, bytes = 0;
-    await for (final f in dir.list()) {
-      if (f is File) {
-        count++;
-        bytes += await f.length();
+    for (final dir in [_dir!, _savedDir!]) {
+      if (!await dir.exists()) continue;
+      await for (final f in dir.list()) {
+        if (f is File) {
+          count++;
+          bytes += await f.length();
+        }
       }
     }
     return (count, bytes);
@@ -125,8 +139,34 @@ class RoadArea {
   Future<void> clear() async {
     _tiles.clear();
     _failedAt.clear();
-    final dir = await _directory();
-    if (await dir.exists()) await dir.delete(recursive: true);
+    await _directory();
+    for (final dir in [_dir!, _savedDir!]) {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    }
+  }
+
+  /// Tải về máy toàn bộ dữ liệu đường máy chủ đã lưu cho [region] (từng trang 20 ô). Trả số ô đã lưu.
+  Future<int> downloadRegion(RoadRegion region, void Function(int done, int total) onProgress) async {
+    await _directory();
+    await _savedDir!.create(recursive: true);
+    int? offset = 0;
+    var done = 0;
+    while (offset != null) {
+      final page = await NavApi.instance.regionTiles(region.id, offset);
+      final total = (page['total'] as num?)?.toInt() ?? 0;
+      for (final t in page['tiles'] as List? ?? const []) {
+        final tile = Map<String, dynamic>.from(t as Map);
+        final id = '${tile['tile']}'.replaceAll(':', '_');
+        await _savedFile(id).writeAsString(jsonEncode(tile));
+        // Ô đang dùng trong bộ nhớ: thay bằng bản mới.
+        if (_tiles.containsKey(id)) _put(id, _parse(tile));
+        _failedAt.remove(id);
+        done++;
+      }
+      onProgress(done, total);
+      offset = (page['next'] as num?)?.toInt();
+    }
+    return done;
   }
 
   void _ensure(double lat, double lng) {
@@ -141,33 +181,47 @@ class RoadArea {
   Future<void> _load(String id, double lat, double lng) async {
     try {
       final dir = await _directory();
-      final file = _file(id);
-      Map<String, dynamic>? data;
-      if (await file.exists() && DateTime.now().difference(await file.lastModified()) < _diskAge) {
-        try {
-          data = Map<String, dynamic>.from(jsonDecode(await file.readAsString()) as Map);
-        } catch (_) {
-          data = null;
-        }
-      }
-      if (data == null) {
-        data = await NavApi.instance.roadArea(lat, lng);
-        if (data['source'] != 'osm') throw ApiException('Máy chủ dữ liệu đường đang lỗi');
-        await dir.create(recursive: true);
-        await file.writeAsString(jsonEncode(data));
-        _trimDisk(dir);
-      }
-      _put(id, _Tile(
-        [for (final w in data['ways'] as List? ?? const []) _Way.fromJson(w as Map)],
-        [
-          for (final c in data['cameras'] as List? ?? const [])
-            (((c as List)[0] as num).toDouble(), (c[1] as num).toDouble(), (c[2] as num?)?.toInt()),
-        ],
-      ));
+      final cached = await _read(_file(id));
+      final saved = await _read(_savedFile(id));
+      // Bản mới nhất trên đĩa dùng ngay; còn mới thì không cần gọi mạng.
+      final disk = [cached, saved].whereType<(Map<String, dynamic>, Duration)>().fold<(Map<String, dynamic>, Duration)?>(
+        null,
+        (a, b) => a == null || b.$2 < a.$2 ? b : a,
+      );
+      if (disk != null) _put(id, _parse(disk.$1));
+      final fresh = (cached != null && cached.$2 < _diskAge) || (saved != null && saved.$2 < _savedAge);
+      if (fresh) return;
+      // Mất mạng mà đã có bản cũ: không gọi (tránh chờ timeout), lần sau có mạng sẽ làm mới.
+      if (disk != null && !NavApi.instance.online.value) return;
+      final data = await NavApi.instance.roadArea(lat, lng);
+      if (data['source'] != 'osm') throw ApiException('Máy chủ dữ liệu đường đang lỗi');
+      await dir.create(recursive: true);
+      await _file(id).writeAsString(jsonEncode(data));
+      _trimDisk(dir);
+      _put(id, _parse(data));
     } catch (_) {
-      _failedAt[id] = DateTime.now();
+      if (!_tiles.containsKey(id)) _failedAt[id] = DateTime.now();
     }
   }
+
+  /// (nội dung, tuổi) của file ô; null nếu chưa có / hỏng.
+  static Future<(Map<String, dynamic>, Duration)?> _read(File f) async {
+    try {
+      if (!await f.exists()) return null;
+      final age = DateTime.now().difference(await f.lastModified());
+      return (Map<String, dynamic>.from(jsonDecode(await f.readAsString()) as Map), age);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static _Tile _parse(Map<String, dynamic> data) => _Tile(
+    [for (final w in data['ways'] as List? ?? const []) _Way.fromJson(w as Map)],
+    [
+      for (final c in data['cameras'] as List? ?? const [])
+        (((c as List)[0] as num).toDouble(), (c[1] as num).toDouble(), (c[2] as num?)?.toInt()),
+    ],
+  );
 
   void _put(String id, _Tile t) {
     _tiles.remove(id);

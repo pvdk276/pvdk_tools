@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/api.dart';
 import '../core/auth.dart';
 import '../core/config.dart';
+import '../core/custom_signs.dart';
 import '../core/driving_mode.dart';
 import '../core/location.dart';
 import '../core/map_launcher.dart';
@@ -12,7 +13,9 @@ import '../core/settings.dart';
 import '../core/sync.dart';
 import '../widgets/common.dart';
 import '../widgets/open_place.dart';
+import 'custom_signs_screen.dart';
 import 'login_screen.dart';
+import 'regions_screen.dart';
 import 'sign_settings_screen.dart';
 
 /// Cài đặt: tài khoản, ẩn / hiện thông báo, ghi chú, tải trước khi mất mạng, lái xe & bản đồ.
@@ -124,7 +127,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ListTile(
         leading: _icon(Icons.signpost_rounded, _status!['overpass_down'] == true ? const Color(0xFFFF9500) : const Color(0xFF34C759)),
         title: const Text('Dữ liệu đường (OpenStreetMap)'),
-        subtitle: Text(_status!['overpass_down'] == true ? 'Tạm lỗi — dùng dữ liệu đã tải trước' : 'Hoạt động'),
+        subtitle: Text(
+          '${_status!['overpass_down'] == true ? 'Tạm lỗi — dùng dữ liệu đường đã lưu' : 'Hoạt động'}'
+          '${_status!['saved_tiles'] != null ? ' · máy chủ đã lưu ${_status!['saved_tiles']} ô' : ''}',
+        ),
         trailing: IconButton(icon: const Icon(Icons.refresh_rounded), tooltip: 'Kiểm tra lại', onPressed: _refreshStatus),
       ),
     ];
@@ -240,7 +246,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         SyncService.instance.error != null ? Icons.cloud_off_rounded : Icons.cloud_done_rounded,
                         SyncService.instance.error != null ? const Color(0xFFFF9500) : const Color(0xFF34C759),
                       ),
-                      title: const Text('Đồng bộ yêu thích & ghi chú'),
+                      title: const Text('Đồng bộ yêu thích, ghi chú & biển báo'),
                       subtitle: Text(_syncStatus()),
                       trailing: SyncService.instance.running
                           ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
@@ -291,6 +297,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     }()),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SignSettingsScreen())),
+                  ),
+                  ListenableBuilder(
+                    listenable: CustomSigns.instance,
+                    builder: (context, _) => ListTile(
+                      leading: _icon(Icons.edit_road_rounded, const Color(0xFFFF3B30)),
+                      title: const Text('Sửa biển báo'),
+                      subtitle: Text(
+                        CustomSigns.instance.items.isEmpty
+                            ? 'Thêm biển còn thiếu, sửa hoặc ẩn biển sai ở một đoạn đường'
+                            : '${CustomSigns.instance.items.length} biển của bạn — ưu tiên hơn dữ liệu OSM',
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CustomSignsScreen())),
+                    ),
                   ),
                   _switch(
                     Icons.speed_rounded,
@@ -377,9 +397,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onTap: _downloading == null ? _downloadAround : null,
                   ),
                   ListTile(
+                    leading: _icon(Icons.map_rounded, const Color(0xFF34C759)),
+                    title: const Text('Vùng bản đồ đã lưu'),
+                    subtitle: const Text('Chọn vùng trên bản đồ để máy chủ tải sẵn, rồi tải về máy'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () async {
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) => const RegionsScreen()));
+                      _refreshUsage();
+                    },
+                  ),
+                  ListTile(
                     leading: _icon(Icons.delete_outline_rounded, const Color(0xFF8E8E93)),
                     title: const Text('Xóa dữ liệu đã tải'),
-                    subtitle: Text(_usage == null ? '…' : '${_usage!.$1} ô · ${_size(_usage!.$2)} (tự xóa sau 7 ngày)'),
+                    subtitle: Text(_usage == null ? '…' : '${_usage!.$1} ô · ${_size(_usage!.$2)}'),
                     onTap: _downloading == null && (_usage?.$1 ?? 0) > 0 ? _clearTiles : null,
                   ),
                 ],

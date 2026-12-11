@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'config.dart';
@@ -30,6 +31,10 @@ class NavApi {
   /// Token Sanctum (do Auth đặt sau khi đăng nhập).
   String? token;
 
+  /// Kết nối tới máy chủ theo request gần nhất: false ngay khi một request lỗi mạng, true ngay khi một request
+  /// bất kỳ có trả lời — RoadTracker dựa vào đây để chuyển online / offline tức thì.
+  final online = ValueNotifier<bool>(true);
+
   Uri _uri(String path, [Map<String, Object?>? query]) {
     final base = AppConfig.apiUrl.endsWith('/') ? AppConfig.apiUrl : '${AppConfig.apiUrl}/';
     final q = <String, String>{
@@ -46,8 +51,11 @@ class NavApi {
     try {
       res = await call().timeout(timeout);
     } catch (_) {
+      online.value = false;
       throw ApiException('Không kết nối được máy chủ. Kiểm tra mạng và thử lại.', network: true);
     }
+    // 502–504: proxy trả lời nhưng backend không — vẫn coi như mất kết nối.
+    online.value = res.statusCode < 502 || res.statusCode > 504;
     dynamic body;
     try {
       body = res.body.isEmpty ? null : jsonDecode(res.body);
@@ -78,6 +86,8 @@ class NavApi {
   Future<dynamic> post(String path, Map<String, Object?> body, {Duration timeout = const Duration(seconds: 30)}) =>
       _send(() => http.post(_uri(path), headers: _json, body: jsonEncode(body)), timeout: timeout);
 
+  Future<dynamic> _delete(String path) => _send(() => http.delete(_uri(path), headers: _json));
+
   List<Place> _places(dynamic body) => [
     for (final p in ((body is Map ? body['items'] : body) as List? ?? const []))
       Place.fromJson(Map<String, dynamic>.from(p as Map)),
@@ -96,15 +106,35 @@ class NavApi {
     return p.copyWith(lat: (d['lat'] as num).toDouble(), lng: (d['lng'] as num).toDouble());
   }
 
-  /// Timeout ngắn: mất mạng (hầm, đèo) thì chuyển ngay sang dữ liệu đã tải trước.
+  /// Timeout ngắn: mất mạng (hầm, đèo) thì chuyển ngay sang dữ liệu đã tải trước (trong lúc chờ app vẫn hiện
+  /// thông tin tra trên máy). Máy chủ tự giới hạn ~3 giây cho phần OpenStreetMap.
   Future<RoadInfo> road({required double lat, required double lng, double? heading}) async {
-    final body = await _get('road', {'lat': lat, 'lng': lng, 'heading': heading}, const Duration(seconds: 6));
+    final body = await _get('road', {'lat': lat, 'lng': lng, 'heading': heading}, const Duration(seconds: 4));
     return RoadInfo.fromJson(Map<String, dynamic>.from(body as Map));
   }
 
   /// Đường chính của cả ô ~2 km chứa (lat, lng) — xem RoadArea.
   Future<Map<String, dynamic>> roadArea(double lat, double lng) async =>
       Map<String, dynamic>.from(await _get('road/area', {'lat': lat, 'lng': lng}, const Duration(seconds: 45)) as Map);
+
+  /// Vùng bản đồ đã chọn lưu (cần đăng nhập) — xem RegionsScreen.
+  Future<List<RoadRegion>> regions() async => [
+    for (final r in ((await _get('road/regions') as Map)['items'] as List)) RoadRegion.fromJson(Map<String, dynamic>.from(r as Map)),
+  ];
+
+  Future<RoadRegion> createRegion(String name, {required double south, required double west, required double north, required double east}) async =>
+      RoadRegion.fromJson(Map<String, dynamic>.from(
+        await post('road/regions', {'name': name, 'south': south, 'west': west, 'north': north, 'east': east}) as Map,
+      ));
+
+  Future<RoadRegion> refreshRegion(int id) async =>
+      RoadRegion.fromJson(Map<String, dynamic>.from(await post('road/regions/$id/refresh', const {}) as Map));
+
+  Future<void> deleteRegion(int id) => _delete('road/regions/$id');
+
+  /// Một trang (20 ô) dữ liệu đường đã lưu của vùng: {tiles, total, next}.
+  Future<Map<String, dynamic>> regionTiles(int id, int offset) async =>
+      Map<String, dynamic>.from(await _get('road/regions/$id/tiles', {'offset': offset}, const Duration(seconds: 60)) as Map);
 
   /// Gửi thay đổi yêu thích + ghi chú, nhận thay đổi từ máy chủ (cần đăng nhập).
   Future<Map<String, dynamic>> sync(Map<String, Object?> body) async =>

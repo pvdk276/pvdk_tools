@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
 
 import 'api.dart';
+import 'custom_signs.dart';
 import 'driving_mode.dart';
 import 'location.dart';
 import 'nearby_cache.dart';
@@ -23,11 +24,22 @@ class RoadTracker extends ChangeNotifier with WidgetsBindingObserver {
   static const _minMove = 50.0;
   static const _maxAge = Duration(seconds: 20);
 
+  /// Kết quả máy chủ chỉ ưu tiên khi xe còn cách điểm hỏi ≤ 25 m và chưa quá 15 giây; ngoài ra dùng kết quả tra
+  /// ngay trên máy (dữ liệu đường đã tải) để thông tin đổi tức thì, không chờ mạng.
+  static const _serverMove = 25.0;
+  static const _serverAge = Duration(seconds: 15);
+
+  /// Mất mạng: thử lại mạng sau khoảng này (có request khác thành công thì chuyển online ngay).
+  static const _offlineRetry = Duration(seconds: 10);
+
   /// Thông tin đoạn đường để hiển thị (đã bỏ các biển người dùng ẩn trong Cài đặt).
   RoadInfo? info;
 
-  /// Dữ liệu gốc: cảnh báo vượt tốc độ vẫn dùng tốc độ tối đa kể cả khi ẩn biển này.
+  /// Dữ liệu gốc (đã áp biển tự thêm): cảnh báo vượt tốc độ vẫn dùng tốc độ tối đa kể cả khi ẩn biển này.
   RoadInfo? _raw;
+
+  /// Thông tin đường trước khi áp biển tự thêm (máy chủ hoặc tra trên máy).
+  RoadInfo? _base;
   Position? position;
 
   /// Ghi chú của người dùng ở phía trước (≤ 200 m), cập nhật mỗi lần có vị trí mới.
@@ -47,6 +59,11 @@ class RoadTracker extends ChangeNotifier with WidgetsBindingObserver {
   bool get exceeding => AppSettings.instance.speedWarning && _raw?.maxSpeed != null && (speedKmh ?? 0) > _raw!.maxSpeed! + 2;
 
   StreamSubscription<Position>? _sub;
+
+  /// Kết quả máy chủ gần nhất và vị trí / thời điểm hỏi.
+  RoadInfo? _server;
+  Position? _serverAt;
+  DateTime? _serverTime;
   Position? _queriedAt;
   DateTime? _queriedTime;
   DateTime? _attemptTime;
@@ -68,13 +85,38 @@ class RoadTracker extends ChangeNotifier with WidgetsBindingObserver {
         }
       });
       WidgetsBinding.instance.addObserver(this);
+      NavApi.instance.online.addListener(_onlineChanged);
+      // Thêm / sửa / xóa biển trong Cài đặt: áp dụng ngay.
+      CustomSigns.instance.addListener(() {
+        final p = position;
+        if (p == null) return;
+        _pick(p, _heading(p));
+        notifyListeners();
+      });
     }
     if (_sub != null) return;
     await Notes.instance.load();
+    await CustomSigns.instance.load();
     final p = await Geolocator.checkPermission();
     if (p != LocationPermission.always && p != LocationPermission.whileInUse) return;
     _sub = LocationService.stream().listen(_onPosition, onError: (_) => _stop());
   }
+
+  /// Có mạng lại (bất kỳ request nào trả lời): bỏ chế độ mất mạng và hỏi máy chủ ngay.
+  void _onlineChanged() {
+    if (!NavApi.instance.online.value || _offlineUntil == null) return;
+    _offlineUntil = null;
+    RoadArea.instance.retryFailed();
+    final p = position;
+    if (p != null) {
+      _pick(p, _heading(p));
+      notifyListeners();
+      _query(p);
+    }
+  }
+
+  /// Hướng chỉ tin được khi xe đang chạy (đứng yên GPS trả hướng ngẫu nhiên).
+  static double? _heading(Position p) => p.speed > 2 && p.heading >= 0 ? p.heading : null;
 
   void _stop() {
     _sub?.cancel();
@@ -95,6 +137,8 @@ class RoadTracker extends ChangeNotifier with WidgetsBindingObserver {
     noteAhead = AppSettings.instance.noteAlerts ? Notes.instance.ahead(p) : null;
     RoadArea.instance.prefetch(p);
     if (DrivingMode.instance.active && AppSettings.instance.prefetchPlaces) NearbyCache.instance.prefetchWhileDriving(p.latitude, p.longitude);
+    // Tra ngay trên máy ở mỗi lần có vị trí (vài ms): biển đổi tức thì khi rẽ, vào hầm, mất mạng.
+    _pick(p, _heading(p));
     notifyListeners();
     final last = _queriedAt;
     final moved = last == null ? double.infinity : LocationService.distance(last.latitude, last.longitude, p.latitude, p.longitude);
@@ -108,32 +152,56 @@ class RoadTracker extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _query(Position p) async {
     if (_busy) return;
+    // Mất mạng: không gọi (tránh chờ timeout), thông tin đã tra trên máy ở _pick.
+    if (_offlineUntil != null && DateTime.now().isBefore(_offlineUntil!)) return;
     _busy = true;
     _attemptTime = DateTime.now();
-    // Hướng chỉ tin được khi xe đang chạy (đứng yên GPS trả hướng ngẫu nhiên).
-    final heading = p.speed > 2 && p.heading >= 0 ? p.heading : null;
     try {
-      // Vừa mất mạng: dùng dữ liệu tải trước ngay, không đợi timeout mỗi lần.
-      if (_offlineUntil != null && DateTime.now().isBefore(_offlineUntil!)) {
-        _useLocal(p, heading);
-        return;
-      }
-      _raw = await NavApi.instance.road(lat: p.latitude, lng: p.longitude, heading: heading);
-      info = _filter(_raw!);
+      final r = await NavApi.instance.road(lat: p.latitude, lng: p.longitude, heading: _heading(p));
+      _server = r;
+      _serverAt = p;
+      _serverTime = DateTime.now();
       _offlineUntil = null;
       _queriedAt = p;
       _queriedTime = DateTime.now();
-      notifyListeners();
     } on ApiException catch (e) {
-      if (e.network) {
-        // Mất mạng (hầm, đèo...): thử lại mạng sau 20 giây, trong lúc đó tra trên máy.
-        _offlineUntil = DateTime.now().add(const Duration(seconds: 20));
-        _useLocal(p, heading);
-      }
+      // Mất mạng (hầm, đèo...): dùng dữ liệu trên máy, thử lại mạng sau 10 giây.
+      if (e.network) _offlineUntil = DateTime.now().add(_offlineRetry);
     } catch (_) {
       // Lỗi khác: giữ thông tin cũ, lần cập nhật vị trí sau thử lại.
     } finally {
       _busy = false;
+    }
+    final now = position ?? p;
+    _pick(now, _heading(now));
+    notifyListeners();
+  }
+
+  /// Chọn thông tin hiển thị: kết quả máy chủ nếu còn đúng chỗ, không thì tra trên máy, cuối cùng giữ kết quả cũ.
+  void _pick(Position p, double? heading) {
+    final s = _server;
+    final serverOk = s != null &&
+        s.source != 'unavailable' &&
+        DateTime.now().difference(_serverTime!) < _serverAge &&
+        LocationService.distance(_serverAt!.latitude, _serverAt!.longitude, p.latitude, p.longitude) <= _serverMove;
+    RoadInfo? pick;
+    if (serverOk) {
+      pick = s;
+    } else {
+      final local = RoadArea.instance.match(p.latitude, p.longitude, heading);
+      if (local != null && local.street != null) {
+        pick = local.copyWith(source: offline ? 'offline' : 'saved');
+      } else if (offline) {
+        pick = local ?? _base?.copyWith(source: 'offline');
+      } else {
+        pick = s;
+      }
+    }
+    if (pick != null) _base = pick;
+    final applied = CustomSigns.instance.apply(_base, p, heading);
+    if (applied != null) {
+      _raw = applied;
+      info = _filter(applied);
     }
   }
 
@@ -150,17 +218,5 @@ class RoadTracker extends ChangeNotifier with WidgetsBindingObserver {
       signs: [for (final x in i.signs) if (s.signVisible(x.code)) x],
       source: i.source,
     );
-  }
-
-  /// Tra từ dữ liệu đã tải trước. Chưa tải ô này thì giữ thông tin cũ (vẫn hiện "mất mạng").
-  void _useLocal(Position p, double? heading) {
-    final local = RoadArea.instance.match(p.latitude, p.longitude, heading);
-    if (local != null) {
-      _raw = local;
-      info = _filter(local);
-      _queriedAt = p;
-      _queriedTime = DateTime.now();
-    }
-    notifyListeners();
   }
 }
