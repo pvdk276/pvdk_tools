@@ -1,9 +1,11 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
+import '../core/models.dart';
 import '../core/road_tracker.dart';
-import '../main.dart';
+import 'traffic_sign.dart';
+
+export 'traffic_sign.dart';
+import '../core/nav_key.dart';
 
 /// Thanh thông tin đường luôn hiển thị ở đáy màn hình: tên đường, tốc độ hiện tại,
 /// biển tốc độ tối đa / tối thiểu và biển dừng đỗ (chỉ khi có dữ liệu).
@@ -23,7 +25,7 @@ class RoadInfoBar extends StatelessWidget {
         final note = switch (info?.source) {
           'unavailable' => 'Không lấy được dữ liệu đường lúc này',
           null => 'Đang lấy thông tin đường…',
-          _ when info!.maxSpeed == null && info.minSpeed == null && info.stopping == null => 'Chưa có dữ liệu biển báo cho đoạn này',
+          _ when !info!.hasSigns => 'Chưa có dữ liệu biển báo cho đoạn này',
           _ => 'Theo OpenStreetMap — luôn tuân theo biển báo thực tế',
         };
         return Material(
@@ -33,7 +35,7 @@ class RoadInfoBar extends StatelessWidget {
           child: SafeArea(
             top: false,
             child: InkWell(
-              onTap: _explain,
+              onTap: () => explain(),
               child: LayoutBuilder(
                 builder: (context, box) {
                   // Chia đôi màn hình: cửa sổ hẹp / thấp → biển nhỏ hơn, bỏ dòng ghi chú.
@@ -44,6 +46,7 @@ class RoadInfoBar extends StatelessWidget {
                     if (info?.maxSpeed != null) TrafficSign.maxSpeed(info!.maxSpeed!, size: signSize),
                     if (info?.minSpeed != null) TrafficSign.minSpeed(info!.minSpeed!, size: signSize),
                     if (info?.stopping != null) TrafficSign.stopping(info!.stopping!, size: signSize),
+                    ...?info?.signs.map((x) => TrafficSign.fromRoadSign(x, size: signSize)).nonNulls,
                   ];
                   final title = Text(
                     [street, if (info?.ref != null && info!.ref != street) info.ref].join(' · '),
@@ -100,8 +103,9 @@ class RoadInfoBar extends StatelessWidget {
     );
   }
 
-  static void _explain() {
-    final context = NavigationApp.navigatorKey.currentContext;
+  /// Bảng giải thích biển báo. Thanh này nằm ngoài Navigator nên mặc định dùng context của Navigator gốc.
+  static void explain([BuildContext? from]) {
+    final context = from ?? navigatorKey.currentContext;
     if (context == null) return;
     showModalBottomSheet<void>(
       context: context,
@@ -121,6 +125,8 @@ class RoadInfoBar extends StatelessWidget {
                 (TrafficSign.stopping('no_stopping'), 'Cấm dừng và đỗ xe (P.130)'),
                 (TrafficSign.stopping('no_parking'), 'Cấm đỗ xe (P.131a)'),
                 (TrafficSign.stopping('allowed'), 'Được đỗ xe bên phải đường (I.408)'),
+                for (final (code, value, text) in _otherSigns)
+                  (TrafficSign.fromRoadSign(RoadSign(code: code, value: value, label: text))!, text),
               ])
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 5),
@@ -139,6 +145,20 @@ class RoadInfoBar extends StatelessWidget {
     );
   }
 }
+
+/// Các biển khác có thể hiện (mẫu trong bảng giải thích).
+const _otherSigns = [
+  ('no_overtaking', null, 'Cấm vượt (P.125)'),
+  ('no_trucks', null, 'Cấm xe tải, có thể kèm khung giờ (P.106a)'),
+  ('no_cars', null, 'Cấm ô tô (P.103a)'),
+  ('no_motorcycles', null, 'Cấm mô tô, xe máy (P.104)'),
+  ('max_weight', '10 t', 'Hạn chế tải trọng (P.115)'),
+  ('max_height', '4,5 m', 'Hạn chế chiều cao (P.117)'),
+  ('max_width', '2,5 m', 'Hạn chế chiều rộng (P.118)'),
+  ('one_way', null, 'Đường một chiều (I.407a)'),
+  ('toll', null, 'Đường thu phí'),
+  ('speed_camera', null, 'Camera tốc độ phía trước (trong 600 m)'),
+];
 
 class _SpeedNow extends StatelessWidget {
   const _SpeedNow({required this.speed, required this.exceeding, this.compact = false});
@@ -165,108 +185,4 @@ class _SpeedNow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Biển báo giao thông Việt Nam vẽ bằng CustomPainter (không cần ảnh).
-class TrafficSign extends StatelessWidget {
-  const TrafficSign._(this._kind, {this.value, required this.label, this.size = defaultSize});
-
-  factory TrafficSign.maxSpeed(int v, {double size = defaultSize}) =>
-      TrafficSign._(_Kind.maxSpeed, value: v, label: 'Tốc độ tối đa $v km/h', size: size);
-
-  factory TrafficSign.minSpeed(int v, {double size = defaultSize}) =>
-      TrafficSign._(_Kind.minSpeed, value: v, label: 'Tốc độ tối thiểu $v km/h', size: size);
-
-  factory TrafficSign.stopping(String s, {double size = defaultSize}) => switch (s) {
-    'no_stopping' => TrafficSign._(_Kind.noStopping, label: 'Cấm dừng và đỗ xe', size: size),
-    'no_parking' => TrafficSign._(_Kind.noParking, label: 'Cấm đỗ xe', size: size),
-    _ => TrafficSign._(_Kind.parking, label: 'Được đỗ xe', size: size),
-  };
-
-  final _Kind _kind;
-  final int? value;
-  final String label;
-
-  static const defaultSize = 46.0;
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    label: label,
-    // Không dùng Tooltip: thanh thông tin đường nằm ngoài Navigator nên không có Overlay.
-    child: CustomPaint(size: Size.square(size), painter: _SignPainter(_kind, value)),
-  );
-}
-
-enum _Kind { maxSpeed, minSpeed, noStopping, noParking, parking }
-
-class _SignPainter extends CustomPainter {
-  _SignPainter(this.kind, this.value);
-
-  final _Kind kind;
-  final int? value;
-
-  static const _red = Color(0xFFD7141A);
-  static const _blue = Color(0xFF0055A4);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final r = size.width / 2;
-    final fill = Paint()..style = PaintingStyle.fill;
-
-    if (kind == _Kind.parking) {
-      final rect = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(size.width * .14));
-      canvas.drawRRect(rect, fill..color = _blue);
-      canvas.drawRRect(rect.deflate(size.width * .05), Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = size.width * .035
-        ..color = Colors.white);
-      _text(canvas, c, 'P', size.width * .62, Colors.white);
-      return;
-    }
-
-    // Viền trắng mảnh ngoài cùng để nổi trên nền tối.
-    canvas.drawCircle(c, r, fill..color = Colors.white);
-    switch (kind) {
-      case _Kind.maxSpeed:
-        canvas.drawCircle(c, r * .96, fill..color = _red);
-        canvas.drawCircle(c, r * .74, fill..color = Colors.white);
-        _text(canvas, c, '$value', r * (value! >= 100 ? .78 : .95), Colors.black);
-      case _Kind.minSpeed:
-        canvas.drawCircle(c, r * .96, fill..color = _blue);
-        _text(canvas, c, '$value', r * (value! >= 100 ? .8 : 1.0), Colors.white);
-      case _Kind.noStopping:
-      case _Kind.noParking:
-        canvas.drawCircle(c, r * .96, fill..color = _red);
-        canvas.drawCircle(c, r * .74, fill..color = _blue);
-        final bar = Paint()
-          ..color = _red
-          ..strokeWidth = r * .2
-          ..strokeCap = StrokeCap.butt;
-        final d = r * .74 * math.cos(math.pi / 4);
-        canvas.save();
-        canvas.clipPath(Path()..addOval(Rect.fromCircle(center: c, radius: r * .74)));
-        canvas.drawLine(c.translate(-d, -d), c.translate(d, d), bar);
-        if (kind == _Kind.noStopping) canvas.drawLine(c.translate(d, -d), c.translate(-d, d), bar);
-        canvas.restore();
-      case _Kind.parking:
-        break;
-    }
-  }
-
-  void _text(Canvas canvas, Offset center, String s, double fontSize, Color color) {
-    final tp = TextPainter(
-      text: TextSpan(
-        text: s,
-        style: TextStyle(color: color, fontSize: fontSize, fontWeight: FontWeight.w800, height: 1, letterSpacing: -.5),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
-  }
-
-  @override
-  bool shouldRepaint(_SignPainter old) => old.kind != kind || old.value != value;
 }

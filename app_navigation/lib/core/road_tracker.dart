@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
 
 import 'api.dart';
+import 'driving_mode.dart';
 import 'location.dart';
 import 'models.dart';
 
@@ -34,6 +35,7 @@ class RoadTracker extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<Position>? _sub;
   Position? _queriedAt;
   DateTime? _queriedTime;
+  DateTime? _attemptTime;
   bool _busy = false;
   bool _started = false;
 
@@ -69,12 +71,17 @@ class RoadTracker extends ChangeNotifier with WidgetsBindingObserver {
     final last = _queriedAt;
     final moved = last == null ? double.infinity : LocationService.distance(last.latitude, last.longitude, p.latitude, p.longitude);
     final old = _queriedTime == null || DateTime.now().difference(_queriedTime!) > _maxAge;
-    if (moved >= _minMove || (old && moved >= 10) || info == null) _query(p);
+    // Chế độ lái xe: cập nhật dày hơn để biển đổi kịp khi rẽ sang đường khác.
+    final minMove = DrivingMode.instance.active ? 30.0 : _minMove;
+    // Chưa có dữ liệu (vd mất mạng): thử lại cách nhau ≥ 5 giây, không phải mỗi giây theo GPS.
+    final retry = info == null && (_attemptTime == null || DateTime.now().difference(_attemptTime!) > const Duration(seconds: 5));
+    if (moved >= minMove || (old && moved >= 10) || retry) _query(p);
   }
 
   Future<void> _query(Position p) async {
     if (_busy) return;
     _busy = true;
+    _attemptTime = DateTime.now();
     try {
       // Hướng chỉ tin được khi xe đang chạy (đứng yên GPS trả hướng ngẫu nhiên).
       final heading = p.speed > 2 && p.heading >= 0 ? p.heading : null;

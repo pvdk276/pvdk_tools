@@ -30,7 +30,8 @@ class NavigationController extends Controller
         $data = $request->validate($this->latLng() + [
             'category' => ['required_without:q', 'nullable', Rule::in(array_keys(VietmapService::CATEGORIES))],
             'q' => 'required_without:category|nullable|string|min:2|max:100',
-            'radius' => 'nullable|integer|min:500|max:20000',
+            // Trạm dừng nghỉ trên cao tốc cách nhau hàng chục km.
+            'radius' => 'nullable|integer|min:500|max:50000',
         ]);
         $text = $data['q'] ?? VietmapService::CATEGORIES[$data['category']]['query'];
         set_time_limit(60);

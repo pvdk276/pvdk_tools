@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:geolocator/geolocator.dart';
 
 class LocationException implements Exception {
@@ -44,8 +46,12 @@ class LocationService {
     return last!;
   }
 
+  /// Cập nhật mỗi giây (không lọc theo quãng đường): xe dừng đèn đỏ thì tốc độ về 0 ngay,
+  /// thay vì giữ số cũ do không có điểm mới.
   static Stream<Position> stream() => Geolocator.getPositionStream(
-    locationSettings: const LocationSettings(accuracy: LocationAccuracy.bestForNavigation, distanceFilter: 5),
+    locationSettings: Platform.isAndroid
+        ? AndroidSettings(accuracy: LocationAccuracy.bestForNavigation, intervalDuration: const Duration(seconds: 1))
+        : const LocationSettings(accuracy: LocationAccuracy.bestForNavigation),
   ).map((p) => last = p);
 
   static double distance(double lat1, double lng1, double lat2, double lng2) =>

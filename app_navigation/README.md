@@ -1,6 +1,6 @@
 # Dẫn Đường (app_navigation)
 
-Tìm cây xăng, bãi đỗ xe, nhà hàng, cửa hàng quanh vị trí hiện tại. Bấm vào địa điểm thì mở **Google Maps** hoặc **Vietmap / app bản đồ khác** với tọa độ để dẫn đường. Có trợ lý AI hiểu tiếng Việt (gõ hoặc nói), thanh thông tin đường luôn hiển thị và phần chạy trên **Android Auto**.
+Tìm cây xăng, bãi đỗ xe, nhà hàng, cửa hàng, trạm dừng nghỉ quanh vị trí hiện tại; lưu **địa điểm yêu thích** (trên máy, không cần tài khoản). Bấm vào địa điểm thì mở **Google Maps** hoặc **Vietmap / app bản đồ khác** với tọa độ để dẫn đường. Có trợ lý AI hiểu tiếng Việt (gõ hoặc nói), thanh thông tin đường luôn hiển thị và phần chạy trên **Android Auto**.
 
 ## Kiến trúc
 
@@ -15,6 +15,29 @@ Nguồn dữ liệu:
 - **Tìm địa điểm**: Vietmap Search/Autocomplete/Place v4. Khóa nằm trên máy chủ (`VIETMAP_API_KEY`), vì Vietmap yêu cầu gọi API phía server.
 - **Tên đường, tốc độ tối đa/tối thiểu, dừng đỗ**: OpenStreetMap qua Overpass. API Vietmap không cung cấp các thông tin này. Ở Việt Nam dữ liệu OSM còn thiếu nhiều, nên app chỉ hiện biển khi có dữ liệu và không tự suy ra.
 - **Trợ lý AI**: Ollama, dùng chung cấu hình `OLLAMA_*` với finance.
+
+## Android Auto
+
+Màn đầu trên xe:
+- **Đoạn đường hiện tại**: tên đường, biển quan trọng nhất làm ảnh, các biển còn lại chèn trong dòng chữ; tự làm mới mỗi 10 giây khi màn này đang hiện. Bấm vào để xem từng biển.
+- **Yêu thích**: đọc chung danh sách đã lưu trên điện thoại.
+- **Cây xăng, Bãi đỗ xe, Trạm dừng nghỉ** (nhà hàng / cửa hàng chỉ có trên điện thoại vì nhóm POI của Android Auto dành cho đỗ xe, sạc, nhiên liệu).
+- Bấm địa điểm → **Dẫn đường** mở app dẫn đường của xe (Google Maps...).
+
+Khi Google Maps đang dẫn đường, màn hình xe là của Google Maps — muốn xem biển liên tục thì dùng **Chế độ lái xe** trên điện thoại.
+
+## Biển báo hiển thị
+
+Tốc độ tối đa / tối thiểu, cấm dừng đỗ / cấm đỗ / được đỗ, và nếu OpenStreetMap có: cấm vượt, cấm ô tô / xe tải (kể cả theo khung giờ) / mô tô / xe cơ giới, hạn chế tải trọng / chiều cao / chiều rộng, đường một chiều, đường thu phí, camera tốc độ phía trước (≤ 600 m, theo hướng đi).
+
+## Chế độ lái xe
+
+Dùng khi **màn hình xe (Android Auto) chạy Google Maps dẫn đường** và điện thoại gắn trên giá đỡ mở app này:
+- Toàn màn hình, nền tối, tốc độ hiện tại cỡ lớn (đỏ khi vượt tốc độ tối đa), tên đường, biển tốc độ tối đa / tối thiểu, dừng đỗ.
+- Giữ màn hình sáng, vị trí cập nhật mỗi giây, thông tin đường mỗi 30 m.
+- Bật / tắt bằng tay: nút ô tô trên màn hình chính (hoặc menu ⋮), nút **Thoát** để tắt.
+- Tự bật khi điện thoại kết nối Android Auto, tự đóng khi ngắt (chỉ khi do xe tự mở). Tắt tính năng tự bật trong menu ⋮ → *Tự bật khi kết nối Android Auto*.
+- Luật giao thông cấm cầm / dùng điện thoại khi lái: chỉ để trên giá đỡ và liếc nhìn.
 
 ## Cấu hình máy chủ (`backend_tools/.env`)
 

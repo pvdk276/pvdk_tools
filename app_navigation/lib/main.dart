@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'core/driving_mode.dart';
+import 'core/nav_key.dart';
 import 'core/road_tracker.dart';
 import 'screens/home_screen.dart';
 import 'widgets/road_info_bar.dart';
@@ -8,14 +10,13 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   // Đã có quyền vị trí từ lần trước thì hiện thông tin đường ngay.
   RoadTracker.instance.start();
+  // Nghe kết nối Android Auto để tự mở Chế độ lái xe.
+  DrivingMode.instance.init();
   runApp(const NavigationApp());
 }
 
 class NavigationApp extends StatelessWidget {
   const NavigationApp({super.key});
-
-  /// Thanh thông tin đường nằm ngoài Navigator: dùng khóa này để mở bottom sheet.
-  static final navigatorKey = GlobalKey<NavigatorState>();
 
   static ThemeData _theme(Brightness b) {
     final dark = b == Brightness.dark;
@@ -49,8 +50,13 @@ class NavigationApp extends StatelessWidget {
         final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
         return Column(
           children: [
-            Expanded(child: MediaQuery.removePadding(context: context, removeBottom: !keyboard, child: child!)),
-            Visibility(visible: !keyboard, maintainState: true, child: const RoadInfoBar()),
+            Expanded(child: MediaQuery.removePadding(context: context, removeBottom: !keyboard && !DrivingMode.instance.active, child: child!)),
+            // Chế độ lái xe đã hiện thông tin to toàn màn hình: ẩn thanh nhỏ.
+            ListenableBuilder(
+              listenable: DrivingMode.instance,
+              builder: (_, bar) => Visibility(visible: !keyboard && !DrivingMode.instance.active, maintainState: true, child: bar!),
+              child: const RoadInfoBar(),
+            ),
           ],
         );
       },

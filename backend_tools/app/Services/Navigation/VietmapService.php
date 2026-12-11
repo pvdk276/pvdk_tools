@@ -21,6 +21,7 @@ class VietmapService
         'parking' => ['label' => 'Bãi đỗ xe', 'query' => 'bãi đỗ xe'],
         'restaurant' => ['label' => 'Nhà hàng', 'query' => 'nhà hàng'],
         'store' => ['label' => 'Cửa hàng', 'query' => 'cửa hàng tiện lợi'],
+        'rest_stop' => ['label' => 'Trạm dừng nghỉ', 'query' => 'trạm dừng nghỉ'],
     ];
 
     /**

@@ -45,8 +45,8 @@ Route::prefix('navigation')->middleware('app:navigation')->group(function () {
         Route::get('reverse', [NavigationController::class, 'reverse']);
         Route::get('ai/health', [NavigationController::class, 'aiHealth']);
     });
-    // Gọi định kỳ khi xe chạy (~mỗi 15 giây / 50 m).
-    Route::get('road', [NavigationController::class, 'road'])->middleware('throttle:60,1,nav-road');
+    // Gọi định kỳ khi xe chạy (mỗi 30–50 m hoặc 20 giây; cao tốc ~1 lần / 1–2 giây).
+    Route::get('road', [NavigationController::class, 'road'])->middleware('throttle:120,1,nav-road');
     Route::post('ai/chat', [NavigationController::class, 'chat'])->middleware('throttle:20,1,nav-ai');
 });
 

@@ -24,13 +24,14 @@ class RoadInfoService
 
     /**
      * @param  float|null  $heading  hướng đi (độ, 0 = Bắc) — chọn đúng đường ở ngã tư và đúng chiều / bên đường.
-     * @return array{street:?string,ref:?string,highway:?string,max_speed:?int,min_speed:?int,stopping:?string,oneway:bool,source:string}
+     * @return array{street:?string,ref:?string,highway:?string,max_speed:?int,min_speed:?int,stopping:?string,oneway:bool,signs:list<array{code:string,value:?string,label:string}>,source:string}
      */
     public function at(float $lat, float $lng, ?float $heading): array
     {
         // Ô ~11 m: xe đứng yên / chạy chậm không gọi lại Overpass.
         $cell = sprintf('%.4f:%.4f', $lat, $lng);
-        $ways = Cache::remember("nav:road:ways:$cell", now()->addDay(), fn () => $this->ways($lat, $lng));
+        $data = Cache::remember("nav:road:v2:$cell", now()->addDay(), fn () => $this->fetch($lat, $lng));
+        $ways = $data['ways'] ?? null;
 
         $way = $this->nearest($ways ?? [], $lat, $lng, $heading);
         $tags = $way['tags'] ?? [];
@@ -38,7 +39,7 @@ class RoadInfoService
 
         $street = $tags['name:vi'] ?? $tags['name'] ?? null;
         // unavailable: Overpass lỗi (app ghi "không lấy được"), none: không có đường OSM gần đây.
-        $source = $ways === null ? 'unavailable' : ($way ? 'osm' : 'none');
+        $source = $data === null ? 'unavailable' : ($way ? 'osm' : 'none');
         if (! $street) {
             // Lưu '' khi không có tên: Cache::remember không lưu null nên sẽ gọi lại Vietmap mỗi lần.
             $street = Cache::remember("nav:road:street:$cell", now()->addDay(), fn () => $this->streetFromVietmap($lat, $lng) ?? '') ?: null;
@@ -51,18 +52,26 @@ class RoadInfoService
             'max_speed' => self::speed($tags['maxspeed:'.($forward ? 'forward' : 'backward')] ?? $tags['maxspeed'] ?? null),
             'min_speed' => self::speed($tags['minspeed:'.($forward ? 'forward' : 'backward')] ?? $tags['minspeed'] ?? null),
             'stopping' => $way ? self::stopping($tags, $forward) : null,
-            'oneway' => in_array($tags['oneway'] ?? null, ['yes', '1', '-1'], true) || in_array($tags['highway'] ?? null, ['motorway', 'motorway_link'], true),
+            'oneway' => self::oneway($tags),
+            // Biển khác ngoài tốc độ / dừng đỗ (chỉ khi OSM có thẻ), xếp theo mức quan trọng.
+            'signs' => [
+                ...($way ? self::wayRestrictions($tags, $forward) : []),
+                ...self::camerasAhead($data['cameras'] ?? [], $lat, $lng, $heading),
+            ],
             'source' => $source,
         ];
     }
 
-    /** Các đường trong bán kính 30 m (null = Overpass lỗi, không cache lâu). */
-    private function ways(float $lat, float $lng): ?array
+    /** Các đường trong 30 m + camera tốc độ trong 600 m (null = Overpass lỗi, không cache lâu). */
+    private function fetch(float $lat, float $lng): ?array
     {
         if (Cache::has('nav:overpass:down')) {
             return null;
         }
-        $query = sprintf('[out:json][timeout:8];way(around:30,%F,%F)[highway~"^(%s)$"];out tags geom;', $lat, $lng, self::HIGHWAYS);
+        $query = sprintf(
+            '[out:json][timeout:8];(way(around:30,%1$F,%2$F)[highway~"^(%3$s)$"];node(around:600,%1$F,%2$F)[highway=speed_camera];);out tags geom;',
+            $lat, $lng, self::HIGHWAYS,
+        );
         try {
             $res = Http::timeout(10)->asForm()->withHeaders(['User-Agent' => 'pvdk-tools-navigation/1.0'])
                 ->post(config('services.overpass.url'), ['data' => $query]);
@@ -79,12 +88,20 @@ class RoadInfoService
             return null;
         }
 
-        return collect($res->json('elements') ?? [])
-            ->filter(fn ($e) => ($e['type'] ?? '') === 'way' && ! empty($e['geometry']))
-            ->map(fn ($e) => [
-                'tags' => $e['tags'] ?? [],
-                'geometry' => array_map(fn ($p) => [(float) $p['lat'], (float) $p['lon']], $e['geometry']),
-            ])->values()->all();
+        $elements = collect($res->json('elements') ?? []);
+
+        return [
+            'ways' => $elements
+                ->filter(fn ($e) => ($e['type'] ?? '') === 'way' && ! empty($e['geometry']))
+                ->map(fn ($e) => [
+                    'tags' => $e['tags'] ?? [],
+                    'geometry' => array_map(fn ($p) => [(float) $p['lat'], (float) $p['lon']], $e['geometry']),
+                ])->values()->all(),
+            'cameras' => $elements
+                ->filter(fn ($e) => ($e['type'] ?? '') === 'node' && isset($e['lat'], $e['lon']))
+                ->map(fn ($e) => [(float) $e['lat'], (float) $e['lon'], self::speed($e['tags']['maxspeed'] ?? null)])
+                ->values()->all(),
+        ];
     }
 
     /** Đường gần nhất, ưu tiên đường cùng phương với hướng xe; kèm chiều đi so với chiều vẽ đường. */
@@ -131,6 +148,112 @@ class RoadInfoService
         $bearing = fmod(rad2deg(atan2($dx, $dy)) + 360, 360);
 
         return [sqrt($px * $px + $py * $py), $bearing];
+    }
+
+    private static function oneway(array $tags): bool
+    {
+        return in_array($tags['oneway'] ?? null, ['yes', '1', '-1'], true)
+            || (! isset($tags['oneway']) && in_array($tags['highway'] ?? null, ['motorway', 'motorway_link'], true))
+            || ($tags['junction'] ?? null) === 'roundabout';
+    }
+
+    /**
+     * Biển cấm / hạn chế khác của đoạn đường theo thẻ OSM (theo chiều xe nếu thẻ có :forward / :backward).
+     *
+     * @return list<array{code:string,value:?string,label:string}>
+     */
+    private static function wayRestrictions(array $tags, bool $forward): array
+    {
+        $dir = $forward ? 'forward' : 'backward';
+        $tag = fn (string $k) => $tags["$k:$dir"] ?? $tags[$k] ?? null;
+        $out = [];
+
+        if ($tag('overtaking') === 'no') {
+            $out[] = ['code' => 'no_overtaking', 'value' => null, 'label' => 'Cấm vượt'];
+        }
+        if (self::oneway($tags)) {
+            $out[] = ['code' => 'one_way', 'value' => null, 'label' => 'Đường một chiều'];
+        }
+
+        // Cấm theo loại xe (kể cả theo giờ: "no @ (06:00-21:00)").
+        foreach ([
+            'motor_vehicle' => ['no_motor_vehicles', 'Cấm xe cơ giới'],
+            'motorcar' => ['no_cars', 'Cấm ô tô'],
+            'hgv' => ['no_trucks', 'Cấm xe tải'],
+            'motorcycle' => ['no_motorcycles', 'Cấm mô tô, xe máy'],
+        ] as $key => [$code, $label]) {
+            if (in_array($tag($key), ['no', 'private'], true)) {
+                $out[] = ['code' => $code, 'value' => null, 'label' => $label];
+            } elseif ($when = self::conditionalNo($tag("$key:conditional"))) {
+                $out[] = ['code' => $code, 'value' => $when, 'label' => "$label $when"];
+            }
+        }
+
+        foreach ([
+            'maxweight' => ['max_weight', 't', 'Hạn chế tải trọng'],
+            'maxheight' => ['max_height', 'm', 'Hạn chế chiều cao'],
+            'maxwidth' => ['max_width', 'm', 'Hạn chế chiều rộng'],
+        ] as $key => [$code, $unit, $label]) {
+            $v = $tag($key);
+            if ($v !== null && preg_match('/^\s*(\d+(?:[.,]\d+)?)\s*(t|m)?\s*$/i', $v, $m)) {
+                // "4.50" → "4,5"; "10" giữ nguyên (chỉ cắt số 0 sau dấu thập phân).
+                $num = (string) (float) str_replace(',', '.', $m[1]);
+                $num = str_replace('.', ',', $num);
+                $value = $num.' '.$unit;
+                $out[] = ['code' => $code, 'value' => $value, 'label' => "$label $value"];
+            }
+        }
+
+        if (($tags['toll'] ?? null) === 'yes') {
+            $out[] = ['code' => 'toll', 'value' => null, 'label' => 'Đường thu phí'];
+        }
+
+        return $out;
+    }
+
+    /** "no @ (06:00-21:00)" → "06:00–21:00"; điều kiện khác (trọng lượng, ngày) → "có điều kiện". */
+    private static function conditionalNo(?string $v): ?string
+    {
+        if ($v === null || ! preg_match('/^\s*no\s*@\s*\(?(.+?)\)?\s*$/i', explode(';', $v)[0], $m)) {
+            return null;
+        }
+        if (preg_match_all('/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/', $m[1], $t, PREG_SET_ORDER)) {
+            return implode(', ', array_map(fn ($x) => "{$x[1]}–{$x[2]}", $t));
+        }
+
+        return 'có điều kiện';
+    }
+
+    /**
+     * Camera tốc độ phía trước (lệch hướng đi ≤ 40°) trong 600 m — gần nhất. Không có hướng (xe đứng yên) thì bỏ qua
+     * để không báo camera ở phía sau / đường bên cạnh.
+     *
+     * @return list<array{code:string,value:?string,label:string}>
+     */
+    private static function camerasAhead(array $cameras, float $lat, float $lng, ?float $heading): array
+    {
+        if ($heading === null) {
+            return [];
+        }
+        $best = null;
+        foreach ($cameras as [$clat, $clng, $limit]) {
+            $d = VietmapService::distance($lat, $lng, $clat, $clng);
+            $bearing = fmod(rad2deg(atan2(
+                sin(deg2rad($clng - $lng)) * cos(deg2rad($clat)),
+                cos(deg2rad($lat)) * sin(deg2rad($clat)) - sin(deg2rad($lat)) * cos(deg2rad($clat)) * cos(deg2rad($clng - $lng)),
+            )) + 360, 360);
+            $diff = abs(fmod($heading - $bearing + 540, 360) - 180);
+            if ($d >= 15 && $diff <= 40 && (! $best || $d < $best[0])) {
+                $best = [$d, $limit];
+            }
+        }
+        if (! $best) {
+            return [];
+        }
+        $dist = (int) (round($best[0] / 50) * 50);
+        $value = $dist.' m';
+
+        return [['code' => 'speed_camera', 'value' => $value, 'label' => "Camera tốc độ phía trước $value".($best[1] ? " (giới hạn {$best[1]} km/h)" : '')]];
     }
 
     /** "50", "50 km/h" → 50; "30 mph" → 48; "VN:urban", "none", "signals"... → null (không đoán). */

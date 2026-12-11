@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../core/favorites.dart';
 import '../core/format.dart';
 import '../core/location.dart';
 import '../core/models.dart';
@@ -83,7 +84,7 @@ class PlaceTile extends StatelessWidget {
         children: [
           if (place.distanceM != null)
             Text(formatDistance(place.distanceM), style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500)),
-          const SizedBox(width: 4),
+          FavoriteButton(place: place),
           Icon(Icons.directions_rounded, color: cs.primary),
         ],
       ),
@@ -121,6 +122,39 @@ class MessageView extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Nút ☆ thêm / bỏ địa điểm yêu thích.
+class FavoriteButton extends StatelessWidget {
+  const FavoriteButton({super.key, required this.place});
+
+  final Place place;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Favorites.instance,
+      builder: (context, _) {
+        final on = Favorites.instance.contains(place);
+        return IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: on ? 'Bỏ khỏi yêu thích' : 'Lưu vào yêu thích',
+          icon: Icon(on ? Icons.star_rounded : Icons.star_outline_rounded, color: on ? const Color(0xFFFFB300) : null),
+          onPressed: () async {
+            final messenger = ScaffoldMessenger.of(context);
+            try {
+              final added = await Favorites.instance.toggle(place);
+              messenger
+                ..hideCurrentSnackBar()
+                ..showSnackBar(SnackBar(content: Text(added ? 'Đã lưu "${place.name}" vào yêu thích' : 'Đã bỏ khỏi yêu thích')));
+            } catch (e) {
+              messenger.showSnackBar(SnackBar(content: Text('$e')));
+            }
+          },
+        );
+      },
     );
   }
 }
