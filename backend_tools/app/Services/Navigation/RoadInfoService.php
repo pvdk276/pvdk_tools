@@ -1,0 +1,195 @@
+<?php
+
+namespace App\Services\Navigation;
+
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+/**
+ * Thông tin đoạn đường tại vị trí xe: tên đường, tốc độ tối đa / tối thiểu, có được dừng / đỗ không.
+ *
+ * API Vietmap không trả các thông tin này nên lấy từ OpenStreetMap (Overpass API). Ở Việt Nam dữ liệu
+ * tốc độ / dừng đỗ còn thiếu nhiều: chỉ trả giá trị có gắn thẻ thật, KHÔNG tự suy ra (hiển thị sai biển
+ * cho tài xế nguy hiểm hơn là để trống). Tên đường thiếu thì dùng Vietmap reverse.
+ */
+class RoadInfoService
+{
+    private const HIGHWAYS = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road'
+        .'|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
+
+    public function __construct(private VietmapService $maps) {}
+
+    /**
+     * @param  float|null  $heading  hướng đi (độ, 0 = Bắc) — chọn đúng đường ở ngã tư và đúng chiều / bên đường.
+     * @return array{street:?string,ref:?string,highway:?string,max_speed:?int,min_speed:?int,stopping:?string,oneway:bool,source:string}
+     */
+    public function at(float $lat, float $lng, ?float $heading): array
+    {
+        // Ô ~11 m: xe đứng yên / chạy chậm không gọi lại Overpass.
+        $cell = sprintf('%.4f:%.4f', $lat, $lng);
+        $ways = Cache::remember("nav:road:ways:$cell", now()->addDay(), fn () => $this->ways($lat, $lng));
+
+        $way = $this->nearest($ways ?? [], $lat, $lng, $heading);
+        $tags = $way['tags'] ?? [];
+        $forward = $way['forward'] ?? true;
+
+        $street = $tags['name:vi'] ?? $tags['name'] ?? null;
+        // unavailable: Overpass lỗi (app ghi "không lấy được"), none: không có đường OSM gần đây.
+        $source = $ways === null ? 'unavailable' : ($way ? 'osm' : 'none');
+        if (! $street) {
+            // Lưu '' khi không có tên: Cache::remember không lưu null nên sẽ gọi lại Vietmap mỗi lần.
+            $street = Cache::remember("nav:road:street:$cell", now()->addDay(), fn () => $this->streetFromVietmap($lat, $lng) ?? '') ?: null;
+        }
+
+        return [
+            'street' => $street,
+            'ref' => $tags['ref'] ?? null,
+            'highway' => $tags['highway'] ?? null,
+            'max_speed' => self::speed($tags['maxspeed:'.($forward ? 'forward' : 'backward')] ?? $tags['maxspeed'] ?? null),
+            'min_speed' => self::speed($tags['minspeed:'.($forward ? 'forward' : 'backward')] ?? $tags['minspeed'] ?? null),
+            'stopping' => $way ? self::stopping($tags, $forward) : null,
+            'oneway' => in_array($tags['oneway'] ?? null, ['yes', '1', '-1'], true) || in_array($tags['highway'] ?? null, ['motorway', 'motorway_link'], true),
+            'source' => $source,
+        ];
+    }
+
+    /** Các đường trong bán kính 30 m (null = Overpass lỗi, không cache lâu). */
+    private function ways(float $lat, float $lng): ?array
+    {
+        if (Cache::has('nav:overpass:down')) {
+            return null;
+        }
+        $query = sprintf('[out:json][timeout:8];way(around:30,%F,%F)[highway~"^(%s)$"];out tags geom;', $lat, $lng, self::HIGHWAYS);
+        try {
+            $res = Http::timeout(10)->asForm()->withHeaders(['User-Agent' => 'pvdk-tools-navigation/1.0'])
+                ->post(config('services.overpass.url'), ['data' => $query]);
+        } catch (ConnectionException $e) {
+            Log::warning('Overpass không kết nối được', ['error' => $e->getMessage()]);
+            Cache::put('nav:overpass:down', true, 30); // Tạm nghỉ 30 giây: không bắt từng request chờ timeout.
+
+            return null;
+        }
+        if (! $res->successful()) {
+            Log::warning('Overpass lỗi', ['status' => $res->status()]);
+            Cache::put('nav:overpass:down', true, 30);
+
+            return null;
+        }
+
+        return collect($res->json('elements') ?? [])
+            ->filter(fn ($e) => ($e['type'] ?? '') === 'way' && ! empty($e['geometry']))
+            ->map(fn ($e) => [
+                'tags' => $e['tags'] ?? [],
+                'geometry' => array_map(fn ($p) => [(float) $p['lat'], (float) $p['lon']], $e['geometry']),
+            ])->values()->all();
+    }
+
+    /** Đường gần nhất, ưu tiên đường cùng phương với hướng xe; kèm chiều đi so với chiều vẽ đường. */
+    private function nearest(array $ways, float $lat, float $lng, ?float $heading): ?array
+    {
+        $best = null;
+        $bestScore = INF;
+        foreach ($ways as $w) {
+            $g = $w['geometry'];
+            for ($i = 0; $i < count($g) - 1; $i++) {
+                [$d, $bearing] = self::segment($lat, $lng, $g[$i], $g[$i + 1]);
+                $score = $d;
+                $forward = true;
+                if ($heading !== null) {
+                    $diff = abs(fmod($heading - $bearing + 540, 360) - 180); // 0..180
+                    $forward = $diff <= 90;
+                    // Lệch phương (vd đường cắt ngang ở ngã tư) bị phạt như xa thêm tới 25 m.
+                    $score += min($diff, 180 - $diff) / 90 * 25;
+                }
+                if ($score < $bestScore) {
+                    $bestScore = $score;
+                    $best = $w + ['forward' => $forward, 'distance' => $d];
+                }
+            }
+        }
+
+        return $best && $best['distance'] <= 35 ? $best : null;
+    }
+
+    /** [khoảng cách (m) từ điểm tới đoạn AB, hướng AB (độ)] — chiếu phẳng cục bộ, đủ chính xác ở vài chục mét. */
+    private static function segment(float $lat, float $lng, array $a, array $b): array
+    {
+        $k = cos(deg2rad($lat));
+        $ax = ($a[1] - $lng) * 111320 * $k;
+        $ay = ($a[0] - $lat) * 110540;
+        $bx = ($b[1] - $lng) * 111320 * $k;
+        $by = ($b[0] - $lat) * 110540;
+        $dx = $bx - $ax;
+        $dy = $by - $ay;
+        $len2 = $dx * $dx + $dy * $dy;
+        $t = $len2 > 0 ? max(0, min(1, -($ax * $dx + $ay * $dy) / $len2)) : 0;
+        $px = $ax + $t * $dx;
+        $py = $ay + $t * $dy;
+        $bearing = fmod(rad2deg(atan2($dx, $dy)) + 360, 360);
+
+        return [sqrt($px * $px + $py * $py), $bearing];
+    }
+
+    /** "50", "50 km/h" → 50; "30 mph" → 48; "VN:urban", "none", "signals"... → null (không đoán). */
+    private static function speed(?string $v): ?int
+    {
+        if ($v === null || ! preg_match('/^\s*(\d+(?:\.\d+)?)\s*(km\/h|kmh|mph)?\s*$/i', explode(';', $v)[0], $m)) {
+            return null;
+        }
+        $n = (float) $m[1];
+
+        return (int) round(strtolower($m[2] ?? '') === 'mph' ? $n * 1.609 : $n);
+    }
+
+    /**
+     * Dừng / đỗ bên phải theo chiều xe chạy (Việt Nam đi bên phải):
+     * "no_stopping" cấm dừng và đỗ, "no_parking" cấm đỗ, "allowed" được đỗ, null = chưa có dữ liệu.
+     */
+    private static function stopping(array $tags, bool $forward): ?string
+    {
+        // Chiều xe ngược chiều vẽ đường thì "bên phải" của xe là bên trái của đường.
+        $sides = ['both', $forward ? 'right' : 'left'];
+        $values = [];
+        foreach ($sides as $side) {
+            foreach (["parking:$side:restriction", "parking:condition:$side", "parking:lane:$side", "parking:$side"] as $key) {
+                if (isset($tags[$key])) {
+                    $values[] = $tags[$key];
+                }
+            }
+        }
+        if (($tags['highway'] ?? null) === 'motorway') {
+            $values[] = 'no_stopping'; // Cao tốc: cấm dừng đỗ ngoài làn dừng khẩn cấp.
+        }
+        if (! $values) {
+            return null;
+        }
+        if (array_intersect($values, ['no_stopping'])) {
+            return 'no_stopping';
+        }
+        if (array_intersect($values, ['no_parking', 'no', 'separate'])) {
+            return in_array('separate', $values, true) && ! array_intersect($values, ['no_parking', 'no']) ? null : 'no_parking';
+        }
+        if (array_intersect($values, ['lane', 'street_side', 'on_kerb', 'half_on_kerb', 'shoulder', 'yes', 'parallel', 'diagonal', 'perpendicular', 'free', 'ticket', 'customers'])) {
+            return 'allowed';
+        }
+
+        return null;
+    }
+
+    /** "197 Trần Phú" → "Trần Phú". */
+    private function streetFromVietmap(float $lat, float $lng): ?string
+    {
+        try {
+            $r = $this->maps->reverse($lat, $lng);
+        } catch (HttpException) {
+            return null;
+        }
+        $name = trim((string) ($r['name'] ?? ''));
+        $name = preg_replace('/^(số\s+)?[\d][\w\/\-]*\s+/iu', '', $name);
+
+        return $name !== '' ? $name : null;
+    }
+}

@@ -45,6 +45,19 @@ return [
         'num_predict' => (int) env('OLLAMA_NUM_PREDICT', 2048),
     ],
 
+    // Bản đồ Việt Nam (app_navigation): khóa "services" chỉ dùng phía máy chủ, không đưa vào app.
+    'vietmap' => [
+        'key' => env('VIETMAP_API_KEY'),
+        'url' => env('VIETMAP_URL', 'https://maps.vietmap.vn/api'),
+        'timeout' => (int) env('VIETMAP_TIMEOUT', 15),
+    ],
+
+    // OpenStreetMap Overpass: tên đường, tốc độ tối đa / tối thiểu, quy định dừng đỗ (Vietmap API không có).
+    // Máy chủ công cộng có giới hạn: lượng dùng lớn nên tự dựng Overpass riêng.
+    'overpass' => [
+        'url' => env('OVERPASS_URL', 'https://overpass-api.de/api/interpreter'),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

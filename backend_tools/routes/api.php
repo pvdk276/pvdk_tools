@@ -17,6 +17,7 @@ use App\Http\Controllers\Finance\RemainingController;
 use App\Http\Controllers\Finance\ReportController;
 use App\Http\Controllers\Finance\StockPortfolioController;
 use App\Http\Controllers\Finance\TransactionController;
+use App\Http\Controllers\Navigation\NavigationController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -29,6 +30,24 @@ Route::prefix('auth')->group(function () {
         Route::get('me', [AuthController::class, 'me']);
         Route::post('logout', [AuthController::class, 'logout']);
     });
+});
+
+/*
+| Tool: Dẫn Đường (app_navigation, cả Android Auto). Không cần đăng nhập; throttle theo IP.
+*/
+// Throttle cùng khóa (tên miền + IP) nếu không có prefix: mỗi nhóm một prefix để đếm riêng.
+Route::prefix('navigation')->middleware('app:navigation')->group(function () {
+    Route::middleware('throttle:120,1,nav')->group(function () {
+        Route::get('categories', [NavigationController::class, 'categories']);
+        Route::get('nearby', [NavigationController::class, 'nearby']);
+        Route::get('search', [NavigationController::class, 'search']);
+        Route::get('place', [NavigationController::class, 'place']);
+        Route::get('reverse', [NavigationController::class, 'reverse']);
+        Route::get('ai/health', [NavigationController::class, 'aiHealth']);
+    });
+    // Gọi định kỳ khi xe chạy (~mỗi 15 giây / 50 m).
+    Route::get('road', [NavigationController::class, 'road'])->middleware('throttle:60,1,nav-road');
+    Route::post('ai/chat', [NavigationController::class, 'chat'])->middleware('throttle:20,1,nav-ai');
 });
 
 /*
