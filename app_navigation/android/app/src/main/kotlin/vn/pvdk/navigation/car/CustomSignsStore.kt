@@ -44,6 +44,23 @@ object CustomSignsStore {
         }.getOrDefault(emptyList())
     }
 
+    /** Biển tự thêm trong bán kính [maxDistM] quanh [loc] (vẽ lên bản đồ trên xe). */
+    fun near(ctx: Context, loc: Location, maxDistM: Float): List<CarMapSign> = load(ctx).mapNotNull { s ->
+        val d = FloatArray(1)
+        Location.distanceBetween(loc.latitude, loc.longitude, s.lat, s.lng, d)
+        if (d[0] > maxDistM) return@mapNotNull null
+        CarMapSign(
+            code = s.code,
+            value = s.value,
+            label = (if (s.hide) "Ẩn: " else "") + s.label.ifBlank { s.code } + " (biển của bạn)",
+            street = s.street,
+            lat = s.lat,
+            lng = s.lng,
+            distanceM = d[0].toInt(),
+            mine = true,
+        )
+    }
+
     /** Áp biển tự thêm lên thông tin đường của vị trí [loc]. */
     fun apply(ctx: Context, loc: Location, road: CarRoadInfo): CarRoadInfo {
         val all = load(ctx)

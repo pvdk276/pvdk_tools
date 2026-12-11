@@ -49,6 +49,18 @@ data class CarRoadInfo(
     }
 }
 
+/** Một biển trên bản đồ của xe (biển OSM máy chủ đã lưu, camera, hoặc biển người dùng tự thêm). */
+data class CarMapSign(
+    val code: String,
+    val value: String?,
+    val label: String,
+    val street: String?,
+    val lat: Double,
+    val lng: Double,
+    val distanceM: Int,
+    val mine: Boolean = false,
+)
+
 data class CarPlace(val name: String, val address: String, val lat: Double, val lng: Double, val distanceM: Int?)
 
 /** Vị trí + gọi /api/navigation/nearby. Các hàm chặn luồng: chỉ gọi từ [io]. */
@@ -63,6 +75,16 @@ object NavBackend {
      * Vị trí hiện tại (chờ tối đa ~10 giây), không có thì lấy vị trí gần nhất hệ điều hành còn nhớ.
      * [maxAgeMs]: vị trí hệ điều hành còn nhớ đủ mới (vd Google Maps đang dẫn đường cập nhật liên tục) thì dùng luôn.
      */
+    /** Vị trí hệ điều hành còn nhớ (bất kể cũ mới), không chờ GPS. */
+    @SuppressLint("MissingPermission")
+    fun lastKnown(ctx: Context): Location? {
+        if (!hasLocationPermission(ctx)) return null
+        val lm = ctx.getSystemService(LocationManager::class.java) ?: return null
+        return listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .maxByOrNull { it.time }
+    }
+
     @SuppressLint("MissingPermission")
     fun location(ctx: Context, maxAgeMs: Long = 0): Location? {
         if (!hasLocationPermission(ctx)) return null
@@ -113,6 +135,65 @@ object NavBackend {
             signs = signs,
             source = o.optString("source", "none"),
         )
+    }
+
+    /**
+     * Biển báo quanh [loc] (≈ [radiusM]) từ dữ liệu đường máy chủ đã lưu (GET /navigation/road/map): mỗi đoạn đường
+     * lấy biển quan trọng nhất (tốc độ → dừng đỗ → biển khác), kèm camera tốc độ. Gần nhất trước.
+     */
+    fun roadMap(ctx: Context, loc: Location, radiusM: Double = 1500.0): List<CarMapSign> {
+        val base = ctx.getString(R.string.nav_api_url).trimEnd('/')
+        val dLat = radiusM / 111_320.0
+        val dLng = radiusM / (111_320.0 * Math.cos(Math.toRadians(loc.latitude)))
+        val f = { v: Double -> "%.5f".format(java.util.Locale.US, v) }
+        val o = JSONObject(
+            get(
+                "$base/navigation/road/map?south=${f(loc.latitude - dLat)}&west=${f(loc.longitude - dLng)}" +
+                    "&north=${f(loc.latitude + dLat)}&east=${f(loc.longitude + dLng)}",
+                timeoutMs = 10_000,
+            ),
+        )
+        fun dist(lat: Double, lng: Double): Int {
+            val d = FloatArray(1)
+            Location.distanceBetween(loc.latitude, loc.longitude, lat, lng, d)
+            return d[0].toInt()
+        }
+        val out = mutableListOf<CarMapSign>()
+        val markers = o.optJSONArray("markers")
+        for (i in 0 until (markers?.length() ?: 0)) {
+            val m = markers!!.optJSONObject(i) ?: continue
+            val lat = m.optDouble("lat"); val lng = m.optDouble("lng")
+            val list = buildList {
+                if (!m.isNull("max_speed")) add(CarSign("max_speed", "${m.optInt("max_speed")}", "Tối đa ${m.optInt("max_speed")} km/h"))
+                if (!m.isNull("min_speed")) add(CarSign("min_speed", "${m.optInt("min_speed")}", "Tối thiểu ${m.optInt("min_speed")} km/h"))
+                m.optStringOrNull("stopping")?.takeIf { it != "allowed" }?.let {
+                    add(CarSign(it, null, if (it == "no_stopping") "Cấm dừng, đỗ" else "Cấm đỗ"))
+                }
+                val arr = m.optJSONArray("signs")
+                for (j in 0 until (arr?.length() ?: 0)) {
+                    val x = arr!!.optJSONObject(j) ?: continue
+                    add(CarSign(x.optString("code"), x.optStringOrNull("value"), x.optString("label")))
+                }
+            }
+            val first = list.firstOrNull() ?: continue
+            out += CarMapSign(
+                code = first.code,
+                value = first.value,
+                label = list.joinToString(" · ") { it.label },
+                street = m.optStringOrNull("street"),
+                lat = lat,
+                lng = lng,
+                distanceM = dist(lat, lng),
+            )
+        }
+        val cams = o.optJSONArray("cameras")
+        for (i in 0 until (cams?.length() ?: 0)) {
+            val c = cams!!.optJSONObject(i) ?: continue
+            val lat = c.optDouble("lat"); val lng = c.optDouble("lng")
+            val speed = if (c.isNull("max_speed")) "" else " · ${c.optInt("max_speed")} km/h"
+            out += CarMapSign("speed_camera", null, "Camera tốc độ$speed", null, lat, lng, dist(lat, lng))
+        }
+        return out.sortedBy { it.distanceM }
     }
 
     private fun JSONObject.optStringOrNull(key: String): String? =

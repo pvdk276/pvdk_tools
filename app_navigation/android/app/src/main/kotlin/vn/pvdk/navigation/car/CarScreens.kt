@@ -39,7 +39,20 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 
-private fun icon(ctx: Context, res: Int) = CarIcon.Builder(IconCompat.createWithResource(ctx, res)).build()
+/**
+ * Icon từ drawable của app, gửi sang Android Auto dưới dạng ảnh (không dùng id tài nguyên): Android Auto giữ bộ tài
+ * nguyên của bản cài trước, nên sau khi cập nhật app (lúc Android Auto đang chạy) id cũ trỏ nhầm sang icon khác.
+ */
+private val iconCache = HashMap<Int, CarIcon>()
+
+private fun icon(ctx: Context, res: Int): CarIcon = iconCache.getOrPut(res) {
+    val d = ContextCompat.getDrawable(ctx, res)!!
+    val px = 96
+    val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+    d.setBounds(0, 0, px, px)
+    d.draw(android.graphics.Canvas(bmp))
+    CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build()
+}
 
 private fun icon(bmp: Bitmap) = CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build()
 
@@ -57,6 +70,17 @@ private class RoadWatcher(private val screen: Screen, private val onChange: () -
     var note: Pair<CarNote, Int>? = null
         private set
 
+    /** Tốc độ xe hiện tại (km/h), null nếu không rõ. */
+    var speedKmh: Int? = null
+        private set
+
+    /** Vị trí lần tra gần nhất (cho màn bản đồ). */
+    var location: Location? = null
+        private set
+
+    /** Một lần tra đang chạy (lấy vị trí có thể chờ ~10 giây): không xếp thêm lượt mới. */
+    @Volatile private var inFlight = false
+
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
 
@@ -65,7 +89,8 @@ private class RoadWatcher(private val screen: Screen, private val onChange: () -
     private val tick = object : Runnable {
         override fun run() {
             refresh()
-            handler.postDelayed(this, 5_000)
+            // Chưa có thông tin (vừa cấp quyền / đang chờ GPS): thử lại nhanh hơn để màn xe tự cập nhật.
+            handler.postDelayed(this, if (info == null) 2_000 else 5_000)
         }
     }
 
@@ -80,9 +105,12 @@ private class RoadWatcher(private val screen: Screen, private val onChange: () -
     }
 
     private fun refresh() {
+        if (inFlight) return
+        inFlight = true
         val ctx = screen.carContext.applicationContext
         NavBackend.io.execute {
             var newNote: Pair<CarNote, Int>? = null
+            var newLoc: Location? = null
             val result = runCatching {
                 // Google Maps đang dẫn đường giữ vị trí hệ thống luôn mới: dùng lại nếu < 15 giây.
                 val loc = NavBackend.location(ctx, maxAgeMs = 15_000)
@@ -90,6 +118,7 @@ private class RoadWatcher(private val screen: Screen, private val onChange: () -
                         if (NavBackend.hasLocationPermission(ctx)) "Chưa lấy được vị trí"
                         else "Mở app trên điện thoại để cấp quyền vị trí"
                     )
+                newLoc = loc
                 newNote = NotesStore.ahead(ctx, loc)?.let { (n, d) -> n to (d / 10) * 10 }
                 val offline = System.currentTimeMillis() < offlineUntil
                 // Tra trên máy trước (vài ms): mất mạng / máy chủ lỗi thì dùng luôn, không chờ.
@@ -117,8 +146,11 @@ private class RoadWatcher(private val screen: Screen, private val onChange: () -
                     signs = road.signs.filter { it.code !in hidden },
                 )
             }
+            inFlight = false
             ContextCompat.getMainExecutor(ctx).execute {
                 if (!running) return@execute
+                newLoc?.let { location = it }
+                speedKmh = newLoc?.takeIf { it.hasSpeed() }?.let { (it.speed * 3.6).toInt() }
                 val newInfo = result.getOrNull() ?: info
                 val newError = result.exceptionOrNull()?.let { if (it is java.io.IOException) "Mất kết nối mạng" else it.message }
                 if (newInfo != info || newError != error || newNote != note) {
@@ -150,7 +182,7 @@ class CategoryScreen(carContext: CarContext) : Screen(carContext) {
                 .setBrowsable(true)
                 .setOnClickListener {
                     screenManager.push(
-                        PlacesScreen(carContext, "Yêu thích", "Chưa có địa điểm yêu thích. Lưu trên điện thoại bằng nút ☆.") { ctx, loc ->
+                        PlacesScreen(carContext, "Yêu thích", "Chưa có địa điểm yêu thích", localOnly = true) { ctx, loc ->
                             FavoritesStore.load(ctx)
                                 .map { p ->
                                     val d = FloatArray(1)
@@ -170,7 +202,7 @@ class CategoryScreen(carContext: CarContext) : Screen(carContext) {
                 .setBrowsable(true)
                 .setOnClickListener {
                     screenManager.push(
-                        PlacesScreen(carContext, "Ghi chú", "Chưa có ghi chú. Trên điện thoại, nói \"ghi chú đoạn đường này hay có ổ gà\".") { ctx, loc ->
+                        PlacesScreen(carContext, "Ghi chú", "Chưa có ghi chú", localOnly = true) { ctx, loc ->
                             NotesStore.load(ctx)
                                 .map { n ->
                                     val d = FloatArray(1)
@@ -191,7 +223,7 @@ class CategoryScreen(carContext: CarContext) : Screen(carContext) {
                     .setBrowsable(true)
                     .setOnClickListener {
                         screenManager.push(
-                            PlacesScreen(carContext, "${c.label} gần bạn", "Không có ${c.label.lowercase()} nào gần đây.") { ctx, loc ->
+                            PlacesScreen(carContext, "${c.label} gần bạn", "Không có ${c.label.lowercase()} gần đây") { ctx, loc ->
                                 NavBackend.nearby(ctx, c, loc.latitude, loc.longitude)
                             },
                         )
@@ -202,6 +234,8 @@ class CategoryScreen(carContext: CarContext) : Screen(carContext) {
         return ListTemplate.Builder()
             .setTitle("KP Auto")
             .setHeaderAction(Action.APP_ICON)
+            // Android Auto không cho đặt nút trong từng dòng danh sách → nút Bản đồ nằm trên đầu, ngay trên dòng đoạn đường.
+            .setActionStrip(ActionStrip.Builder().addAction(mapAction(carContext) { screenManager.push(RoadMapScreen(carContext)) }).build())
             .setSingleList(list.build())
             .build()
     }
@@ -224,6 +258,7 @@ private fun roadRow(ctx: CarContext, info: CarRoadInfo?, error: String?, note: P
     val line2: CharSequence = when {
         // Ghi chú phía trước được ưu tiên; biển chính vẫn hiện ở ảnh lớn, đủ biển ở màn chi tiết.
         note != null -> "📝 ${note.first.text} · ${note.second} m"
+        info == null && error != null -> "Màn này tự cập nhật khi có vị trí"
         info == null -> "Theo OpenStreetMap"
         info.source == "unavailable" -> "Không lấy được dữ liệu đường lúc này"
         info.source == "offline" && signs.isEmpty() -> "Mất mạng — chưa có dữ liệu tải trước cho đoạn này"
@@ -267,10 +302,12 @@ class RoadDetailScreen(carContext: CarContext) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
         val info = road.info
+        val strip = ActionStrip.Builder().addAction(mapAction(carContext) { screenManager.push(RoadMapScreen(carContext)) }).build()
         if (info == null) {
             return PaneTemplate.Builder(Pane.Builder().setLoading(true).build())
                 .setTitle("Đoạn đường hiện tại")
                 .setHeaderAction(Action.BACK)
+                .setActionStrip(strip)
                 .build()
         }
         val pane = Pane.Builder()
@@ -293,6 +330,16 @@ class RoadDetailScreen(carContext: CarContext) : Screen(carContext) {
                 Row.Builder()
                     .setTitle(if (info.source == "unavailable") "Không lấy được dữ liệu đường lúc này" else "Chưa có dữ liệu biển báo cho đoạn này")
                     .addText("Luôn tuân theo biển báo thực tế trên đường")
+                    .setImage(icon(carContext, vn.pvdk.navigation.R.drawable.ic_car_road), Row.IMAGE_TYPE_SMALL)
+                    .build(),
+            )
+            road.speedKmh?.let { v ->
+                pane.addRow(Row.Builder().setTitle(if (v < 3) "Xe đang đứng yên" else "Tốc độ hiện tại: $v km/h").addText(sourceText(info.source)).build())
+            }
+            pane.addRow(
+                Row.Builder()
+                    .setTitle("Thiếu biển? Thêm trên điện thoại")
+                    .addText("Cài đặt → Sửa biển báo → Bản đồ")
                     .build(),
             )
         } else {
@@ -305,6 +352,7 @@ class RoadDetailScreen(carContext: CarContext) : Screen(carContext) {
         return PaneTemplate.Builder(pane.build())
             .setTitle(listOfNotNull(info.street ?: "Đường chưa có tên", info.ref).joinToString(" · "))
             .setHeaderAction(Action.BACK)
+            .setActionStrip(strip)
             .build()
     }
 }
@@ -314,6 +362,8 @@ class PlacesScreen(
     carContext: CarContext,
     private val title: String,
     private val emptyMessage: String,
+    /** Danh sách trên máy (yêu thích, ghi chú): dùng vị trí đã biết, không chờ GPS (mở ngay). */
+    private val localOnly: Boolean = false,
     private val loader: (Context, Location) -> List<CarPlace>,
 ) : Screen(carContext) {
     private var places: List<CarPlace>? = null
@@ -335,7 +385,7 @@ class PlacesScreen(
         NavBackend.io.execute {
             var newNote: Pair<CarNote, Int>? = null
             val result = runCatching {
-                val loc = NavBackend.location(ctx, maxAgeMs = 30_000)
+                val loc = (if (localOnly) NavBackend.lastKnown(ctx) else null) ?: NavBackend.location(ctx, maxAgeMs = 30_000)
                     ?: throw IllegalStateException(
                         if (NavBackend.hasLocationPermission(ctx)) "Chưa lấy được vị trí. Thử lại sau ít giây."
                         else "Mở app KP Auto trên điện thoại và cấp quyền vị trí."
@@ -432,4 +482,232 @@ class PlaceDetailScreen(carContext: CarContext, private val place: CarPlace) : S
             CarToast.makeText(carContext, "Không mở được app dẫn đường trên xe.", CarToast.LENGTH_LONG).show()
         }
     }
+}
+
+private fun mapAction(ctx: CarContext, onClick: () -> Unit) = Action.Builder()
+    .setIcon(icon(ctx, vn.pvdk.navigation.R.drawable.ic_car_map))
+    .setTitle("Bản đồ")
+    .setOnClickListener(onClick)
+    .build()
+
+private fun sourceText(source: String) = when (source) {
+    "osm" -> "Dữ liệu OpenStreetMap"
+    "saved" -> "Dữ liệu đường đã lưu"
+    "offline" -> "Mất mạng — dữ liệu tải trước"
+    "unavailable" -> "Không lấy được dữ liệu đường"
+    else -> "Không có đường OpenStreetMap ở gần"
+}
+
+/** Một dòng trên màn Bản đồ: địa điểm (cây xăng, bãi đỗ, dừng nghỉ, yêu thích, ghi chú) hoặc biển báo. */
+private data class MapItem(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val lat: Double,
+    val lng: Double,
+    /** Icon nhóm (null = biển báo, vẽ bằng hình biển). */
+    val iconRes: Int?,
+    val color: Int,
+    val sign: CarMapSign? = null,
+    val place: CarPlace? = null,
+)
+
+/**
+ * Bản đồ quanh xe: bản đồ của xe + vị trí hiện tại + danh sách gộp mọi thứ quanh đây — cây xăng, bãi đỗ, trạm dừng
+ * nghỉ, yêu thích, ghi chú, biển báo — sắp theo gần nhất, khoảng cách tự cập nhật khi xe chạy (mỗi 5 giây). Đi xa thì
+ * tự tải lại. Dòng đầu là đoạn đường đang đi. Android Auto chỉ cho vài dòng (thường 6) và chỉ vẽ marker cho các dòng đó.
+ */
+class RoadMapScreen(carContext: CarContext) : Screen(carContext) {
+    private val road = RoadWatcher(this) { onRoad() }
+
+    /** Dữ liệu theo nguồn + vị trí đã tải (tải lại khi xe đi xa hơn [reloadM] mét). */
+    private class Source(val reloadM: Float) {
+        var items: List<MapItem> = emptyList()
+        var at: Location? = null
+        var loading = false
+        var error: String? = null
+    }
+
+    private val signs = Source(400f)
+    private val places = Source(1000f)
+    private val local = Source(0f) // yêu thích + ghi chú + biển của bạn: đọc lại mỗi lần (trên máy, nhanh)
+    private var shown: List<String> = emptyList()
+
+    init {
+        lifecycle.addObserver(road)
+    }
+
+    private fun onRoad() {
+        val loc = road.location ?: return invalidate()
+        maybeLoad(signs, loc) { ctx ->
+            NavBackend.roadMap(ctx, loc).map { s ->
+                MapItem("s:${s.lat}:${s.lng}", s.label, s.street ?: "Biển báo", s.lat, s.lng, null, 0xFF8E8E93.toInt(), sign = s)
+            }
+        }
+        maybeLoad(places, loc) { ctx ->
+            CarCategory.entries.flatMap { c ->
+                // Một nhóm lỗi không làm hỏng các nhóm khác.
+                runCatching { NavBackend.nearby(ctx, c, loc.latitude, loc.longitude) }.getOrDefault(emptyList()).map { p ->
+                    MapItem("p:${c.code}:${p.lat}:${p.lng}", p.name, c.label, p.lat, p.lng, c.icon, categoryColor(c.code), place = p)
+                }
+            }
+        }
+        maybeLoad(local, loc, always = true) { ctx ->
+            FavoritesStore.load(ctx).map { p ->
+                MapItem("f:${p.lat}:${p.lng}", p.name, "Yêu thích", p.lat, p.lng, vn.pvdk.navigation.R.drawable.ic_car_favorite, 0xFFFFB300.toInt(), place = p)
+            } + NotesStore.load(ctx).map { n ->
+                MapItem(
+                    "n:${n.lat}:${n.lng}", n.text, "Ghi chú" + (n.street?.let { " · $it" } ?: ""), n.lat, n.lng,
+                    vn.pvdk.navigation.R.drawable.ic_car_note, 0xFFE6A700.toInt(),
+                    place = CarPlace(n.text, n.street.orEmpty(), n.lat, n.lng, null),
+                )
+            } + CustomSignsStore.near(ctx, loc, 1500f).map { s ->
+                MapItem("c:${s.lat}:${s.lng}:${s.code}", s.label, s.street ?: "Biển của bạn", s.lat, s.lng, null, 0xFF007AFF.toInt(), sign = s)
+            }
+        }
+        refreshIfChanged()
+    }
+
+    private fun maybeLoad(src: Source, loc: Location, always: Boolean = false, loader: (Context) -> List<MapItem>) {
+        if (src.loading) return
+        val at = src.at
+        if (!always && at != null && loc.distanceTo(at) < src.reloadM) return
+        src.loading = true
+        val ctx = carContext.applicationContext
+        NavBackend.io.execute {
+            val result = runCatching { loader(ctx) }
+            ContextCompat.getMainExecutor(ctx).execute {
+                src.loading = false
+                src.at = loc
+                result.onSuccess {
+                    src.items = it
+                    src.error = null
+                }.onFailure { src.error = friendlyError(it) }
+                refreshIfChanged()
+            }
+        }
+    }
+
+    /** Danh sách gần nhất hiện tại (đã sắp theo khoảng cách tới xe). */
+    private fun nearest(loc: Location?, limit: Int): List<Pair<MapItem, Int>> {
+        val all = (local.items + places.items + signs.items).distinctBy { it.key }
+        if (loc == null) return all.take(limit).map { it to 0 }
+        val d = FloatArray(1)
+        return all.map {
+            Location.distanceBetween(loc.latitude, loc.longitude, it.lat, it.lng, d)
+            it to d[0].toInt()
+        }.sortedBy { it.second }.take(limit)
+    }
+
+    /** Chỉ làm mới màn khi thứ tự / khoảng cách (làm tròn) đổi — đỡ tốn lượt làm mới của Android Auto. */
+    private fun refreshIfChanged() {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) return
+        val key = nearest(road.location, maxRows() - 1).map { (i, d) -> "${i.key}@${roundDist(d)}" } +
+            listOf("${road.info}", "${road.speedKmh}", "${signs.error}", "${places.loading}")
+        if (key != shown) {
+            shown = key
+            invalidate()
+        }
+    }
+
+    private fun maxRows() = runCatching {
+        carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_PLACE_LIST)
+    }.getOrDefault(6)
+
+    override fun onGetTemplate(): Template {
+        val info = road.info
+        val loc = road.location
+        // Tiêu đề cố định: Android Auto coi mỗi lần cập nhật là "làm mới", không tính là chuyển màn.
+        val builder = PlaceListMapTemplate.Builder()
+            .setTitle("Quanh đây")
+            .setHeaderAction(Action.BACK)
+            .setCurrentLocationEnabled(NavBackend.hasLocationPermission(carContext))
+            .setActionStrip(
+                ActionStrip.Builder()
+                    .addAction(
+                        Action.Builder().setTitle("Làm mới").setOnClickListener {
+                            signs.at = null
+                            places.at = null
+                            onRoad()
+                        }.build(),
+                    )
+                    .build(),
+            )
+        if (info == null && loc == null) return builder.setLoading(true).build()
+        loc?.let { l ->
+            builder.setAnchor(
+                Place.Builder(CarLocation.create(l.latitude, l.longitude))
+                    .setMarker(PlaceMarker.Builder().setColor(CarColor.BLUE).build())
+                    .build(),
+            )
+        }
+
+        val list = ItemList.Builder().setNoItemsMessage("Chưa có gì quanh đây")
+        // Dòng đầu: đoạn đường đang đi.
+        info?.let { i ->
+            val all = i.allSigns()
+            val img = all.firstOrNull()?.let { SignBitmaps.draw(it.code, it.value) }
+            list.addItem(
+                Row.Builder()
+                    .setTitle(listOfNotNull(i.street ?: "Đường chưa có tên", i.ref).joinToString(" · "))
+                    .addText(
+                        listOfNotNull(
+                            road.speedKmh?.takeIf { it >= 3 }?.let { "$it km/h" },
+                            all.takeIf { it.isNotEmpty() }?.joinToString(" · ") { it.label } ?: "Chưa có biển",
+                        ).joinToString(" · "),
+                    )
+                    // Màn danh sách + bản đồ chỉ cho ảnh nhỏ; dòng không có khoảng cách phải là dòng "mở tiếp".
+                    .setImage(if (img != null) icon(img) else icon(carContext, vn.pvdk.navigation.R.drawable.ic_car_road), Row.IMAGE_TYPE_SMALL)
+                    .setBrowsable(true)
+                    .setOnClickListener { screenManager.push(RoadDetailScreen(carContext)) }
+                    .build(),
+            )
+        }
+
+        val rows = nearest(loc, maxRows() - 1)
+        if (rows.isEmpty() && (places.loading || signs.loading)) return builder.setLoading(true).build()
+        rows.forEach { (item, dist) ->
+            val bmp = item.sign?.let { SignBitmaps.draw(it.code, it.value) }
+            val marker = PlaceMarker.Builder()
+            when {
+                bmp != null -> marker.setIcon(icon(bmp), PlaceMarker.TYPE_IMAGE)
+                item.iconRes != null -> marker.setIcon(icon(carContext, item.iconRes), PlaceMarker.TYPE_ICON)
+                    .setColor(CarColor.createCustom(item.color, item.color))
+            }
+            val text = SpannableString("  ·  ${item.subtitle}")
+            text.setSpan(DistanceSpan.create(distanceOf(dist)), 0, 1, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+            val row = Row.Builder()
+                .setTitle(item.title)
+                .addText(text)
+                // Dòng có marker không được kèm ảnh: Android Auto tự hiện icon marker cạnh dòng.
+                .setMetadata(Metadata.Builder().setPlace(Place.Builder(CarLocation.create(item.lat, item.lng)).setMarker(marker.build()).build()).build())
+            item.place?.let { p -> row.setOnClickListener { screenManager.push(PlaceDetailScreen(carContext, p.copy(distanceM = dist))) } }
+            list.addItem(row.build())
+        }
+        signs.error?.let { builder.setTitle("Quanh đây · $it") }
+        return builder.setItemList(list.build()).build()
+    }
+}
+
+private fun roundDist(m: Int) = when {
+    m < 100 -> m / 10 * 10
+    m < 1000 -> m / 50 * 50
+    else -> m / 100 * 100
+}
+
+private fun distanceOf(m: Int): Distance =
+    if (m < 1000) Distance.create(roundDist(m).toDouble(), Distance.UNIT_METERS)
+    else Distance.create(m / 1000.0, Distance.UNIT_KILOMETERS)
+
+private fun categoryColor(code: String) = when (code) {
+    "fuel" -> 0xFFFF9500.toInt()
+    "parking" -> 0xFF007AFF.toInt()
+    "rest_stop" -> 0xFF8E5CD9.toInt()
+    else -> 0xFF34C759.toInt()
+}
+
+private fun friendlyError(e: Throwable): String = when {
+    e is java.io.IOException -> "mất mạng"
+    e.message?.contains("could not be found") == true -> "máy chủ chưa cập nhật"
+    else -> e.message ?: "lỗi"
 }
