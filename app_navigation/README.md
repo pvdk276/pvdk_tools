@@ -54,7 +54,7 @@ Tab **Ghi chú** (sau Yêu thích) trên màn hình chính, hoặc nói / gõ v�
 - **Ghi chú**: bật / tắt nhắc, đọc to, khoảng cách nhắc 100–500 m.
 - **Ngoại tuyến**: bật / tắt tải trước dữ liệu đường, khoảng cách tải trước 2 / 5 / 10 / 20 km, tải sẵn cây xăng & trạm dừng nghỉ, *Tải ngay khu vực quanh tôi*, xem dung lượng / xóa dữ liệu đã tải.
 - **Lái xe & bản đồ**: tự bật Chế độ lái xe khi kết nối Android Auto, app bản đồ mặc định.
-- **Dịch vụ máy chủ** (`GET /api/navigation/status`): lượt dùng từng khóa Vietmap (tổng / tháng này), còn lại so với `VIETMAP_QUOTA` / `VIETMAP_QUOTA_2`, khóa nào đang dùng / bị từ chối; trạng thái AI và Overpass. Vietmap không có API báo quota nên máy chủ tự đếm (lưu trong cache) — số chính xác xem trên console Vietmap.
+- **Dịch vụ máy chủ** (`GET /api/navigation/status`): lượt dùng từng khóa Vietmap (tổng / tháng này), còn lại tháng này so với `VIETMAP_QUOTA` / `VIETMAP_QUOTA_2` (hạn mức mỗi tháng = cột Max Txn/Month trên console), khóa nào đang dùng / bị từ chối; trạng thái AI và Overpass. Vietmap không có API báo quota nên máy chủ tự đếm (lưu trong cache) — số chính xác xem trên console Vietmap.
 
 ## Nhiều khóa Vietmap
 

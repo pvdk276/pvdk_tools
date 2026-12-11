@@ -92,8 +92,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ? const Color(0xFFFF9500)
               : const Color(0xFF34C759);
           final lines = [
-            quota != null ? 'Còn ${_num(remaining!)} / ${_num(quota)} lượt' : 'Chưa khai hạn mức (VIETMAP_QUOTA)',
-            'Đã dùng ${_num(used)} lượt · tháng này ${_num(month)}',
+            quota != null ? 'Tháng này còn ${_num(remaining!)} / ${_num(quota)} lượt' : 'Chưa khai hạn mức tháng (VIETMAP_QUOTA)',
+            'Tháng này đã dùng ${_num(month)} · tổng ${_num(used)} lượt',
             if (rejected)
               'Đang bị từ chối${last?['status'] == 423 ? ' (hết quota)' : last?['status'] == 429 ? ' (quá tải)' : ''} — đã chuyển khóa khác',
           ];

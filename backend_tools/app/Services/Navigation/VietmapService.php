@@ -248,15 +248,17 @@ class VietmapService
         return array_map(function ($a) use ($active) {
             $id = md5($a['key']);
             $total = (int) Cache::get("nav:vietmap:used:$id:total", 0);
+            $month = (int) Cache::get("nav:vietmap:used:$id:".now()->format('Y-m'), 0);
+            // Hạn mức theo tháng (giống cột Max Txn/Month trên console Vietmap).
             $quota = $a['quota'] > 0 ? $a['quota'] : null;
 
             return [
                 'name' => $a['name'],
                 'active' => $a['key'] === $active,
                 'used_total' => $total,
-                'used_month' => (int) Cache::get("nav:vietmap:used:$id:".now()->format('Y-m'), 0),
+                'used_month' => $month,
                 'quota' => $quota,
-                'remaining' => $quota !== null ? max(0, $quota - $total) : null,
+                'remaining' => $quota !== null ? max(0, $quota - $month) : null,
                 'rejected' => Cache::has("nav:vietmap:rejected:$id"),
                 'last_rejected' => Cache::get("nav:vietmap:last_rejected:$id"),
             ];
