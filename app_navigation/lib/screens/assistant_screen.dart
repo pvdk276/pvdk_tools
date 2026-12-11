@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../core/api.dart';
@@ -56,7 +59,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   @override
   void dispose() {
-    _speech.cancel();
+    _session++;
+    _watchdog?.cancel();
+    if (_speech.statusListener == _onSpeechStatus) _speech.statusListener = null;
+    if (_speech.errorListener == _onSpeechError) _speech.errorListener = null;
+    _speech.cancel().catchError((_) {});
     _text.dispose();
     _scroll.dispose();
     super.dispose();
@@ -122,11 +129,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         );
       }
     }
-    return ChatMessage(
-      'assistant',
-      'Đang mất mạng nên chưa tìm được. Bạn vẫn ghi chú được: "ghi chú đoạn này có ổ gà".',
-      byKeyword: true,
-    );
+    return ChatMessage('assistant', 'Đang mất mạng nên chưa tìm được. Bạn vẫn ghi chú được: "ghi chú đoạn này có ổ gà".', byKeyword: true);
   }
 
   /// Lưu ghi chú tại vị trí hiện tại, trả câu xác nhận.
@@ -141,40 +144,107 @@ class _AssistantScreenState extends State<AssistantScreen> {
     }
   }
 
-  Future<void> _toggleMic() async {
-    if (_listening) {
-      await _speech.stop();
-      return;
-    }
-    final ok = await _speech.initialize(
-      onStatus: (s) {
-        if (!mounted) return;
-        final listening = s == SpeechToText.listeningStatus;
-        setState(() => _listening = listening);
-        // Nói xong (hết lời) thì tự gửi.
-        if (s == SpeechToText.doneStatus && _text.text.trim().isNotEmpty) _send();
-      },
-      onError: (_) {
-        if (mounted) setState(() => _listening = false);
-      },
-    );
-    if (!ok) {
-      if (!mounted) return;
+  // ───────────── Micro ─────────────
+  // SpeechToText là singleton và initialize() chỉ nhận callback ở lần đầu → mỗi màn phải tự gắn lại listener,
+  // nếu không lần mở thứ hai callback vẫn trỏ vào màn đã đóng và nút micro "đứng".
+  // Mỗi lần nghe có mã phiên riêng: callback của phiên cũ (đến muộn) bị bỏ qua.
+
+  static const _listenFor = Duration(seconds: 20);
+  int _session = 0;
+  bool _micBusy = false;
+  bool _sentThisSession = false;
+  Timer? _watchdog;
+
+  void _onSpeechStatus(String s) {
+    if (!mounted || !_listening) return;
+    if (s == SpeechToText.doneStatus || s == SpeechToText.notListeningStatus) _endListening(send: true);
+  }
+
+  void _onSpeechError(SpeechRecognitionError e) {
+    if (!mounted || !_listening) return;
+    final heard = _text.text.trim().isNotEmpty;
+    _endListening(send: heard);
+    if (!heard) {
+      final noSpeech = e.errorMsg == 'error_no_match' || e.errorMsg == 'error_speech_timeout';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Không dùng được micro. Kiểm tra quyền micro trong Cài đặt.')),
+        SnackBar(
+          content: Text(noSpeech ? 'Không nghe rõ — bấm micro và nói lại.' : 'Micro lỗi (${e.errorMsg}) — bấm để thử lại.'),
+          duration: const Duration(seconds: 2),
+        ),
       );
+    }
+  }
+
+  /// Kết thúc phiên nghe (một lần duy nhất), có câu thì gửi.
+  void _endListening({required bool send}) {
+    _watchdog?.cancel();
+    if (!mounted) return;
+    if (_listening) setState(() => _listening = false);
+    if (send && !_sentThisSession && _text.text.trim().isNotEmpty) {
+      _sentThisSession = true;
+      _send();
+    }
+  }
+
+  Future<void> _toggleMic() async {
+    if (_micBusy) return;
+    if (_listening) {
+      // Dừng tay: gửi luôn những gì đã nghe, không chờ máy trả trạng thái.
+      _session++;
+      _endListening(send: true);
+      await _speech.stop().catchError((_) {});
       return;
     }
-    _text.clear();
-    await _speech.listen(
-      onResult: (r) => setState(() => _text.text = r.recognizedWords),
-      listenOptions: SpeechListenOptions(
-        localeId: 'vi_VN',
-        partialResults: true,
-        listenFor: const Duration(seconds: 20),
-        pauseFor: const Duration(seconds: 3),
-      ),
-    );
+    _micBusy = true;
+    try {
+      final ok = await _speech.initialize(onStatus: _onSpeechStatus, onError: _onSpeechError);
+      _speech
+        ..statusListener = _onSpeechStatus
+        ..errorListener = _onSpeechError;
+      if (!mounted) return;
+      if (!ok) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Không dùng được micro. Kiểm tra quyền micro trong Cài đặt.')));
+        return;
+      }
+      // Phiên trước còn treo (máy chưa trả "done") → hủy hẳn rồi mới nghe lại, tránh lỗi "busy".
+      if (_speech.isListening) await _speech.cancel();
+      final session = ++_session;
+      _sentThisSession = false;
+      _text.clear();
+      await _speech.listen(
+        onResult: (r) {
+          if (!mounted || session != _session) return;
+          setState(() => _text.text = r.recognizedWords);
+          if (r.finalResult) _endListening(send: true);
+        },
+        listenOptions: SpeechListenOptions(
+          localeId: 'vi_VN',
+          partialResults: true,
+          cancelOnError: true,
+          listenFor: _listenFor,
+          pauseFor: const Duration(seconds: 3),
+        ),
+      );
+      if (!mounted) return;
+      setState(() => _listening = true);
+      // Lưới an toàn: máy không báo kết thúc thì tự dừng.
+      _watchdog?.cancel();
+      _watchdog = Timer(_listenFor + const Duration(seconds: 4), () {
+        if (session != _session || !_listening) return;
+        _speech.cancel().catchError((_) {});
+        _endListening(send: true);
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _listening = false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Micro đang bận — đợi một giây rồi bấm lại.'), duration: Duration(seconds: 2)));
+      }
+      _speech.cancel().catchError((_) {});
+    } finally {
+      _micBusy = false;
+    }
   }
 
   void _toBottom() {
@@ -254,16 +324,15 @@ class _AssistantScreenState extends State<AssistantScreen> {
           margin: const EdgeInsets.symmetric(vertical: 4),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .8),
-          decoration: BoxDecoration(
-            color: mine ? cs.primary : cs.surfaceContainerLowest,
-            borderRadius: BorderRadius.circular(18),
-          ),
+          decoration: BoxDecoration(color: mine ? cs.primary : cs.surfaceContainerLowest, borderRadius: BorderRadius.circular(18)),
           child: Text(m.content, style: TextStyle(color: mine ? cs.onPrimary : cs.onSurface, fontSize: 16)),
         ),
         if (m.places.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4, bottom: 8),
-            child: SectionCard(children: [for (final p in m.places) PlaceTile(place: p, onTap: () => openPlace(context, p))]),
+            child: SectionCard(
+              children: [for (final p in m.places) PlaceTile(place: p, onTap: () => openPlace(context, p))],
+            ),
           ),
       ],
     );
@@ -297,11 +366,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 fillColor: cs.surfaceContainerHighest,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                suffixIcon: IconButton(
-                  tooltip: 'Gửi',
-                  icon: const Icon(Icons.send_rounded),
-                  onPressed: _sending ? null : _send,
-                ),
+                suffixIcon: IconButton(tooltip: 'Gửi', icon: const Icon(Icons.send_rounded), onPressed: _sending ? null : _send),
               ),
               onSubmitted: (_) => _send(),
             ),

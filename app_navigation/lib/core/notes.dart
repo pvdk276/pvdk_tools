@@ -110,6 +110,33 @@ class Notes extends SyncedList<RoadNote> {
 
   Future<void> remove(RoadNote n) => delete(n.id);
 
+  /// Hoàn tác xóa: đưa ghi chú trở lại (bản mới hơn lệnh xóa nên thắng khi đồng bộ).
+  Future<void> restore(RoadNote n) async {
+    await put(
+      RoadNote(
+        id: n.id,
+        text: n.text,
+        lat: n.lat,
+        lng: n.lng,
+        street: n.street,
+        heading: n.heading,
+        createdAt: n.createdAt,
+        updatedAt: syncNow(),
+      ),
+    );
+    sortEntries();
+    await save();
+  }
+
+  /// Xóa toàn bộ ghi chú.
+  Future<void> removeAll() async {
+    for (final n in List.of(entries)) {
+      forget(n.id);
+    }
+    await save();
+    SyncService.instance.schedule();
+  }
+
   Future<void> edit(RoadNote n, String text) async {
     if (text.trim().isEmpty) return;
     await put(

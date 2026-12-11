@@ -2,7 +2,11 @@
   "permissions": {
     "allow": [
       "WebSearch",
-      "WebFetch(domain:maps.vietmap.vn)"
+      "WebFetch(domain:maps.vietmap.vn)",
+      "Bash(flutter analyze *)",
+      "Bash(flutter build *)",
+      "Bash(python3 -)",
+      "Bash(dart format *)"
     ]
   }
 }

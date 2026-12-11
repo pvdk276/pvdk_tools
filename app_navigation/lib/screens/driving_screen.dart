@@ -17,6 +17,7 @@ import '../core/nearby_cache.dart';
 import '../core/notes.dart';
 import '../core/road_tracker.dart';
 import '../core/settings.dart';
+import '../widgets/note_actions.dart';
 import '../widgets/open_place.dart';
 import '../widgets/road_info_bar.dart';
 import 'assistant_screen.dart';
@@ -504,7 +505,7 @@ class _DrivingScreenState extends State<DrivingScreen> {
       final notes = Notes.instance.items;
       return _rows(
         _sorted([for (final n in notes) Place(id: n.id, name: n.text, address: n.street ?? '', lat: n.lat, lng: n.lng)]),
-        empty: 'Chưa có ghi chú.\nBấm "Nói ghi chú" rồi nói, vd "đoạn này hay có ổ gà".',
+        empty: 'Chưa có ghi chú.\nBấm "Nói ghi chú" rồi nói, vd "đoạn này hay có ổ gà".\nNhấn giữ một ghi chú để xóa.',
       );
     }
     if (_places == null && _loading) {
@@ -535,6 +536,11 @@ class _DrivingScreenState extends State<DrivingScreen> {
     );
   }
 
+  void _deleteNote(String id) {
+    final n = Notes.instance.items.where((x) => x.id == id).firstOrNull;
+    if (n != null) confirmDeleteNote(context, n);
+  }
+
   /// Khoảng cách tính lại theo vị trí hiện tại (xe đang chạy), gần nhất lên đầu.
   List<Place> _sorted(List<Place> items) {
     final p = RoadTracker.instance.position ?? LocationService.last;
@@ -563,7 +569,13 @@ class _DrivingScreenState extends State<DrivingScreen> {
           padding: EdgeInsets.zero,
           itemCount: math.min(items.length, 20),
           separatorBuilder: (_, _) => const Divider(height: 1, thickness: .5, indent: 72, color: Color(0xFF38383A)),
-          itemBuilder: (_, i) => _PlaceRow(place: items[i], category: _tab, onTap: () => openPlace(context, items[i])),
+          itemBuilder: (_, i) => _PlaceRow(
+            place: items[i],
+            category: _tab,
+            onTap: () => openPlace(context, items[i]),
+            // Ghi chú: nhấn giữ để xóa (có hỏi lại).
+            onLongPress: _tab.isNotes ? () => _deleteNote(items[i].id) : null,
+          ),
         ),
       ),
     );
@@ -651,16 +663,18 @@ class _TabButton extends StatelessWidget {
 
 /// Một địa điểm: dòng cao ≥ 72 dp, tên to, khoảng cách to bên phải; bấm để dẫn đường.
 class _PlaceRow extends StatelessWidget {
-  const _PlaceRow({required this.place, required this.category, required this.onTap});
+  const _PlaceRow({required this.place, required this.category, required this.onTap, this.onLongPress});
 
   final Place place;
   final PlaceCategory category;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 72),
         child: Padding(

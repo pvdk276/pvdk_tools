@@ -12,6 +12,7 @@ import '../core/models.dart';
 import '../core/road_tracker.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
+import '../widgets/note_actions.dart';
 import '../widgets/open_place.dart';
 import 'assistant_screen.dart';
 import 'settings_screen.dart';
@@ -112,20 +113,26 @@ class _HomeScreenState extends State<HomeScreen> {
       final pos = await LocationService.current();
       final street = RoadTracker.instance.info?.street;
       final now = DateTime.now();
-      final time = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} '
+      final time =
+          '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} '
           '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}';
-      await Favorites.instance.add(Place(
-        id: '',
-        name: street == null ? 'Vị trí đã lưu $time' : '$street ($time)',
-        address: street ?? '',
-        lat: pos.latitude,
-        lng: pos.longitude,
-      ));
+      await Favorites.instance.add(
+        Place(
+          id: '',
+          name: street == null ? 'Vị trí đã lưu $time' : '$street ($time)',
+          address: street ?? '',
+          lat: pos.latitude,
+          lng: pos.longitude,
+        ),
+      );
       messenger.showSnackBar(const SnackBar(content: Text('Đã lưu vị trí hiện tại. Giữ lâu để đổi tên.')));
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('$e')));
     }
   }
+
+  /// Giá trị riêng trả từ hộp thoại khi bấm "Xóa" (so bằng identical, không trùng chữ người dùng gõ).
+  static const _deleteToken = '\u0000delete';
 
   /// Nhập tay ghi chú mới tại vị trí hiện tại, hoặc sửa nội dung ghi chú [n].
   Future<void> _editNote([RoadNote? n]) async {
@@ -142,12 +149,22 @@ class _HomeScreenState extends State<HomeScreen> {
           decoration: const InputDecoration(hintText: 'vd Hay có ổ gà, đường hẹp, hay ngập khi mưa'),
         ),
         actions: [
+          if (n != null)
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: const Color(0xFFFF3B30)),
+              onPressed: () => Navigator.pop(ctx, _deleteToken),
+              child: const Text('Xóa'),
+            ),
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
           FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Lưu')),
         ],
       ),
     );
     ctrl.dispose();
+    if (n != null && identical(text, _deleteToken)) {
+      if (mounted) await deleteNote(context, n);
+      return;
+    }
     if (text == null || text.trim().isEmpty) return;
     if (n != null) return Notes.instance.edit(n, text);
     if (!mounted) return;
@@ -162,13 +179,50 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// Nhấn giữ ghi chú: Sửa / Xóa.
+  Future<void> _noteMenu(RoadNote n) async {
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                n.text,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            ListTile(leading: const Icon(Icons.edit_rounded), title: const Text('Sửa'), onTap: () => Navigator.pop(ctx, 'edit')),
+            ListTile(
+              leading: const Icon(Icons.delete_rounded, color: Color(0xFFFF3B30)),
+              title: const Text('Xóa', style: TextStyle(color: Color(0xFFFF3B30))),
+              onTap: () => Navigator.pop(ctx, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (v == 'edit') return _editNote(n);
+    if (v == 'delete') return deleteNote(context, n);
+  }
+
   Future<void> _rename(Place p) async {
     final ctrl = TextEditingController(text: p.name);
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Đổi tên'),
-        content: TextField(controller: ctrl, autofocus: true, decoration: const InputDecoration(hintText: 'vd Nhà, Công ty')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'vd Nhà, Công ty'),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
           FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Lưu')),
@@ -187,11 +241,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final short = window.height < 500;
     final narrow = window.width < 360;
     final actions = [
-      IconButton(
-        tooltip: 'Chế độ lái xe',
-        icon: const Icon(Icons.directions_car_filled_rounded),
-        onPressed: DrivingMode.instance.open,
-      ),
+      IconButton(tooltip: 'Chế độ lái xe', icon: const Icon(Icons.directions_car_filled_rounded), onPressed: DrivingMode.instance.open),
       IconButton(
         tooltip: 'Cài đặt',
         icon: const Icon(Icons.settings_rounded),
@@ -221,9 +271,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   sliver: SliverList.list(
                     children: [
-                      _SearchBox(
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchScreen())),
-                      ),
+                      _SearchBox(onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SearchScreen()))),
                       const SizedBox(height: 16),
                       SizedBox(
                         height: narrow || short ? 76 : 92,
@@ -262,10 +310,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                       MaterialPageRoute(builder: (_) => const AssistantScreen(listenOnOpen: true, noteMode: true)),
                                     ),
                                   ),
-                                  IconButton(
-                                    tooltip: 'Nhập ghi chú',
-                                    icon: const Icon(Icons.add_rounded),
-                                    onPressed: () => _editNote(),
+                                  IconButton(tooltip: 'Nhập ghi chú', icon: const Icon(Icons.add_rounded), onPressed: () => _editNote()),
+                                  ListenableBuilder(
+                                    listenable: Notes.instance,
+                                    builder: (context, _) => IconButton(
+                                      tooltip: 'Xóa tất cả ghi chú',
+                                      icon: const Icon(Icons.delete_sweep_rounded),
+                                      onPressed: Notes.instance.items.isEmpty ? null : () => confirmDeleteAllNotes(context),
+                                    ),
                                   ),
                                 ],
                               )
@@ -280,8 +332,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 underline: const SizedBox(),
                                 isDense: true,
                                 items: [
-                                  for (final km in [1, 3, 5, 10, 20, 50])
-                                    DropdownMenuItem(value: km * 1000, child: Text('$km km')),
+                                  for (final km in [1, 3, 5, 10, 20, 50]) DropdownMenuItem(value: km * 1000, child: Text('$km km')),
                                 ],
                                 onChanged: (v) {
                                   if (v == null) return;
@@ -318,7 +369,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_category.isFavorites) return _favorites();
     if (_category.isNotes) return _notes();
     if (_places == null && _loading) {
-      return const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()));
+      return const Padding(
+        padding: EdgeInsets.all(40),
+        child: Center(child: CircularProgressIndicator()),
+      );
     }
     if (_error != null) {
       return MessageView(icon: Icons.location_off_rounded, message: '$_error', onRetry: _load, error: _error);
@@ -349,8 +403,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         SectionCard(
           children: [
-            for (final p in items)
-              PlaceTile(place: p, icon: _category.icon, color: _category.color, onTap: () => openPlace(context, p)),
+            for (final p in items) PlaceTile(place: p, icon: _category.icon, color: _category.color, onTap: () => openPlace(context, p)),
           ],
         ),
       ],
@@ -367,7 +420,8 @@ extension on _HomeScreenState {
       if (notes.isEmpty) {
         return const MessageView(
           icon: Icons.sticky_note_2_outlined,
-          message: 'Chưa có ghi chú.\nNói hoặc gõ với trợ lý: "ghi chú đoạn đường này hay có ổ gà" — '
+          message:
+              'Chưa có ghi chú.\nNói hoặc gõ với trợ lý: "ghi chú đoạn đường này hay có ổ gà" — '
               'app lưu kèm vị trí và nhắc khi bạn đi qua.',
         );
       }
@@ -384,10 +438,11 @@ extension on _HomeScreenState {
                 padding: const EdgeInsets.only(right: 20),
                 child: const Icon(Icons.delete_rounded, color: Colors.white),
               ),
-              onDismissed: (_) => Notes.instance.remove(n),
+              onDismissed: (_) => deleteNote(context, n),
               child: ListTile(
                 onTap: () => openPlace(context, Place(id: '', name: n.text, address: n.street ?? '', lat: n.lat, lng: n.lng)),
-                onLongPress: () => _editNote(n),
+                onLongPress: () => _noteMenu(n),
+                contentPadding: const EdgeInsets.only(left: 16, right: 4),
                 minVerticalPadding: 12,
                 leading: Container(
                   width: 38,
@@ -398,7 +453,12 @@ extension on _HomeScreenState {
                   ),
                   child: Icon(PlaceCategory.notes.icon, color: PlaceCategory.notes.color, size: 22),
                 ),
-                title: Text(n.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                title: Text(
+                  n.text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
                 subtitle: Text(
                   [
                     if (n.street != null) n.street!,
@@ -414,8 +474,32 @@ extension on _HomeScreenState {
                         formatDistance(LocationService.distance(pos.latitude, pos.longitude, n.lat, n.lng)),
                         style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
                       ),
-                    const SizedBox(width: 4),
-                    Icon(Icons.directions_rounded, color: cs.primary),
+                    PopupMenuButton<String>(
+                      tooltip: 'Tùy chọn',
+                      icon: Icon(Icons.more_vert_rounded, color: cs.onSurfaceVariant),
+                      onSelected: (v) => switch (v) {
+                        'go' => openPlace(context, Place(id: '', name: n.text, address: n.street ?? '', lat: n.lat, lng: n.lng)),
+                        'edit' => _editNote(n),
+                        _ => deleteNote(context, n),
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'go',
+                          child: ListTile(leading: Icon(Icons.directions_rounded), title: Text('Chỉ đường')),
+                        ),
+                        PopupMenuItem(
+                          value: 'edit',
+                          child: ListTile(leading: Icon(Icons.edit_rounded), title: Text('Sửa')),
+                        ),
+                        PopupMenuItem(
+                          value: 'delete',
+                          child: ListTile(
+                            leading: Icon(Icons.delete_rounded, color: Color(0xFFFF3B30)),
+                            title: Text('Xóa', style: TextStyle(color: Color(0xFFFF3B30))),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -431,10 +515,7 @@ extension on _HomeScreenState {
       final pos = LocationService.last;
       final items = [
         for (final p in Favorites.instance.items)
-          (
-            p,
-            pos == null || !p.hasLocation ? null : LocationService.distance(pos.latitude, pos.longitude, p.lat!, p.lng!).round(),
-          ),
+          (p, pos == null || !p.hasLocation ? null : LocationService.distance(pos.latitude, pos.longitude, p.lat!, p.lng!).round()),
       ];
       if (items.isEmpty) {
         return const MessageView(
@@ -540,7 +621,11 @@ class _CategoryButton extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: compact ? 12 : 13, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: cs.onSurface),
+                style: TextStyle(
+                  fontSize: compact ? 12 : 13,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: cs.onSurface,
+                ),
               ),
             ],
           ),
