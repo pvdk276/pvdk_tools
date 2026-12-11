@@ -1,13 +1,21 @@
 import 'package:flutter/material.dart';
 
+import 'core/auth.dart';
 import 'core/driving_mode.dart';
 import 'core/nav_key.dart';
 import 'core/road_tracker.dart';
+import 'core/settings.dart';
+import 'core/sync.dart';
 import 'screens/home_screen.dart';
+import 'screens/login_screen.dart';
 import 'widgets/road_info_bar.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Auth.instance.load();
+  await AppSettings.instance.load();
+  // Đã đăng nhập: đồng bộ yêu thích + ghi chú (dùng dữ liệu trên máy trước, không chờ mạng).
+  SyncService.instance.start();
   // Đã có quyền vị trí từ lần trước thì hiện thông tin đường ngay.
   RoadTracker.instance.start();
   // Nghe kết nối Android Auto để tự mở Chế độ lái xe.
@@ -42,7 +50,11 @@ class NavigationApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),
-      home: const HomeScreen(),
+      // Lần đầu mở app: màn đăng nhập (có nút dùng ngay không đăng nhập).
+      home: ListenableBuilder(
+        listenable: Auth.instance,
+        builder: (_, _) => Auth.instance.needsLogin ? const LoginScreen() : const HomeScreen(),
+      ),
       navigatorKey: navigatorKey,
       // Thanh thông tin đường luôn ở đáy mọi màn hình; ẩn khi bàn phím mở để không che ô nhập.
       // Giữ cấu trúc cây cố định (chỉ ẩn/hiện) để Navigator không bị gắn lại khi bàn phím bật/tắt.
@@ -50,11 +62,23 @@ class NavigationApp extends StatelessWidget {
         final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
         return Column(
           children: [
-            Expanded(child: MediaQuery.removePadding(context: context, removeBottom: !keyboard && !DrivingMode.instance.active, child: child!)),
-            // Chế độ lái xe đã hiện thông tin to toàn màn hình: ẩn thanh nhỏ.
+            // Chế độ lái xe đã hiện thông tin to toàn màn hình: ẩn thanh nhỏ. Có thể tắt hẳn trong Cài đặt.
+            Expanded(
+              child: ListenableBuilder(
+                listenable: Listenable.merge([DrivingMode.instance, AppSettings.instance]),
+                builder: (context, _) {
+                  final bar = !keyboard && !DrivingMode.instance.active && AppSettings.instance.showRoadBar;
+                  return MediaQuery.removePadding(context: context, removeBottom: bar, child: child!);
+                },
+              ),
+            ),
             ListenableBuilder(
-              listenable: DrivingMode.instance,
-              builder: (_, bar) => Visibility(visible: !keyboard && !DrivingMode.instance.active, maintainState: true, child: bar!),
+              listenable: Listenable.merge([DrivingMode.instance, AppSettings.instance]),
+              builder: (_, bar) => Visibility(
+                visible: !keyboard && !DrivingMode.instance.active && AppSettings.instance.showRoadBar,
+                maintainState: true,
+                child: bar!,
+              ),
               child: const RoadInfoBar(),
             ),
           ],

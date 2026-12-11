@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../core/format.dart';
 import '../core/models.dart';
+import '../core/notes.dart';
 import '../core/road_tracker.dart';
+import '../core/settings.dart';
 import 'traffic_sign.dart';
 
 export 'traffic_sign.dart';
@@ -16,7 +19,7 @@ class RoadInfoBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: RoadTracker.instance,
+      listenable: Listenable.merge([RoadTracker.instance, AppSettings.instance]),
       builder: (context, _) {
         final t = RoadTracker.instance;
         final info = t.info;
@@ -24,7 +27,10 @@ class RoadInfoBar extends StatelessWidget {
         final street = info?.street ?? (t.position == null ? 'Đang chờ vị trí…' : 'Đường chưa có tên');
         final note = switch (info?.source) {
           'unavailable' => 'Không lấy được dữ liệu đường lúc này',
+          'offline' => 'Mất mạng — dùng dữ liệu đường đã tải trước',
           null => 'Đang lấy thông tin đường…',
+          // Tắt chú thích nguồn dữ liệu trong Cài đặt.
+          _ when !AppSettings.instance.showDataNote => '',
           _ when !info!.hasSigns => 'Chưa có dữ liệu biển báo cho đoạn này',
           _ => 'Theo OpenStreetMap — luôn tuân theo biển báo thực tế',
         };
@@ -34,72 +40,93 @@ class RoadInfoBar extends StatelessWidget {
           shadowColor: Colors.black26,
           child: SafeArea(
             top: false,
-            child: InkWell(
-              onTap: () => explain(),
-              child: LayoutBuilder(
-                builder: (context, box) {
-                  // Chia đôi màn hình: cửa sổ hẹp / thấp → biển nhỏ hơn, bỏ dòng ghi chú.
-                  final width = box.maxWidth;
-                  final compact = width < 360 || MediaQuery.sizeOf(context).height < 420;
-                  final signSize = compact ? 36.0 : TrafficSign.defaultSize;
-                  final signs = <Widget>[
-                    if (info?.maxSpeed != null) TrafficSign.maxSpeed(info!.maxSpeed!, size: signSize),
-                    if (info?.minSpeed != null) TrafficSign.minSpeed(info!.minSpeed!, size: signSize),
-                    if (info?.stopping != null) TrafficSign.stopping(info!.stopping!, size: signSize),
-                    ...?info?.signs.map((x) => TrafficSign.fromRoadSign(x, size: signSize)).nonNulls,
-                  ];
-                  final title = Text(
-                    [street, if (info?.ref != null && info!.ref != street) info.ref].join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: compact ? 15 : 17, fontWeight: FontWeight.w700),
-                  );
-                  final text = Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      title,
-                      if (!compact) ...[
-                        const SizedBox(height: 2),
-                        Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-                      ],
-                    ],
-                  );
-                  final speedBox = _SpeedNow(speed: speed, exceeding: t.exceeding, compact: compact);
-                  final hPad = compact ? 10.0 : 16.0;
-                  final gap = compact ? 6.0 : 8.0;
-
-                  // Phần cố định: lề + ô tốc độ + các biển. Tên đường còn < 110dp thì đưa biển xuống dòng dưới.
-                  final fixed = hPad + 12 + (compact ? 42 : 52) + 12 + signs.length * (signSize + gap);
-                  final stacked = signs.isNotEmpty && width - fixed < 110;
-
-                  return Padding(
-                    padding: EdgeInsets.fromLTRB(hPad, compact ? 6 : 10, 12, compact ? 6 : 10),
-                    child: stacked
-                        ? Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(children: [speedBox, const SizedBox(width: 10), Expanded(child: text)]),
-                              const SizedBox(height: 6),
-                              Wrap(spacing: gap, runSpacing: gap, children: signs),
-                            ],
-                          )
-                        : Row(
-                            children: [
-                              speedBox,
-                              const SizedBox(width: 12),
-                              Expanded(child: text),
-                              for (final sign in signs) ...[SizedBox(width: gap), sign],
-                            ],
-                          ),
-                  );
-                },
-              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (t.noteAhead case final n?) NoteAlert(note: n),
+                _content(context, cs, t, info, speed, street, note),
+              ],
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _content(BuildContext context, ColorScheme cs, RoadTracker t, RoadInfo? info, double? speed, String street, String note) {
+    return InkWell(
+      onTap: () => explain(),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // Chia đôi màn hình: cửa sổ hẹp / thấp → biển nhỏ hơn, bỏ dòng ghi chú.
+          final width = box.maxWidth;
+          final compact = width < 360 || MediaQuery.sizeOf(context).height < 420;
+          final signSize = compact ? 36.0 : TrafficSign.defaultSize;
+          final signs = <Widget>[
+            if (info?.maxSpeed != null) TrafficSign.maxSpeed(info!.maxSpeed!, size: signSize),
+            if (info?.minSpeed != null) TrafficSign.minSpeed(info!.minSpeed!, size: signSize),
+            if (info?.stopping != null) TrafficSign.stopping(info!.stopping!, size: signSize),
+            ...?info?.signs.map((x) => TrafficSign.fromRoadSign(x, size: signSize)).nonNulls,
+          ];
+          final title = Text(
+            [street, if (info?.ref != null && info!.ref != street) info.ref].join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: compact ? 15 : 17, fontWeight: FontWeight.w700),
+          );
+          final text = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              title,
+              if (!compact && note.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  note,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ],
+          );
+          final speedBox = _SpeedNow(speed: speed, exceeding: t.exceeding, compact: compact);
+          final hPad = compact ? 10.0 : 16.0;
+          final gap = compact ? 6.0 : 8.0;
+
+          // Phần cố định: lề + ô tốc độ + các biển. Tên đường còn < 110dp thì đưa biển xuống dòng dưới.
+          final fixed = hPad + 12 + (compact ? 42 : 52) + 12 + signs.length * (signSize + gap);
+          final stacked = signs.isNotEmpty && width - fixed < 110;
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(hPad, compact ? 6 : 10, 12, compact ? 6 : 10),
+            child: stacked
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          speedBox,
+                          const SizedBox(width: 10),
+                          Expanded(child: text),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(spacing: gap, runSpacing: gap, children: signs),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      speedBox,
+                      const SizedBox(width: 12),
+                      Expanded(child: text),
+                      for (final sign in signs) ...[SizedBox(width: gap), sign],
+                    ],
+                  ),
+          );
+        },
+      ),
     );
   }
 
@@ -130,7 +157,13 @@ class RoadInfoBar extends StatelessWidget {
               ])
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Row(children: [sign, const SizedBox(width: 14), Expanded(child: Text(text))]),
+                  child: Row(
+                    children: [
+                      sign,
+                      const SizedBox(width: 14),
+                      Expanded(child: Text(text)),
+                    ],
+                  ),
                 ),
               const SizedBox(height: 12),
               const Text(
@@ -178,9 +211,52 @@ class _SpeedNow extends StatelessWidget {
         children: [
           Text(
             speed == null ? '–' : speed!.round().toString(),
-            style: TextStyle(fontSize: compact ? 20 : 24, height: 1.1, fontWeight: FontWeight.w800, color: color, fontFeatures: const [FontFeature.tabularFigures()]),
+            style: TextStyle(
+              fontSize: compact ? 20 : 24,
+              height: 1.1,
+              fontWeight: FontWeight.w800,
+              color: color,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
           Text('km/h', style: TextStyle(fontSize: 11, color: exceeding ? color : cs.onSurfaceVariant)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Dải vàng nhắc ghi chú của người dùng ở phía trước: "📝 Hay có ổ gà · 120 m".
+class NoteAlert extends StatelessWidget {
+  const NoteAlert({super.key, required this.note, this.large = false});
+
+  final NoteAhead note;
+  final bool large;
+
+  @override
+  Widget build(BuildContext context) {
+    final fs = large ? 26.0 : 15.0;
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFFFCC00),
+      padding: EdgeInsets.symmetric(horizontal: large ? 20 : 16, vertical: large ? 14 : 8),
+      child: Row(
+        children: [
+          Icon(Icons.sticky_note_2_rounded, color: Colors.black, size: fs * 1.3),
+          SizedBox(width: large ? 12 : 8),
+          Expanded(
+            child: Text(
+              note.note.text,
+              maxLines: large ? 2 : 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Colors.black, fontSize: fs, fontWeight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            formatDistance(note.distance),
+            style: TextStyle(color: Colors.black, fontSize: fs * .9, fontWeight: FontWeight.w600),
+          ),
         ],
       ),
     );

@@ -20,7 +20,112 @@ class RoadInfoService
     private const HIGHWAYS = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|road'
         .'|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
 
+    /** Đường tải trước theo ô: chỉ đường chính (hầm, cầu, cao tốc nằm trên các đường này) để dữ liệu gọn. */
+    private const AREA_HIGHWAYS = 'motorway|trunk|primary|secondary|tertiary|unclassified'
+        .'|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
+
+    /** Kích thước ô tải trước (độ) ≈ 2,2 km. */
+    public const TILE = 0.02;
+
     public function __construct(private VietmapService $maps) {}
+
+    /**
+     * Dữ liệu đường chính của cả ô chứa (lat, lng) để app lưu sẵn và tự tra khi mất mạng (hầm, đèo...).
+     * Mỗi đường đã tính sẵn thông tin cho từng chiều đi (fwd = cùng chiều vẽ, bwd = ngược chiều; null nếu một chiều).
+     *
+     * @return array{tile:string,south:float,west:float,north:float,east:float,ways:list<array>,cameras:list<array>,source:string}
+     */
+    public function area(float $lat, float $lng): array
+    {
+        $ty = (int) floor($lat / self::TILE);
+        $tx = (int) floor($lng / self::TILE);
+        $tile = "$ty:$tx";
+        $box = [$ty * self::TILE, $tx * self::TILE, ($ty + 1) * self::TILE, ($tx + 1) * self::TILE];
+        $data = Cache::get("nav:area:v1:$tile");
+        if ($data === null && ($data = $this->fetchArea($box)) !== null) {
+            // Thẻ đường ít đổi: giữ 7 ngày. Lỗi (null) thì không lưu để lần sau thử lại.
+            Cache::put("nav:area:v1:$tile", $data, now()->addDays(7));
+        }
+
+        return [
+            'tile' => $tile,
+            'south' => $box[0], 'west' => $box[1], 'north' => $box[2], 'east' => $box[3],
+            'ways' => $data['ways'] ?? [],
+            'cameras' => $data['cameras'] ?? [],
+            'source' => $data === null ? 'unavailable' : 'osm',
+        ];
+    }
+
+    /** @param array{0:float,1:float,2:float,3:float} $box */
+    private function fetchArea(array $box): ?array
+    {
+        if (Cache::has('nav:overpass:down')) {
+            return null;
+        }
+        // Lề ~200 m: xe ở mép ô vẫn khớp được đường bên kia ranh giới.
+        $m = 0.002;
+        $bbox = sprintf('%F,%F,%F,%F', $box[0] - $m, $box[1] - $m, $box[2] + $m, $box[3] + $m);
+        $query = sprintf(
+            '[out:json][timeout:25];(way(%1$s)[highway~"^(%2$s)$"];node(%1$s)[highway=speed_camera];);out tags geom;',
+            $bbox, self::AREA_HIGHWAYS,
+        );
+        try {
+            $res = Http::timeout(30)->asForm()->withHeaders(['User-Agent' => 'pvdk-tools-navigation/1.0'])
+                ->post(config('services.overpass.url'), ['data' => $query]);
+        } catch (ConnectionException $e) {
+            Log::warning('Overpass (area) không kết nối được', ['error' => $e->getMessage()]);
+            Cache::put('nav:overpass:down', true, 30);
+
+            return null;
+        }
+        if (! $res->successful()) {
+            Log::warning('Overpass (area) lỗi', ['status' => $res->status()]);
+            Cache::put('nav:overpass:down', true, 30);
+
+            return null;
+        }
+
+        $elements = collect($res->json('elements') ?? []);
+
+        return [
+            'ways' => $elements
+                ->filter(fn ($e) => ($e['type'] ?? '') === 'way' && ! empty($e['geometry']))
+                ->map(function ($e) {
+                    $tags = $e['tags'] ?? [];
+                    $oneway = self::oneway($tags);
+                    // oneway=-1: chỉ đi ngược chiều vẽ đường.
+                    $reverse = ($tags['oneway'] ?? null) === '-1';
+
+                    return [
+                        // Tọa độ 5 chữ số (~1 m) cho gọn.
+                        'g' => array_map(fn ($p) => [round((float) $p['lat'], 5), round((float) $p['lon'], 5)], $e['geometry']),
+                        'street' => $tags['name:vi'] ?? $tags['name'] ?? null,
+                        'ref' => $tags['ref'] ?? null,
+                        'highway' => $tags['highway'] ?? null,
+                        'oneway' => $oneway,
+                        'fwd' => $oneway && $reverse ? null : self::directional($tags, true),
+                        'bwd' => $oneway && ! $reverse ? null : self::directional($tags, false),
+                    ];
+                })->values()->all(),
+            'cameras' => $elements
+                ->filter(fn ($e) => ($e['type'] ?? '') === 'node' && isset($e['lat'], $e['lon']))
+                ->map(fn ($e) => [round((float) $e['lat'], 5), round((float) $e['lon'], 5), self::speed($e['tags']['maxspeed'] ?? null)])
+                ->values()->all(),
+        ];
+    }
+
+    /** Thông tin theo một chiều đi của đường (dùng cho cả tra trực tiếp và tải trước). */
+    private static function directional(array $tags, bool $forward): array
+    {
+        $dir = $forward ? 'forward' : 'backward';
+
+        return [
+            'max_speed' => self::speed($tags["maxspeed:$dir"] ?? $tags['maxspeed'] ?? null),
+            'min_speed' => self::speed($tags["minspeed:$dir"] ?? $tags['minspeed'] ?? null),
+            'stopping' => self::stopping($tags, $forward),
+            'signs' => self::wayRestrictions($tags, $forward),
+        ];
+    }
 
     /**
      * @param  float|null  $heading  hướng đi (độ, 0 = Bắc) — chọn đúng đường ở ngã tư và đúng chiều / bên đường.
@@ -45,17 +150,19 @@ class RoadInfoService
             $street = Cache::remember("nav:road:street:$cell", now()->addDay(), fn () => $this->streetFromVietmap($lat, $lng) ?? '') ?: null;
         }
 
+        $dir = $way ? self::directional($tags, $forward) : ['max_speed' => null, 'min_speed' => null, 'stopping' => null, 'signs' => []];
+
         return [
             'street' => $street,
             'ref' => $tags['ref'] ?? null,
             'highway' => $tags['highway'] ?? null,
-            'max_speed' => self::speed($tags['maxspeed:'.($forward ? 'forward' : 'backward')] ?? $tags['maxspeed'] ?? null),
-            'min_speed' => self::speed($tags['minspeed:'.($forward ? 'forward' : 'backward')] ?? $tags['minspeed'] ?? null),
-            'stopping' => $way ? self::stopping($tags, $forward) : null,
+            'max_speed' => $dir['max_speed'],
+            'min_speed' => $dir['min_speed'],
+            'stopping' => $dir['stopping'],
             'oneway' => self::oneway($tags),
             // Biển khác ngoài tốc độ / dừng đỗ (chỉ khi OSM có thẻ), xếp theo mức quan trọng.
             'signs' => [
-                ...($way ? self::wayRestrictions($tags, $forward) : []),
+                ...$dir['signs'],
                 ...self::camerasAhead($data['cameras'] ?? [], $lat, $lng, $heading),
             ],
             'source' => $source,

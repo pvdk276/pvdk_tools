@@ -17,7 +17,15 @@ class PlaceCategory {
 
   bool get isFavorites => code == favorites.code;
 
+  bool get isNotes => code == notes.code;
+
+  /// Tab chỉ dùng dữ liệu trên máy (không gọi tìm kiếm).
+  bool get isLocal => isFavorites || isNotes;
+
   static const favorites = PlaceCategory('favorites', 'Yêu thích', Icons.star_rounded, Color(0xFFFFB300));
+
+  /// Ghi chú đoạn đường (ổ gà, đường hẹp...) của người dùng.
+  static const notes = PlaceCategory('notes', 'Ghi chú', Icons.sticky_note_2_rounded, Color(0xFFE6A700));
 
   /// Nhóm tìm quanh đây qua máy chủ.
   static const all = [
@@ -29,8 +37,8 @@ class PlaceCategory {
     PlaceCategory('rest_stop', 'Trạm dừng nghỉ', Icons.local_cafe_rounded, Color(0xFF8E5CD9), short: 'Dừng nghỉ', radius: 20000),
   ];
 
-  /// Các tab trên màn hình chính: Yêu thích đứng đầu.
-  static const tabs = [favorites, ...all];
+  /// Các tab trên màn hình chính: Yêu thích đứng đầu, rồi Ghi chú.
+  static const tabs = [favorites, notes, ...all];
 }
 
 double _d(dynamic v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
@@ -71,11 +79,17 @@ class Place {
 }
 
 class ChatMessage {
-  ChatMessage(this.role, this.content, {this.places = const []});
+  ChatMessage(this.role, this.content, {this.places = const [], this.note, this.byKeyword = false});
 
   final String role; // user | assistant
   final String content;
   final List<Place> places;
+
+  /// Trợ lý nhận ra lệnh ghi chú: nội dung cần lưu kèm vị trí hiện tại.
+  final String? note;
+
+  /// Trả lời theo từ khóa (AI đang tắt / lỗi, hoặc mất mạng dùng dữ liệu trên máy).
+  final bool byKeyword;
 
   Map<String, dynamic> toJson() => {'role': role, 'content': content};
 }
@@ -115,7 +129,7 @@ class RoadInfo {
   /// Biển khác: cấm vượt, cấm xe tải, hạn chế tải trọng, một chiều, camera tốc độ phía trước...
   final List<RoadSign> signs;
 
-  /// osm | none | unavailable (máy chủ dữ liệu đường đang lỗi).
+  /// osm | none | unavailable (máy chủ dữ liệu đường đang lỗi) | offline (mất mạng, tra từ dữ liệu đã tải trước).
   final String source;
 
   bool get hasSigns => maxSpeed != null || minSpeed != null || stopping != null || signs.isNotEmpty;

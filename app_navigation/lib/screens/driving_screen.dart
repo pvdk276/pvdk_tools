@@ -2,13 +2,16 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/driving_mode.dart';
 import '../core/location.dart';
 import '../core/models.dart';
 import '../core/road_tracker.dart';
+import '../core/settings.dart';
 import '../widgets/road_info_bar.dart';
+import 'assistant_screen.dart';
 
 /// Chế độ lái xe: điện thoại trên giá đỡ, màn hình xe chạy Google Maps.
 /// Chữ / biển thật to để liếc nhìn, không cần chạm; giữ màn hình sáng để app không xuống nền.
@@ -26,11 +29,17 @@ class _DrivingScreenState extends State<DrivingScreen> {
   static const _red = Color(0xFFFF453A);
 
   String? _permissionError;
+  final _tts = FlutterTts();
+
+  /// Ghi chú đã đọc trong lần đi qua này (xóa khi xe ra khỏi vùng nhắc để lần sau đi qua lại đọc).
+  final _spoken = <String>{};
 
   @override
   void initState() {
     super.initState();
     DrivingMode.instance.setActive(true);
+    _tts.setLanguage('vi-VN');
+    RoadTracker.instance.addListener(_announce);
     WakelockPlus.enable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _startTracking();
@@ -46,8 +55,21 @@ class _DrivingScreenState extends State<DrivingScreen> {
     }
   }
 
+  /// Đọc to ghi chú khi vừa tới vùng nhắc.
+  void _announce() {
+    final n = RoadTracker.instance.noteAhead;
+    if (n == null) {
+      _spoken.clear();
+      return;
+    }
+    _spoken.retainWhere((id) => id == n.note.id);
+    if (_spoken.add(n.note.id) && AppSettings.instance.noteVoice) _tts.speak('Ghi chú phía trước: ${n.note.text}');
+  }
+
   @override
   void dispose() {
+    RoadTracker.instance.removeListener(_announce);
+    _tts.stop();
     WakelockPlus.disable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     DrivingMode.instance.setActive(false);
@@ -60,7 +82,7 @@ class _DrivingScreenState extends State<DrivingScreen> {
       backgroundColor: _bg,
       body: SafeArea(
         child: ListenableBuilder(
-          listenable: Listenable.merge([RoadTracker.instance, DrivingMode.instance]),
+          listenable: Listenable.merge([RoadTracker.instance, DrivingMode.instance, AppSettings.instance]),
           builder: (context, _) => LayoutBuilder(builder: (context, box) => _body(box)),
         ),
       ),
@@ -129,7 +151,29 @@ class _DrivingScreenState extends State<DrivingScreen> {
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(_permissionError!, style: const TextStyle(color: _red, fontSize: 16)),
             ),
+          if (t.noteAhead case final n?)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: ClipRRect(borderRadius: BorderRadius.circular(16), child: NoteAlert(note: n, large: true)),
+            ),
           Expanded(child: content),
+          // Ghi chú nhanh bằng giọng nói: một nút to, nói xong tự lưu và quay lại.
+          Align(
+            alignment: landscape ? Alignment.centerRight : Alignment.center,
+            child: FilledButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const AssistantScreen(listenOnOpen: true, noteMode: true)),
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF2C2C2E),
+                foregroundColor: _text,
+                minimumSize: const Size(200, 56),
+                textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              ),
+              icon: const Icon(Icons.mic_rounded, size: 28),
+              label: const Text('Ghi chú'),
+            ),
+          ),
         ],
       ),
     );
@@ -228,7 +272,10 @@ class _DrivingScreenState extends State<DrivingScreen> {
 
   String _note(RoadInfo? info) => switch (info?.source) {
     'unavailable' => 'Không lấy được dữ liệu đường lúc này',
+    'offline' => 'Mất mạng — dùng dữ liệu đường đã tải trước',
     null => 'Đang lấy thông tin đường…',
+    // Tắt chú thích nguồn dữ liệu trong Cài đặt.
+    _ when !AppSettings.instance.showDataNote => '',
     _ when !info!.hasSigns =>
       'Chưa có dữ liệu biển báo cho đoạn này — tuân theo biển báo thực tế',
     _ => 'Theo OpenStreetMap — luôn tuân theo biển báo thực tế',

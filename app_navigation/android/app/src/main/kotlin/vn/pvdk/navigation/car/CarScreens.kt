@@ -53,6 +53,10 @@ private class RoadWatcher(private val screen: Screen, private val onChange: () -
     var error: String? = null
         private set
 
+    /** Ghi chú của người dùng ở phía trước (≤ 200 m) và khoảng cách đã làm tròn 10 m. */
+    var note: Pair<CarNote, Int>? = null
+        private set
+
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
     private val tick = object : Runnable {
@@ -75,6 +79,7 @@ private class RoadWatcher(private val screen: Screen, private val onChange: () -
     private fun refresh() {
         val ctx = screen.carContext.applicationContext
         NavBackend.io.execute {
+            var newNote: Pair<CarNote, Int>? = null
             val result = runCatching {
                 // Google Maps đang dẫn đường giữ vị trí hệ thống luôn mới: dùng lại nếu < 15 giây.
                 val loc = NavBackend.location(ctx, maxAgeMs = 15_000)
@@ -82,15 +87,31 @@ private class RoadWatcher(private val screen: Screen, private val onChange: () -
                         if (NavBackend.hasLocationPermission(ctx)) "Chưa lấy được vị trí"
                         else "Mở app trên điện thoại để cấp quyền vị trí"
                     )
-                NavBackend.road(ctx, loc)
+                newNote = NotesStore.ahead(ctx, loc)?.let { (n, d) -> n to (d / 10) * 10 }
+                val road = try {
+                    NavBackend.road(ctx, loc)
+                } catch (e: java.io.IOException) {
+                    // Mất mạng (hầm, đèo): tra dữ liệu đường app điện thoại đã tải trước.
+                    RoadTiles.match(ctx, loc) ?: throw e
+                }
+                // Cài đặt trên điện thoại (lib/core/settings.dart): các biển người dùng đã ẩn.
+                val hidden = ctx.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                    .getString("flutter.set_hidden_signs", null).orEmpty().split(',').filter { it.isNotEmpty() }.toSet()
+                if (hidden.isEmpty()) road else road.copy(
+                    maxSpeed = road.maxSpeed.takeUnless { "max_speed" in hidden },
+                    minSpeed = road.minSpeed.takeUnless { "min_speed" in hidden },
+                    stopping = road.stopping.takeUnless { it in hidden },
+                    signs = road.signs.filter { it.code !in hidden },
+                )
             }
             ContextCompat.getMainExecutor(ctx).execute {
                 if (!running) return@execute
                 val newInfo = result.getOrNull() ?: info
                 val newError = result.exceptionOrNull()?.let { if (it is java.io.IOException) "Mất kết nối mạng" else it.message }
-                if (newInfo != info || newError != error) {
+                if (newInfo != info || newError != error || newNote != note) {
                     info = newInfo
                     error = if (newInfo == null) newError else null
+                    note = newNote
                     onChange()
                 }
             }
@@ -108,7 +129,7 @@ class CategoryScreen(carContext: CarContext) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
         val list = ItemList.Builder()
-        list.addItem(roadRow(carContext, road.info, road.error) { screenManager.push(RoadDetailScreen(carContext)) })
+        list.addItem(roadRow(carContext, road.info, road.error, road.note) { screenManager.push(RoadDetailScreen(carContext)) })
         list.addItem(
             Row.Builder()
                 .setTitle("Yêu thích")
@@ -122,6 +143,26 @@ class CategoryScreen(carContext: CarContext) : Screen(carContext) {
                                     val d = FloatArray(1)
                                     Location.distanceBetween(loc.latitude, loc.longitude, p.lat, p.lng, d)
                                     p.copy(distanceM = d[0].toInt())
+                                }
+                                .sortedBy { it.distanceM }
+                        },
+                    )
+                }
+                .build(),
+        )
+        list.addItem(
+            Row.Builder()
+                .setTitle("Ghi chú")
+                .setImage(icon(carContext, vn.pvdk.navigation.R.drawable.ic_car_note))
+                .setBrowsable(true)
+                .setOnClickListener {
+                    screenManager.push(
+                        PlacesScreen(carContext, "Ghi chú", "Chưa có ghi chú. Trên điện thoại, nói \"ghi chú đoạn đường này hay có ổ gà\".") { ctx, loc ->
+                            NotesStore.load(ctx)
+                                .map { n ->
+                                    val d = FloatArray(1)
+                                    Location.distanceBetween(loc.latitude, loc.longitude, n.lat, n.lng, d)
+                                    CarPlace(n.text, n.street.orEmpty(), n.lat, n.lng, d[0].toInt())
                                 }
                                 .sortedBy { it.distanceM }
                         },
@@ -157,7 +198,7 @@ class CategoryScreen(carContext: CarContext) : Screen(carContext) {
  * Dòng "Đoạn đường hiện tại": ảnh = biển quan trọng nhất, dòng 1 = tên đường, dòng 2 = các biển còn lại.
  * Tiêu đề giữ cố định để mỗi lần cập nhật được Android Auto tính là "làm mới" (không tốn lượt chuyển màn).
  */
-private fun roadRow(ctx: CarContext, info: CarRoadInfo?, error: String?, onClick: () -> Unit): Row {
+private fun roadRow(ctx: CarContext, info: CarRoadInfo?, error: String?, note: Pair<CarNote, Int>?, onClick: () -> Unit): Row {
     val signs = info?.allSigns().orEmpty()
     val first = signs.firstOrNull()?.let { SignBitmaps.draw(it.code, it.value) }
     val street = listOfNotNull(info?.street ?: if (info == null) null else "Đường chưa có tên", info?.ref).joinToString(" · ")
@@ -168,8 +209,11 @@ private fun roadRow(ctx: CarContext, info: CarRoadInfo?, error: String?, onClick
     }
     val rest = signs.drop(if (first != null) 1 else 0)
     val line2: CharSequence = when {
+        // Ghi chú phía trước được ưu tiên; biển chính vẫn hiện ở ảnh lớn, đủ biển ở màn chi tiết.
+        note != null -> "📝 ${note.first.text} · ${note.second} m"
         info == null -> "Theo OpenStreetMap"
         info.source == "unavailable" -> "Không lấy được dữ liệu đường lúc này"
+        info.source == "offline" && signs.isEmpty() -> "Mất mạng — chưa có dữ liệu tải trước cho đoạn này"
         signs.isEmpty() -> "Chưa có dữ liệu biển báo cho đoạn này"
         rest.isEmpty() -> signs.first().label
         else -> signsText(rest, prefix = signs.first().label)
@@ -218,9 +262,19 @@ class RoadDetailScreen(carContext: CarContext) : Screen(carContext) {
         }
         val pane = Pane.Builder()
         val signs = info.allSigns()
-        val max = runCatching {
+        var max = runCatching {
             carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_PANE)
         }.getOrDefault(4)
+        road.note?.let { (n, d) ->
+            pane.addRow(
+                Row.Builder()
+                    .setTitle("Ghi chú phía trước · $d m")
+                    .addText(n.text)
+                    .setImage(icon(carContext, vn.pvdk.navigation.R.drawable.ic_car_note), Row.IMAGE_TYPE_LARGE)
+                    .build(),
+            )
+            max -= 1
+        }
         if (signs.isEmpty()) {
             pane.addRow(
                 Row.Builder()
@@ -266,6 +320,7 @@ class PlacesScreen(
         invalidate()
         val ctx = carContext.applicationContext
         NavBackend.io.execute {
+            var newNote: Pair<CarNote, Int>? = null
             val result = runCatching {
                 val loc = NavBackend.location(ctx, maxAgeMs = 30_000)
                     ?: throw IllegalStateException(

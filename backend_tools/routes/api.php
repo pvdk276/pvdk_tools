@@ -33,7 +33,8 @@ Route::prefix('auth')->group(function () {
 });
 
 /*
-| Tool: Dẫn Đường (app_navigation, cả Android Auto). Không cần đăng nhập; throttle theo IP.
+| Tool: Dẫn Đường (app_navigation, cả Android Auto). Tìm kiếm / thông tin đường không cần đăng nhập
+| (throttle theo IP); đồng bộ yêu thích + ghi chú cần đăng nhập (tài khoản dùng chung /auth).
 */
 // Throttle cùng khóa (tên miền + IP) nếu không có prefix: mỗi nhóm một prefix để đếm riêng.
 Route::prefix('navigation')->middleware('app:navigation')->group(function () {
@@ -44,9 +45,13 @@ Route::prefix('navigation')->middleware('app:navigation')->group(function () {
         Route::get('place', [NavigationController::class, 'place']);
         Route::get('reverse', [NavigationController::class, 'reverse']);
         Route::get('ai/health', [NavigationController::class, 'aiHealth']);
+        Route::get('status', [NavigationController::class, 'status']);
     });
     // Gọi định kỳ khi xe chạy (mỗi 30–50 m hoặc 20 giây; cao tốc ~1 lần / 1–2 giây).
     Route::get('road', [NavigationController::class, 'road'])->middleware('throttle:120,1,nav-road');
+    // Tải trước dữ liệu đường cả ô ~2 km (khoảng 1 lần / 1–2 km khi lái).
+    Route::get('road/area', [NavigationController::class, 'roadArea'])->middleware('throttle:30,1,nav-area');
+    Route::post('sync', [NavigationController::class, 'sync'])->middleware(['auth:sanctum', 'throttle:30,1,nav-sync']);
     Route::post('ai/chat', [NavigationController::class, 'chat'])->middleware('throttle:20,1,nav-ai');
 });
 

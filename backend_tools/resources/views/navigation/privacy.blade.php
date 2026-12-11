@@ -18,8 +18,10 @@
 <ul>
     <li><strong>Vị trí chính xác (khi đang mở ứng dụng).</strong> Dùng để tìm cây xăng, bãi đỗ xe, nhà hàng, cửa hàng gần bạn, hiển thị tên đường, biển tốc độ và quy định dừng đỗ của đoạn đường đang đi (cập nhật khoảng mỗi 50 m khi app đang mở) và hiển thị trên Android Auto. Ứng dụng không theo dõi vị trí khi chạy nền.</li>
     <li><strong>Nội dung câu hỏi gửi trợ lý AI</strong> (gõ hoặc nói). Khi dùng giọng nói, âm thanh được dịch vụ nhận dạng giọng nói của điện thoại chuyển thành chữ; ứng dụng chỉ gửi phần chữ.</li>
+    <li><strong>Địa điểm yêu thích và ghi chú đoạn đường</strong> (vd "hay có ổ gà") kèm tọa độ, tên đường và hướng đi lúc ghi: lưu trên điện thoại; nếu bạn đăng nhập thì được lưu thêm trên máy chủ của chúng tôi, gắn với tài khoản, để dùng trên nhiều máy. Bạn xóa từng mục trong app (máy chủ xóa theo).</li>
+    <li><strong>Tài khoản (không bắt buộc):</strong> họ tên, email và mật khẩu (lưu dạng mã hóa một chiều) khi bạn đăng ký.</li>
 </ul>
-<p>Ứng dụng không yêu cầu tài khoản, không thu thập tên, email, danh bạ hay dữ liệu định danh.</p>
+<p>Ứng dụng dùng được không cần tài khoản. Không thu thập danh bạ hay dữ liệu định danh khác.</p>
 
 <h2>2. Cách dữ liệu được xử lý</h2>
 <p>Tọa độ và từ khóa tìm kiếm được gửi qua kết nối tới máy chủ của chúng tôi, máy chủ gọi dịch vụ bản đồ VIETMAP để tìm địa điểm. Khi bạn chọn một địa điểm, tọa độ được chuyển sang ứng dụng bản đồ bạn chọn (Google Maps, VIETMAP…) để dẫn đường; việc xử lý tiếp theo tuân theo chính sách của ứng dụng đó. Câu hỏi gửi trợ lý được xử lý bởi mô hình AI chạy trên máy chủ của chúng tôi. Kết quả tìm kiếm có thể được lưu tạm (tối đa 7 ngày) để tăng tốc; dữ liệu này không gắn với danh tính người dùng. Chúng tôi không bán hay chia sẻ dữ liệu cho quảng cáo.</p>

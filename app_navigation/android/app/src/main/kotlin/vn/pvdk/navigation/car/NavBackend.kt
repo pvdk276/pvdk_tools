@@ -97,7 +97,8 @@ object NavBackend {
         val base = ctx.getString(R.string.nav_api_url).trimEnd('/')
         // Hướng chỉ tin được khi xe đang chạy.
         val heading = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 2) "&heading=${loc.bearing}" else ""
-        val o = JSONObject(get("$base/navigation/road?lat=${loc.latitude}&lng=${loc.longitude}$heading"))
+        // Timeout ngắn: sóng yếu (hầm) thì chuyển sớm sang dữ liệu tải trước (RoadTiles).
+        val o = JSONObject(get("$base/navigation/road?lat=${loc.latitude}&lng=${loc.longitude}$heading", timeoutMs = 6_000))
         val arr = o.optJSONArray("signs")
         val signs = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
             val x = arr!!.optJSONObject(i) ?: return@mapNotNull null
@@ -133,11 +134,11 @@ object NavBackend {
     }
 
     /** GET trả body (2xx) hoặc ném lỗi kèm thông báo của máy chủ. */
-    private fun get(url: String): String {
+    private fun get(url: String, timeoutMs: Int = 30_000): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 30_000
+            conn.connectTimeout = minOf(10_000, timeoutMs)
+            conn.readTimeout = timeoutMs
             conn.setRequestProperty("Accept", "application/json")
             val code = conn.responseCode
             val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""

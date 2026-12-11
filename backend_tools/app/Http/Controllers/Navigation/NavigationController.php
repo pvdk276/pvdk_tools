@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Navigation;
 
 use App\Http\Controllers\Controller;
 use App\Services\Navigation\NavigationAiService;
+use App\Services\Navigation\NavigationSyncService;
 use App\Services\Navigation\RoadInfoService;
 use App\Services\Navigation\VietmapService;
 use App\Services\OllamaClient;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 
 /**
@@ -93,6 +96,56 @@ class NavigationController extends Controller
         return $ai->reply(
             $data['messages'], isset($data['lat']) ? (float) $data['lat'] : null, isset($data['lng']) ? (float) $data['lng'] : null,
         );
+    }
+
+    /** Dữ liệu đường chính của cả ô ~2 km (tải trước để dùng khi mất mạng, vd trong hầm). */
+    public function roadArea(Request $request, RoadInfoService $roads)
+    {
+        $data = $request->validate($this->latLng());
+        set_time_limit(60);
+
+        return $roads->area((float) $data['lat'], (float) $data['lng']);
+    }
+
+    /** Đồng bộ yêu thích + ghi chú (cần đăng nhập). */
+    public function sync(Request $request, NavigationSyncService $sync)
+    {
+        $data = $request->validate([
+            'since' => 'nullable|date',
+            'favorites' => 'array|max:500',
+            'favorites.*.uid' => 'required|string|max:64',
+            'favorites.*.updated_at' => 'required|date',
+            'favorites.*.deleted' => 'boolean',
+            'favorites.*.id' => 'nullable|string|max:300',
+            'favorites.*.name' => 'required_unless:favorites.*.deleted,true|nullable|string|max:255',
+            'favorites.*.address' => 'nullable|string|max:500',
+            'favorites.*.lat' => 'required_unless:favorites.*.deleted,true|nullable|numeric|between:-90,90',
+            'favorites.*.lng' => 'required_unless:favorites.*.deleted,true|nullable|numeric|between:-180,180',
+            'notes' => 'array|max:500',
+            'notes.*.uid' => 'required|string|max:64',
+            'notes.*.updated_at' => 'required|date',
+            'notes.*.deleted' => 'boolean',
+            'notes.*.text' => 'required_unless:notes.*.deleted,true|nullable|string|max:500',
+            'notes.*.lat' => 'required_unless:notes.*.deleted,true|nullable|numeric|between:-90,90',
+            'notes.*.lng' => 'required_unless:notes.*.deleted,true|nullable|numeric|between:-180,180',
+            'notes.*.street' => 'nullable|string|max:255',
+            'notes.*.heading' => 'nullable|numeric|between:0,360',
+            'notes.*.created_at' => 'nullable|date',
+        ]);
+
+        return $sync->sync(
+            $request->user(), $data, isset($data['since']) ? Carbon::parse($data['since']) : null,
+        );
+    }
+
+    /** Tình trạng dịch vụ cho màn Cài đặt: lượt dùng / quota từng khóa Vietmap, AI, dữ liệu đường. */
+    public function status(OllamaClient $ollama)
+    {
+        return [
+            'vietmap' => $this->maps->usage(),
+            'ai_online' => $ollama->online(),
+            'overpass_down' => Cache::has('nav:overpass:down'),
+        ];
     }
 
     public function aiHealth(OllamaClient $ollama)

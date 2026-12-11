@@ -2,22 +2,38 @@ import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../core/api.dart';
+import '../core/keywords.dart';
 import '../core/location.dart';
 import '../core/models.dart';
+import '../core/nearby_cache.dart';
+import '../core/notes.dart';
+import '../core/road_tracker.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/open_place.dart';
 
 /// Trợ lý AI: hỏi bằng tiếng Việt (gõ hoặc nói), vd "cây xăng gần nhất", "chỗ đỗ xe quanh đây", "đưa tôi đến Hồ Gươm".
 class AssistantScreen extends StatefulWidget {
-  const AssistantScreen({super.key});
+  const AssistantScreen({super.key, this.listenOnOpen = false, this.noteMode = false});
+
+  /// Mở là bật micro luôn (vd từ nút "Ghi chú bằng giọng nói").
+  final bool listenOnOpen;
+
+  /// Chế độ ghi chú nhanh: mọi câu nói đều là nội dung ghi chú; lưu xong tự đóng.
+  final bool noteMode;
 
   @override
   State<AssistantScreen> createState() => _AssistantScreenState();
 }
 
 class _AssistantScreenState extends State<AssistantScreen> {
-  static const _examples = ['Cây xăng gần nhất', 'Tìm chỗ đỗ xe quanh đây', 'Quán phở gần đây', 'Đưa tôi đến Hồ Gươm'];
+  static const _examples = [
+    'Cây xăng gần nhất',
+    'Tìm chỗ đỗ xe quanh đây',
+    'Trạm dừng nghỉ gần nhất',
+    'Đưa tôi đến Hồ Gươm',
+    'Ghi chú đoạn đường này hay có ổ gà',
+  ];
 
   final _text = TextEditingController();
   final _scroll = ScrollController();
@@ -33,8 +49,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
     NavApi.instance.aiOnline().then((v) {
       if (mounted) setState(() => _online = v);
     });
-    // Xin vị trí sớm để câu hỏi "gần đây" có tọa độ.
+    // Xin vị trí sớm để câu hỏi "gần đây" và ghi chú có tọa độ.
     LocationService.current().ignore();
+    if (widget.listenOnOpen) WidgetsBinding.instance.addPostFrameCallback((_) => _toggleMic());
   }
 
   @override
@@ -55,16 +72,72 @@ class _AssistantScreenState extends State<AssistantScreen> {
     });
     _toBottom();
     try {
+      // Lệnh ghi chú ("ghi chú giúp tôi đoạn đường này hẹp"): lưu ngay trên máy, không cần AI / mạng.
+      final local = Notes.parseCommand(q) ?? (widget.noteMode ? q : null);
+      if (local != null) {
+        final reply = local.isEmpty ? 'Bạn muốn ghi chú gì? Ví dụ: "ghi chú đoạn đường này hay có ổ gà".' : await _saveNote(local);
+        if (mounted) setState(() => _messages.add(ChatMessage('assistant', reply)));
+        if (widget.noteMode && local.isNotEmpty) {
+          // Ghi chú nhanh khi lái: đọc xác nhận xong tự quay lại màn trước.
+          Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) Navigator.of(context).maybePop();
+          });
+        }
+        return;
+      }
       final pos = LocationService.last ?? await LocationService.current().then<dynamic>((p) => p, onError: (_) => null);
       final reply = await NavApi.instance.chat(_messages, lat: pos?.latitude, lng: pos?.longitude);
+      // AI nhận ra cách nói khác ("nhớ giúp chỗ này hay ngập") → lưu ghi chú.
+      final note = reply.note;
+      final text = note != null && note.trim().isNotEmpty ? await _saveNote(note) : reply.content;
       if (!mounted) return;
-      setState(() => _messages.add(reply));
+      setState(() => _messages.add(ChatMessage('assistant', text, places: reply.places)));
+    } on ApiException catch (e) {
+      final offline = e.network ? await _offlineReply(q) : null;
+      if (!mounted) return;
+      setState(() => _messages.add(offline ?? ChatMessage('assistant', '$e')));
     } catch (e) {
       if (!mounted) return;
       setState(() => _messages.add(ChatMessage('assistant', '$e')));
     } finally {
       if (mounted) setState(() => _sending = false);
       _toBottom();
+    }
+  }
+
+  /// Mất mạng: hiểu câu theo từ khóa và dùng kết quả tìm kiếm đã lưu trên máy.
+  Future<ChatMessage> _offlineReply(String q) async {
+    final code = matchCategory(q);
+    final pos = LocationService.last;
+    if (code != null && pos != null) {
+      final cached = await NearbyCache.instance.load(code, pos.latitude, pos.longitude);
+      if (cached != null && cached.items.isNotEmpty) {
+        final label = PlaceCategory.all.firstWhere((c) => c.code == code).label.toLowerCase();
+        final t = cached.savedAt;
+        return ChatMessage(
+          'assistant',
+          'Đang mất mạng. Đây là các $label đã lưu lúc ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}.',
+          places: cached.items.take(8).toList(),
+          byKeyword: true,
+        );
+      }
+    }
+    return ChatMessage(
+      'assistant',
+      'Đang mất mạng nên chưa tìm được. Bạn vẫn ghi chú được: "ghi chú đoạn này có ổ gà".',
+      byKeyword: true,
+    );
+  }
+
+  /// Lưu ghi chú tại vị trí hiện tại, trả câu xác nhận.
+  Future<String> _saveNote(String text) async {
+    try {
+      final street = RoadTracker.instance.info?.street;
+      final note = await Notes.instance.addHere(text, street: street);
+      return 'Đã ghi chú: "${note.text}"${street == null ? ' tại vị trí hiện tại' : ' trên $street'}. '
+          'Tôi sẽ nhắc khi bạn đi qua đây.';
+    } catch (e) {
+      return 'Chưa ghi chú được: $e';
     }
   }
 
@@ -116,12 +189,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Trợ lý'), backgroundColor: cs.surfaceContainerLow),
+      appBar: AppBar(title: Text(widget.noteMode ? 'Ghi chú đoạn đường' : 'Trợ lý'), backgroundColor: cs.surfaceContainerLow),
       body: Column(
         children: [
           if (_online == false)
             MaterialBanner(
-              content: const Text('Trợ lý AI đang tạm ngưng. Bạn vẫn có thể tìm địa điểm ở màn hình chính.'),
+              content: const Text(
+                'Trợ lý AI đang tạm nghỉ — vẫn hiểu lệnh ngắn: "cây xăng gần nhất", "đi tới Hồ Gươm", "ghi chú đoạn này có ổ gà".',
+              ),
               leading: const Icon(Icons.cloud_off_rounded),
               actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Quay lại'))],
             ),
@@ -146,14 +221,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
     children: [
       Icon(Icons.assistant_navigation, size: 56, color: cs.primary),
       const SizedBox(height: 12),
-      const Text(
-        'Bạn cần tìm gì?',
+      Text(
+        widget.noteMode ? 'Ghi chú tại vị trí này' : 'Bạn cần tìm gì?',
         textAlign: TextAlign.center,
         style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
       ),
       const SizedBox(height: 6),
       Text(
-        'Bấm micro và nói, hoặc gõ câu hỏi.',
+        widget.noteMode ? 'Nói nội dung ghi chú, vd "đường hẹp", "hay có ổ gà".' : 'Bấm micro và nói, hoặc gõ câu hỏi.',
         textAlign: TextAlign.center,
         style: TextStyle(color: cs.onSurfaceVariant),
       ),
@@ -162,7 +237,10 @@ class _AssistantScreenState extends State<AssistantScreen> {
         alignment: WrapAlignment.center,
         spacing: 8,
         runSpacing: 8,
-        children: [for (final e in _examples) ActionChip(label: Text(e), onPressed: () => _send(e))],
+        children: [
+          if (!widget.noteMode)
+            for (final e in _examples) ActionChip(label: Text(e), onPressed: () => _send(e)),
+        ],
       ),
     ],
   );
@@ -210,7 +288,6 @@ class _AssistantScreenState extends State<AssistantScreen> {
           Expanded(
             child: TextField(
               controller: _text,
-              enabled: _online != false,
               textInputAction: TextInputAction.send,
               minLines: 1,
               maxLines: 3,
@@ -235,7 +312,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
             size: 52,
             tint: _listening ? const Color(0xFFFF3B30) : cs.primary,
             tooltip: _listening ? 'Dừng nghe' : 'Nói',
-            onPressed: _online == false || _sending ? null : _toggleMic,
+            onPressed: _sending ? null : _toggleMic,
           ),
         ],
       ),

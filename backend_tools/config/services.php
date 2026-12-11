@@ -47,7 +47,12 @@ return [
 
     // Bản đồ Việt Nam (app_navigation): khóa "services" chỉ dùng phía máy chủ, không đưa vào app.
     'vietmap' => [
-        'key' => env('VIETMAP_API_KEY'),
+        // Nhiều khóa: khóa 1 hết quota / bị từ chối thì tự chuyển sang khóa 2 (VietmapService::keys).
+        // quota: hạn mức lượt gọi của khóa (xem trên console Vietmap) để app hiện "còn lại"; 0 = không rõ.
+        'accounts' => array_values(array_filter([
+            ['name' => 'Khóa 1', 'key' => env('VIETMAP_API_KEY'), 'quota' => (int) env('VIETMAP_QUOTA', 0)],
+            ['name' => 'Khóa 2', 'key' => env('VIETMAP_API_KEY_2'), 'quota' => (int) env('VIETMAP_QUOTA_2', 0)],
+        ], fn ($a) => ! empty($a['key']))),
         'url' => env('VIETMAP_URL', 'https://maps.vietmap.vn/api'),
         'timeout' => (int) env('VIETMAP_TIMEOUT', 15),
     ],

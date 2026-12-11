@@ -109,23 +109,40 @@ class VietmapService
             $cached ? $details[$i['ref_id']] = $cached : $missing[] = $i['ref_id'];
         }
 
-        if ($missing) {
+        // Khóa bị từ chối giữa chừng (hết quota): thử lại phần còn thiếu bằng khóa kế tiếp.
+        foreach ($this->keys() as $key) {
+            if (! $missing) {
+                break;
+            }
             try {
                 $responses = Http::pool(fn (Pool $pool) => array_map(
                     fn ($id) => $pool->as($id)->timeout($cfg['timeout'])->acceptJson()
-                        ->get($cfg['url'].'/place/v4', ['apikey' => $cfg['key'], 'refid' => $id]),
+                        ->get($cfg['url'].'/place/v4', ['apikey' => $key, 'refid' => $id]),
                     $missing,
                 ));
             } catch (ConnectionException) {
-                $responses = [];
+                break;
             }
-            foreach ($missing as $id) {
+            $rejected = null;
+            $used = 0;
+            foreach ($missing as $n => $id) {
                 $r = $responses[$id] ?? null;
-                if ($r instanceof Response && $r->successful() && is_numeric($r->json('lat'))) {
+                if ($r instanceof Response && ! self::rejected($r)) {
+                    $used++;
+                }
+                if ($r instanceof Response && self::rejected($r)) {
+                    $rejected = $r;
+                } elseif ($r instanceof Response && $r->successful() && is_numeric($r->json('lat'))) {
                     $details[$id] = $r->json();
                     Cache::put('nav:place:'.$id, $details[$id], now()->addDays(7));
+                    unset($missing[$n]);
                 }
             }
+            $this->count($key, $used);
+            if (! $rejected) {
+                break;
+            }
+            $this->markRejected($key, $rejected);
         }
 
         $out = [];
@@ -151,9 +168,99 @@ class VietmapService
     private function get(string $path, array $query): mixed
     {
         $cfg = $this->config();
+        $last = null;
+        foreach ($this->keys() as $key) {
+            $res = $this->send(fn () => Http::timeout($cfg['timeout'])->acceptJson()
+                ->get($cfg['url'].'/'.$path, ['apikey' => $key] + $query));
+            if (! self::rejected($res)) {
+                $this->count($key);
 
-        return $this->send(fn () => Http::timeout($cfg['timeout'])->acceptJson()
-            ->get($cfg['url'].'/'.$path, ['apikey' => $cfg['key']] + $query))->json();
+                return $res->json();
+            }
+            $this->markRejected($key, $res);
+            $last = $res;
+        }
+
+        // Mọi khóa đều bị từ chối.
+        abort($last?->status() === 429 ? 429 : 503, $last?->status() === 429
+            ? 'Dịch vụ bản đồ đang quá tải, thử lại sau ít giây.'
+            : 'Dịch vụ bản đồ tạm thời không dùng được.');
+    }
+
+    /** 401 sai khóa, 423 hết quota / API chưa bật cho khóa, 429 vượt giới hạn tốc độ. */
+    private static function rejected(Response $res): bool
+    {
+        return in_array($res->status(), [401, 423, 429], true);
+    }
+
+    /**
+     * Các khóa còn dùng được, khóa chính trước. Khóa bị từ chối tạm gác (429: 1 phút, hết quota / sai khóa: 1 giờ);
+     * nếu mọi khóa đều đang bị gác thì vẫn thử lại tất cả (có thể quota đã được nạp lại).
+     *
+     * @return list<string>
+     */
+    private function keys(): array
+    {
+        $keys = $this->config()['keys'];
+        $ok = array_values(array_filter($keys, fn ($k) => ! Cache::has('nav:vietmap:rejected:'.md5($k))));
+
+        return $ok ?: $keys;
+    }
+
+    private function markRejected(string $key, Response $res): void
+    {
+        $index = array_search($key, $this->config()['keys'], true);
+        Log::error('Vietmap từ chối khóa, chuyển khóa khác', [
+            'key' => $index === false ? '?' : 'VIETMAP_API_KEY'.($index ? '_'.($index + 1) : ''),
+            'status' => $res->status(),
+            'body' => mb_substr($res->body(), 0, 300),
+        ]);
+        Cache::put('nav:vietmap:rejected:'.md5($key), true, $res->status() === 429 ? 60 : 3600);
+        Cache::forever('nav:vietmap:last_rejected:'.md5($key), ['status' => $res->status(), 'at' => now()->toIso8601String()]);
+    }
+
+    /**
+     * Đếm lượt gọi theo khóa (tổng + tháng này). Vietmap không có API xem quota còn lại nên máy chủ tự đếm;
+     * số chính xác vẫn là trên console Vietmap (đếm cả lượt gọi từ nơi khác, và mất khi xóa cache).
+     */
+    private function count(string $key, int $n = 1): void
+    {
+        if ($n <= 0) {
+            return;
+        }
+        $id = md5($key);
+        foreach (["nav:vietmap:used:$id:total", "nav:vietmap:used:$id:".now()->format('Y-m')] as $k) {
+            Cache::add($k, 0, now()->addYears(5));
+            Cache::increment($k, $n);
+        }
+    }
+
+    /**
+     * Tình trạng từng khóa cho màn Cài đặt (không lộ khóa).
+     *
+     * @return list<array{name:string,active:bool,used_total:int,used_month:int,quota:?int,remaining:?int,rejected:bool,last_rejected:?array}>
+     */
+    public function usage(): array
+    {
+        $accounts = config('services.vietmap.accounts');
+        $active = $accounts ? ($this->keys()[0] ?? null) : null;
+
+        return array_map(function ($a) use ($active) {
+            $id = md5($a['key']);
+            $total = (int) Cache::get("nav:vietmap:used:$id:total", 0);
+            $quota = $a['quota'] > 0 ? $a['quota'] : null;
+
+            return [
+                'name' => $a['name'],
+                'active' => $a['key'] === $active,
+                'used_total' => $total,
+                'used_month' => (int) Cache::get("nav:vietmap:used:$id:".now()->format('Y-m'), 0),
+                'quota' => $quota,
+                'remaining' => $quota !== null ? max(0, $quota - $total) : null,
+                'rejected' => Cache::has("nav:vietmap:rejected:$id"),
+                'last_rejected' => Cache::get("nav:vietmap:last_rejected:$id"),
+            ];
+        }, $accounts);
     }
 
     private function send(callable $call): Response
@@ -164,14 +271,7 @@ class VietmapService
             Log::warning('Vietmap không kết nối được', ['error' => $e->getMessage()]);
             abort(503, 'Không kết nối được dịch vụ bản đồ. Thử lại sau.');
         }
-        if (in_array($res->status(), [401, 423], true)) {
-            // 401: sai khóa; 423: hết quota / API chưa bật cho khóa này.
-            Log::error('Vietmap từ chối khóa', ['status' => $res->status(), 'body' => mb_substr($res->body(), 0, 300)]);
-            abort(503, 'Dịch vụ bản đồ tạm thời không dùng được.');
-        }
-        if ($res->status() === 429) {
-            abort(429, 'Dịch vụ bản đồ đang quá tải, thử lại sau ít giây.');
-        }
+        // 401 / 423 / 429 (khóa bị từ chối) do get() xử lý: chuyển sang khóa kế tiếp.
         if ($res->serverError()) {
             Log::warning('Vietmap lỗi', ['status' => $res->status(), 'body' => mb_substr($res->body(), 0, 300)]);
             abort(502, 'Dịch vụ bản đồ trả lỗi.');
@@ -183,7 +283,8 @@ class VietmapService
     private function config(): array
     {
         $cfg = config('services.vietmap');
-        abort_if(empty($cfg['key']), 503, 'Máy chủ chưa cấu hình VIETMAP_API_KEY.');
+        $cfg['keys'] = array_column($cfg['accounts'] ?? [], 'key');
+        abort_if(empty($cfg['keys']), 503, 'Máy chủ chưa cấu hình VIETMAP_API_KEY.');
         $cfg['url'] = rtrim($cfg['url'], '/');
 
         return $cfg;

@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../core/api.dart';
 import '../core/driving_mode.dart';
 import '../core/favorites.dart';
+import '../core/format.dart';
+import '../core/notes.dart';
 import '../core/location.dart';
+import '../core/nearby_cache.dart';
 import '../core/models.dart';
 import '../core/road_tracker.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/open_place.dart';
 import 'assistant_screen.dart';
+import 'settings_screen.dart';
 import 'search_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -25,6 +30,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Object? _error;
   bool _loading = false;
   int _radius = 3000;
+
+  /// Đang hiện kết quả đã lưu (mất mạng): thời điểm lưu.
+  DateTime? _cachedAt;
 
   @override
   void initState() {
@@ -46,22 +54,41 @@ class _HomeScreenState extends State<HomeScreen> {
       _error = null;
     });
     final code = _category.code;
+    Position? pos;
     try {
-      final pos = await LocationService.current();
+      pos = await LocationService.current();
       RoadTracker.instance.start();
-      if (_category.isFavorites) return; // Danh sách lấy từ máy, chỉ cần vị trí để tính khoảng cách.
+      if (_category.isLocal) return; // Danh sách lấy từ máy, chỉ cần vị trí để tính khoảng cách.
       var items = await NavApi.instance.nearby(category: code, lat: pos.latitude, lng: pos.longitude, radius: _radius);
+      final radius = _radius;
       // Vùng ít địa điểm (ngoại thành, cao tốc): tự mở rộng bán kính một lần.
       final wider = _category.radius >= 20000 ? 50000 : 10000;
       if (items.isEmpty && _radius < wider) {
         items = await NavApi.instance.nearby(category: code, lat: pos.latitude, lng: pos.longitude, radius: wider);
       }
+      // Lưu theo bán kính mặc định của nhóm để dùng khi mất mạng.
+      if (radius == _category.radius) NearbyCache.instance.save(code, pos.latitude, pos.longitude, items);
       if (!mounted || code != _category.code) return;
-      setState(() => _places = items);
+      setState(() {
+        _places = items;
+        _cachedAt = null;
+      });
     } catch (e) {
       if (!mounted || code != _category.code) return;
+      // Mất mạng: hiện kết quả đã lưu trước đó (nếu có).
+      if (pos != null && e is ApiException && e.network) {
+        final cached = await NearbyCache.instance.load(code, pos.latitude, pos.longitude);
+        if (!mounted || code != _category.code) return;
+        if (cached != null && cached.items.isNotEmpty) {
+          setState(() {
+            _places = cached.items;
+            _cachedAt = cached.savedAt;
+          });
+          return;
+        }
+      }
       // Tab Yêu thích vẫn dùng được khi không có vị trí (chỉ thiếu khoảng cách).
-      if (!_category.isFavorites) setState(() => _error = e);
+      if (!_category.isLocal) setState(() => _error = e);
     } finally {
       if (mounted && code == _category.code) setState(() => _loading = false);
     }
@@ -72,6 +99,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _category = c;
       _places = null;
+      _cachedAt = null;
       _radius = c.radius;
     });
     _load();
@@ -94,6 +122,41 @@ class _HomeScreenState extends State<HomeScreen> {
         lng: pos.longitude,
       ));
       messenger.showSnackBar(const SnackBar(content: Text('Đã lưu vị trí hiện tại. Giữ lâu để đổi tên.')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  /// Nhập tay ghi chú mới tại vị trí hiện tại, hoặc sửa nội dung ghi chú [n].
+  Future<void> _editNote([RoadNote? n]) async {
+    final ctrl = TextEditingController(text: n?.text ?? '');
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(n == null ? 'Ghi chú tại vị trí này' : 'Sửa ghi chú'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: 3,
+          minLines: 1,
+          decoration: const InputDecoration(hintText: 'vd Hay có ổ gà, đường hẹp, hay ngập khi mưa'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Lưu')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (text == null || text.trim().isEmpty) return;
+    if (n != null) return Notes.instance.edit(n, text);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      // Gõ cả câu lệnh ("ghi chú đoạn này hẹp") cũng được: tách lấy nội dung.
+      final content = Notes.parseCommand(text);
+      await Notes.instance.addHere(content == null || content.isEmpty ? text : content, street: RoadTracker.instance.info?.street);
+      messenger.showSnackBar(const SnackBar(content: Text('Đã lưu ghi chú tại vị trí hiện tại.')));
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('$e')));
     }
@@ -129,36 +192,10 @@ class _HomeScreenState extends State<HomeScreen> {
         icon: const Icon(Icons.directions_car_filled_rounded),
         onPressed: DrivingMode.instance.open,
       ),
-      ListenableBuilder(
-        listenable: DrivingMode.instance,
-        builder: (context, _) => PopupMenuButton<String>(
-          tooltip: 'Tùy chọn',
-          onSelected: (v) {
-            switch (v) {
-              case 'drive':
-                DrivingMode.instance.open();
-              case 'auto':
-                DrivingMode.instance.setAutoOnCar(!DrivingMode.instance.autoOnCar);
-              case 'map':
-                chooseDefaultMapApp(context);
-            }
-          },
-          itemBuilder: (_) => [
-            const PopupMenuItem(
-              value: 'drive',
-              child: ListTile(leading: Icon(Icons.directions_car_filled_rounded), title: Text('Bật chế độ lái xe')),
-            ),
-            CheckedPopupMenuItem(
-              value: 'auto',
-              checked: DrivingMode.instance.autoOnCar,
-              child: const Text('Tự bật khi kết nối Android Auto'),
-            ),
-            const PopupMenuItem(
-              value: 'map',
-              child: ListTile(leading: Icon(Icons.map_outlined), title: Text('App bản đồ để dẫn đường')),
-            ),
-          ],
-        ),
+      IconButton(
+        tooltip: 'Cài đặt',
+        icon: const Icon(Icons.settings_rounded),
+        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
       ),
     ];
     return Scaffold(
@@ -211,8 +248,31 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       SectionHeader(
-                        _category.isFavorites ? 'Địa điểm yêu thích' : '${_category.label} gần bạn',
-                        trailing: _category.isFavorites
+                        _category.isFavorites
+                            ? 'Địa điểm yêu thích'
+                            : _category.isNotes
+                            ? 'Ghi chú đoạn đường'
+                            : '${_category.label} gần bạn',
+                        trailing: _category.isNotes
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Ghi chú bằng giọng nói',
+                                    icon: const Icon(Icons.mic_rounded),
+                                    onPressed: () => Navigator.push(
+                                      context,
+                                      MaterialPageRoute(builder: (_) => const AssistantScreen(listenOnOpen: true, noteMode: true)),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Nhập ghi chú',
+                                    icon: const Icon(Icons.add_rounded),
+                                    onPressed: () => _editNote(),
+                                  ),
+                                ],
+                              )
+                            : _category.isFavorites
                             ? TextButton.icon(
                                 onPressed: _saveHere,
                                 icon: const Icon(Icons.add_location_alt_rounded, size: 20),
@@ -259,6 +319,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _results() {
     if (_category.isFavorites) return _favorites();
+    if (_category.isNotes) return _notes();
     if (_places == null && _loading) {
       return const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()));
     }
@@ -272,6 +333,23 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       children: [
         if (_loading) const LinearProgressIndicator(minHeight: 2),
+        if (_cachedAt != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                const Icon(Icons.cloud_off_rounded, size: 18, color: Color(0xFFFF9500)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Mất mạng — kết quả đã lưu lúc ${_cachedAt!.hour.toString().padLeft(2, '0')}:'
+                    '${_cachedAt!.minute.toString().padLeft(2, '0')} ${_cachedAt!.day}/${_cachedAt!.month}',
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+          ),
         SectionCard(
           children: [
             for (final p in items)
@@ -284,6 +362,72 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 extension on _HomeScreenState {
+  Widget _notes() => ListenableBuilder(
+    listenable: Notes.instance,
+    builder: (context, _) {
+      final pos = LocationService.last;
+      final notes = Notes.instance.items;
+      if (notes.isEmpty) {
+        return const MessageView(
+          icon: Icons.sticky_note_2_outlined,
+          message: 'Chưa có ghi chú.\nNói hoặc gõ với trợ lý: "ghi chú đoạn đường này hay có ổ gà" — '
+              'app lưu kèm vị trí và nhắc khi bạn đi qua.',
+        );
+      }
+      final cs = Theme.of(context).colorScheme;
+      return SectionCard(
+        children: [
+          for (final n in notes)
+            Dismissible(
+              key: ValueKey('note-${n.id}'),
+              direction: DismissDirection.endToStart,
+              background: Container(
+                color: const Color(0xFFFF3B30),
+                alignment: Alignment.centerRight,
+                padding: const EdgeInsets.only(right: 20),
+                child: const Icon(Icons.delete_rounded, color: Colors.white),
+              ),
+              onDismissed: (_) => Notes.instance.remove(n),
+              child: ListTile(
+                onTap: () => openPlace(context, Place(id: '', name: n.text, address: n.street ?? '', lat: n.lat, lng: n.lng)),
+                onLongPress: () => _editNote(n),
+                minVerticalPadding: 12,
+                leading: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: PlaceCategory.notes.color.withValues(alpha: .16),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(PlaceCategory.notes.icon, color: PlaceCategory.notes.color, size: 22),
+                ),
+                title: Text(n.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  [
+                    if (n.street != null) n.street!,
+                    '${n.createdAt.day.toString().padLeft(2, '0')}/${n.createdAt.month.toString().padLeft(2, '0')}'
+                        ' ${n.createdAt.hour.toString().padLeft(2, '0')}:${n.createdAt.minute.toString().padLeft(2, '0')}',
+                  ].join(' · '),
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (pos != null)
+                      Text(
+                        formatDistance(LocationService.distance(pos.latitude, pos.longitude, n.lat, n.lng)),
+                        style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+                      ),
+                    const SizedBox(width: 4),
+                    Icon(Icons.directions_rounded, color: cs.primary),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
   Widget _favorites() => ListenableBuilder(
     listenable: Favorites.instance,
     builder: (context, _) {

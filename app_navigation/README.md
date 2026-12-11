@@ -21,6 +21,7 @@ Nguồn dữ liệu:
 Màn đầu trên xe:
 - **Đoạn đường hiện tại**: tên đường, biển quan trọng nhất làm ảnh, các biển còn lại chèn trong dòng chữ; tự làm mới mỗi 10 giây khi màn này đang hiện. Bấm vào để xem từng biển.
 - **Yêu thích**: đọc chung danh sách đã lưu trên điện thoại.
+- **Ghi chú**: danh sách ghi chú đoạn đường (sắp theo khoảng cách). Khi có ghi chú ở phía trước ≤ 200 m, dòng 2 của *Đoạn đường hiện tại* đổi thành "📝 Hay có ổ gà · 150 m".
 - **Cây xăng, Bãi đỗ xe, Trạm dừng nghỉ** (nhà hàng / cửa hàng chỉ có trên điện thoại vì nhóm POI của Android Auto dành cho đỗ xe, sạc, nhiên liệu).
 - Bấm địa điểm → **Dẫn đường** mở app dẫn đường của xe (Google Maps...).
 
@@ -29,6 +30,42 @@ Khi Google Maps đang dẫn đường, màn hình xe là của Google Maps — m
 ## Biển báo hiển thị
 
 Tốc độ tối đa / tối thiểu, cấm dừng đỗ / cấm đỗ / được đỗ, và nếu OpenStreetMap có: cấm vượt, cấm ô tô / xe tải (kể cả theo khung giờ) / mô tô / xe cơ giới, hạn chế tải trọng / chiều cao / chiều rộng, đường một chiều, đường thu phí, camera tốc độ phía trước (≤ 600 m, theo hướng đi).
+
+## Ghi chú đoạn đường
+
+Tab **Ghi chú** (sau Yêu thích) trên màn hình chính, hoặc nói / gõ với trợ lý:
+- "note / ghi chú giúp tôi đoạn đường này hay có ổ gà" → lưu "Hay có ổ gà" kèm vị trí, tên đường và hướng đi hiện tại. Câu lệnh được nhận ngay trên máy (không cần AI); câu nói tự do hơn thì AI tách nội dung.
+- Trong tab: nút 🎤 (nói ngay), nút + (gõ tay); vuốt trái để xóa, nhấn giữ để sửa, bấm để mở bản đồ tới chỗ đó.
+- Khi đi tới gần (≤ 200 m, cùng chiều lúc ghi): thanh thông tin đường hiện dải vàng; Chế độ lái xe hiện banner lớn và **đọc to** một lần; Android Auto hiện trong dòng *Đoạn đường hiện tại*.
+- Chế độ lái xe có nút **Ghi chú** cỡ lớn: bấm rồi nói, tự lưu và đóng sau 2 giây.
+- Ghi chú lưu trên điện thoại trước (dùng được khi mất mạng), đăng nhập thì đồng bộ lên máy chủ — xem *Tài khoản & đồng bộ*.
+
+## Tài khoản & đồng bộ
+
+- Mở app lần đầu: màn **đăng nhập / đăng ký** (tài khoản dùng chung `/api/auth` với Family Finance), hoặc **Dùng ngay, không đăng nhập** (chỉ lưu trên máy). Menu ⋮ → *Đăng nhập* / tài khoản / *Đăng xuất*.
+- Yêu thích + ghi chú lưu trên máy trước rồi gửi lên `POST /api/navigation/sync` (cần token): sau mỗi thay đổi (gom 2 giây), khi mở / quay lại app, mất mạng thì thử lại mỗi phút. Bản sửa mới hơn thắng (`updated_at` do app ghi); xóa là xóa mềm để máy khác xóa theo.
+- Đăng nhập trên máy đã có dữ liệu: dữ liệu đó được gộp lên tài khoản. Đăng xuất: đồng bộ lần cuối rồi xóa dữ liệu tài khoản khỏi máy (còn thay đổi chưa gửi thì hỏi trước).
+- Bảng: `navigation_favorites`, `navigation_notes` (migration `2027_01_05_100000_create_navigation_sync_tables.php`).
+
+## Cài đặt (nút ⚙ trên màn hình chính)
+
+- **Tài khoản**: đăng nhập / đăng xuất, trạng thái đồng bộ.
+- **Hiển thị & thông báo**: bật / tắt thanh thông tin đường, dòng chú thích nguồn dữ liệu, cảnh báo vượt tốc độ; **Biển báo hiển thị** — ẩn từng loại biển (tốc độ, dừng đỗ, được đỗ, camera, cấm vượt, một chiều, cấm theo loại xe, hạn chế kích thước, thu phí). Áp dụng cả Android Auto (khóa `flutter.set_hidden_signs`). Ẩn biển tốc độ tối đa vẫn giữ cảnh báo vượt tốc độ.
+- **Ghi chú**: bật / tắt nhắc, đọc to, khoảng cách nhắc 100–500 m.
+- **Ngoại tuyến**: bật / tắt tải trước dữ liệu đường, khoảng cách tải trước 2 / 5 / 10 / 20 km, tải sẵn cây xăng & trạm dừng nghỉ, *Tải ngay khu vực quanh tôi*, xem dung lượng / xóa dữ liệu đã tải.
+- **Lái xe & bản đồ**: tự bật Chế độ lái xe khi kết nối Android Auto, app bản đồ mặc định.
+- **Dịch vụ máy chủ** (`GET /api/navigation/status`): lượt dùng từng khóa Vietmap (tổng / tháng này), còn lại so với `VIETMAP_QUOTA` / `VIETMAP_QUOTA_2`, khóa nào đang dùng / bị từ chối; trạng thái AI và Overpass. Vietmap không có API báo quota nên máy chủ tự đếm (lưu trong cache) — số chính xác xem trên console Vietmap.
+
+## Nhiều khóa Vietmap
+
+`VIETMAP_API_KEY_2` là khóa dự phòng: khóa đang dùng trả 401 / 423 (hết quota) thì gác 1 giờ, 429 thì gác 1 phút, và tự gọi lại bằng khóa kế tiếp ngay trong cùng request. Mọi khóa đều bị gác thì vẫn thử lại tất cả.
+
+## Khi mất mạng / AI tắt
+
+- **Thông tin đường**: app tải trước đường chính (motorway…tertiary, unclassified) theo ô ~2,2 km quanh xe và các ô phía trước 1 / 2,5 / 5 km theo hướng đi (`GET /api/navigation/road/area`), lưu file 7 ngày (tối đa 300 ô). Mất mạng (hầm, đèo) thì tự tra trên máy: tên đường, tốc độ, dừng đỗ, biển khác, camera; thanh thông tin ghi "Mất mạng — dùng dữ liệu đường đã tải trước". Android Auto đọc chung các file này (`RoadTiles.kt`).
+- **Tìm quanh đây**: kết quả mỗi nhóm được lưu lại; mất mạng thì hiện kết quả đã lưu (khoảng cách tính lại). Khi đang ở Chế độ lái xe, cứ ~10 km app tải sẵn cây xăng (5 km) và trạm dừng nghỉ (50 km).
+- **Trợ lý**: Ollama tắt / lỗi thì máy chủ hiểu câu theo từ khóa (`NavigationRuleParser`): "cây xăng gần nhất", "đi tới Hồ Gươm", "tìm nhà thuốc gần đây", "ghi chú …". Mất mạng hẳn thì app tự hiểu nhóm địa điểm và trả kết quả đã lưu; lệnh ghi chú luôn chạy trên máy.
+- GPS thường mất trong hầm: app giữ thông tin đoạn đường cuối cùng cho tới khi có vị trí lại.
 
 ## Chế độ lái xe
 
