@@ -102,6 +102,27 @@ class PlacesController extends ChangeNotifier {
     _debounce = Timer(const Duration(milliseconds: 600), () => _fetchAll(camera.center, r));
   }
 
+  /// Chế độ danh sách: tìm quanh vị trí xe (bán kính 3 km). Chỉ gọi mạng khi xe đi xa hơn nửa bán kính lần trước.
+  void lookAround(LatLng center) {
+    _center = center;
+    _radius = 3000;
+    _fetchAll(center, 3000);
+  }
+
+  /// Địa điểm của các nhóm đang bật (kể cả yêu thích, ghi chú) — cho danh sách gần nhất.
+  List<({Place place, PlaceCategory category})> get places => [
+    for (final c in PlaceCategory.all)
+      if (enabled.contains(c.code))
+        for (final p in _results[c.code]?.items ?? const <Place>[])
+          if (p.hasLocation) (place: p, category: c),
+    if (enabled.contains('favorites'))
+      for (final p in Favorites.instance.items)
+        if (p.hasLocation) (place: p, category: PlaceCategory.favorites),
+    if (enabled.contains('notes'))
+      for (final n in Notes.instance.items)
+        (place: Place(id: n.id, name: n.text, address: n.street ?? '', lat: n.lat, lng: n.lng), category: PlaceCategory.notes),
+  ];
+
   void _fetchAll(LatLng center, int radius) {
     for (final c in PlaceCategory.all) {
       if (!enabled.contains(c.code) || loading.contains(c.code)) continue;

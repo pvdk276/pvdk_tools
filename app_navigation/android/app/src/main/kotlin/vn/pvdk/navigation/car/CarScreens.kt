@@ -591,12 +591,15 @@ class RoadMapScreen(carContext: CarContext) : Screen(carContext) {
     /** Danh sách gần nhất hiện tại (đã sắp theo khoảng cách tới xe). */
     private fun nearest(loc: Location?, limit: Int): List<Pair<MapItem, Int>> {
         val all = (local.items + places.items + signs.items).distinctBy { it.key }
-        if (loc == null) return all.take(limit).map { it to 0 }
+        if (loc == null) return all.filter { it.sign == null }.take(limit).map { it to 0 }
         val d = FloatArray(1)
-        return all.map {
+        val sorted = all.map {
             Location.distanceBetween(loc.latitude, loc.longitude, it.lat, it.lng, d)
             it to d[0].toInt()
-        }.sortedBy { it.second }.take(limit)
+        }.sortedBy { it.second }
+        // Biển báo tối đa 2 dòng: luôn còn chỗ cho địa điểm, yêu thích, ghi chú.
+        var signRows = 0
+        return sorted.filter { (i, _) -> i.sign == null || signRows++ < MAX_SIGN_ROWS }.take(limit)
     }
 
     /** Chỉ làm mới màn khi thứ tự / khoảng cách (làm tròn) đổi — đỡ tốn lượt làm mới của Android Auto. */
@@ -688,6 +691,8 @@ class RoadMapScreen(carContext: CarContext) : Screen(carContext) {
         return builder.setItemList(list.build()).build()
     }
 }
+
+private const val MAX_SIGN_ROWS = 2
 
 private fun roundDist(m: Int) = when {
     m < 100 -> m / 10 * 10
