@@ -55,7 +55,7 @@ Bản debug cho phép mọi host (DHU). Bản release chỉ cho phép host chín
    ```
    `keytool -genkey -v -keystore upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`
 2. **Application ID** `vn.pvdk.navigation`. Không đổi được sau lần phát hành đầu, nên đổi ngay bây giờ nếu muốn tên khác.
-3. **Icon app**: hiện vẫn là icon mặc định của Flutter. Cần thay bằng icon riêng (vd dùng `flutter_launcher_icons` như app_finance).
+3. **Icon app**: ảnh gốc ở `assets/icon/` (nền + lớp hình cho adaptive icon). Sửa ảnh xong chạy `dart run flutter_launcher_icons`. Icon 512×512 cho Play Console: `assets/icon/play_store_512.png`; còn thiếu ảnh nổi bật (feature graphic) 1024×500.
 4. **HTTPS**: nên đưa API lên HTTPS và bỏ `usesCleartextTraffic`.
 5. **Play Console**:
    - Chính sách quyền riêng tư: `https://<host>/navigation/privacy` (sửa mục liên hệ thành email hỗ trợ thật).
