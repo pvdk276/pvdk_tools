@@ -13,10 +13,9 @@ import '../core/road_tracker.dart';
 import '../core/sync.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
-import '../widgets/nearby_list.dart';
 import '../widgets/places_map_layer.dart';
+import '../widgets/road_info_bar.dart';
 import '../widgets/sign_map_layer.dart';
-import '../widgets/traffic_sign.dart';
 
 /// Hình biển cho một loại biển + giá trị (dùng giá trị mẫu khi chưa nhập).
 Widget signPreview(String code, String? value, {double size = 40}) {
@@ -508,7 +507,8 @@ class _PointPickScreenState extends State<_PointPickScreen> {
 }
 
 /// Bản đồ biển báo: xem biển OSM máy chủ đã lưu + biển của bạn. Chạm biển OSM để sửa / ẩn, chạm biển của bạn để
-/// sửa, nhấn giữ bản đồ để thêm biển tại điểm đó.
+/// sửa, nhấn giữ bản đồ để thêm biển tại điểm đó. Thanh trên: đường đang đi + biển của đường đó; hàng icon nhóm địa
+/// điểm — bấm để xem 5 địa điểm gần nhất trong popup nổi trên bản đồ.
 class SignsMapScreen extends StatefulWidget {
   const SignsMapScreen({super.key});
 
@@ -522,22 +522,39 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
   final _status = ValueNotifier<SignLayerStatus?>(null);
   late final _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 550));
 
-  /// Bám theo xe: bản đồ tự đi theo vị trí; chạm / kéo bản đồ là thôi bám.
-  bool _follow = false;
+  /// Bám theo xe: bản đồ tự đi theo vị trí; chạm / kéo bản đồ là thôi bám. Mở ra là bám theo xe.
+  bool _follow = true;
   LatLng? _lastFollow;
 
-  /// Mở ra là danh sách gần nhất; bản đồ để xem / sửa biển.
-  bool _listMode = true;
+  /// Nhóm địa điểm đang mở popup gần nhất (null = đóng) và điểm gốc để tính gần nhất.
+  PlaceCategory? _popup;
+  LatLng? _popupAt;
 
-  void _setMode(bool list) {
-    if (list == _listMode) return;
-    HapticFeedback.selectionClick();
-    _anim.stop();
-    _places.select(null);
+  void _togglePopup(PlaceCategory c) {
     setState(() {
-      _listMode = list;
+      if (_popup?.code == c.code) {
+        _popup = null;
+      } else {
+        _popup = c;
+        // Gần xe; chưa có vị trí thì gần tâm bản đồ.
+        _popupAt = _here ?? _map.camera.center;
+      }
+    });
+  }
+
+  void _closePopup() {
+    if (_popup != null) setState(() => _popup = null);
+  }
+
+  /// Chọn địa điểm trong popup: hiện trên bản đồ (bật nhóm nếu đang tắt) và bay tới đó.
+  void _pick(Place p, PlaceCategory c) {
+    if (!_places.enabled.contains(c.code)) _places.toggle(c.code);
+    _places.select(p, c);
+    setState(() {
+      _popup = null;
       _follow = false;
     });
+    _flyTo(LatLng(p.lat!, p.lng!), math.max(_map.camera.zoom, 16));
   }
 
   static LatLng? get _here {
@@ -564,7 +581,7 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
 
   void _onPosition() {
     final at = _here;
-    if (_listMode || !_follow || at == null || at == _lastFollow) return;
+    if (!_follow || at == null || at == _lastFollow) return;
     _lastFollow = at;
     _flyTo(at, _map.camera.zoom, duration: const Duration(milliseconds: 900));
   }
@@ -613,16 +630,11 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
 
   void _addAtCenter() {
     HapticFeedback.selectionClick();
-    // Danh sách: thêm tại vị trí xe; bản đồ: tại tâm bản đồ.
-    final at = _listMode ? _here : _map.camera.center;
-    if (at == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Chưa lấy được vị trí.')));
-      return;
-    }
-    // Hướng xe chỉ đáng tin khi đang chạy.
+    // Đang bám theo xe: thêm tại vị trí xe (kèm hướng đi khi xe chạy); không thì tại tâm bản đồ.
+    final car = _follow ? _here : null;
     final p = RoadTracker.instance.position;
-    final heading = _listMode && p != null && p.speed > 2 ? p.heading : null;
-    editCustomSign(context, draft: _draft(at, heading: heading));
+    final heading = car != null && p != null && p.speed > 2 ? p.heading : null;
+    editCustomSign(context, draft: _draft(car ?? _map.camera.center, heading: heading));
   }
 
   CustomSign _draft(LatLng at, {String code = 'max_speed', String? value, String action = 'set', double? heading, String? street}) =>
@@ -733,54 +745,52 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
         backgroundColor: const Color(0xFFF2F2F7),
         body: Stack(
           children: [
-            if (_listMode)
-              Positioned.fill(
-                child: NearbyList(
-                  places: _places,
+            FlutterMap(
+              mapController: _map,
+              options: MapOptions(
+                initialCenter: _start,
+                initialZoom: 16,
+                minZoom: 5,
+                maxZoom: 19,
+                interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
+                onPositionChanged: (_, gesture) {
+                  if (gesture && _follow) setState(() => _follow = false);
+                  if (gesture) _anim.stop();
+                },
+                onTap: (_, _) {
+                  _places.select(null);
+                  _closePopup();
+                },
+                onLongPress: (_, at) {
+                  HapticFeedback.mediumImpact();
+                  editCustomSign(context, draft: _draft(at));
+                },
+              ),
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'vn.pvdk.navigation',
+                  maxNativeZoom: 19,
+                  // Nạp sẵn một vòng ô quanh khung nhìn + giữ ô cũ: kéo không thấy ô trắng.
+                  panBuffer: 1,
+                  keepBuffer: 4,
+                  tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 160)),
+                ),
+                SignMapLayer(
+                  status: _status,
                   onOsmTap: _osmTap,
                   onCustomTap: (s) => editCustomSign(context, existing: s),
-                  padding: EdgeInsets.fromLTRB(0, pad.top + 112, 0, pad.bottom + 96),
                 ),
-              )
-            else
-              FlutterMap(
-                mapController: _map,
-                options: MapOptions(
-                  initialCenter: _start,
-                  initialZoom: 16,
-                  minZoom: 5,
-                  maxZoom: 19,
-                  interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
-                  onPositionChanged: (_, gesture) {
-                    if (gesture && _follow) setState(() => _follow = false);
-                    if (gesture) _anim.stop();
-                  },
-                  onTap: (_, _) => _places.select(null),
-                  onLongPress: (_, at) {
-                    HapticFeedback.mediumImpact();
-                    editCustomSign(context, draft: _draft(at));
-                  },
-                ),
-                children: [
-                  TileLayer(
-                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'vn.pvdk.navigation',
-                    maxNativeZoom: 19,
-                    // Nạp sẵn một vòng ô quanh khung nhìn + giữ ô cũ: kéo không thấy ô trắng.
-                    panBuffer: 1,
-                    keepBuffer: 4,
-                    tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 160)),
-                  ),
-                  SignMapLayer(
-                    status: _status,
-                    onOsmTap: _osmTap,
-                    onCustomTap: (s) => editCustomSign(context, existing: s),
-                  ),
-                  PlacesMapLayer(controller: _places),
-                  const _MyLocation(),
-                ],
+                PlacesMapLayer(controller: _places),
+                const _MyLocation(),
+              ],
+            ),
+            // Popup đang mở: chạm ra ngoài để đóng.
+            if (_popup != null)
+              Positioned.fill(
+                child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: _closePopup),
               ),
-            // Thanh trên: nút quay lại + trạng thái biển báo, dưới là nhóm địa điểm.
+            // Thanh trên: nút quay lại + đường đang đi, dưới là hàng icon nhóm địa điểm.
             Positioned(
               top: pad.top + 8,
               left: 12,
@@ -794,9 +804,7 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
                     onPressed: () => Navigator.maybePop(context),
                   ),
                   const SizedBox(width: 8),
-                  Expanded(child: _listMode ? const _NearbyPill() : _StatusPill(status: _status)),
-                  const SizedBox(width: 8),
-                  _ModeSwitch(list: _listMode, onChanged: _setMode),
+                  Expanded(child: _RoadPill(status: _status)),
                 ],
               ),
             ),
@@ -804,7 +812,31 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
               top: pad.top + 60,
               left: 0,
               right: 0,
-              child: PlaceFilterChips(controller: _places),
+              child: PlaceCategoryIcons(controller: _places, open: _popup?.code, onTap: _togglePopup),
+            ),
+            Positioned(
+              top: pad.top + 112,
+              left: 12,
+              right: 12,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, a) => FadeTransition(
+                  opacity: a,
+                  child: ScaleTransition(scale: Tween(begin: .96, end: 1.0).animate(a), alignment: Alignment.topCenter, child: child),
+                ),
+                child: _popup == null
+                    ? const SizedBox.shrink()
+                    : PlaceNearestPopup(
+                        key: ValueKey(_popup!.code),
+                        controller: _places,
+                        category: _popup!,
+                        origin: _popupAt!,
+                        onPick: _pick,
+                        onClose: _closePopup,
+                      ),
+              ),
             ),
             // Nút nổi bên phải + thẻ địa điểm ở đáy.
             Positioned(
@@ -818,29 +850,26 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
                   GlassIconButton(
                     icon: Icons.add_rounded,
                     size: 50,
-                    tooltip: _listMode ? 'Thêm biển tại vị trí xe' : 'Thêm biển tại tâm bản đồ',
+                    tooltip: _follow ? 'Thêm biển tại vị trí xe' : 'Thêm biển tại tâm bản đồ',
                     onPressed: _addAtCenter,
                   ),
-                  if (!_listMode) ...[
-                    const SizedBox(height: 10),
-                    GlassIconButton(
-                      icon: _follow ? Icons.navigation_rounded : Icons.my_location_rounded,
-                      size: 50,
-                      tint: _follow ? const Color(0xFF007AFF) : null,
-                      tooltip: _follow ? 'Đang bám theo xe — bấm để thôi' : 'Về vị trí của tôi (bấm lần nữa để bám theo xe)',
-                      onPressed: _locate,
-                    ),
-                  ],
+                  const SizedBox(height: 10),
+                  GlassIconButton(
+                    icon: _follow ? Icons.navigation_rounded : Icons.my_location_rounded,
+                    size: 50,
+                    tint: _follow ? const Color(0xFF007AFF) : null,
+                    tooltip: _follow ? 'Đang bám theo xe — bấm để thôi' : 'Về vị trí của tôi (bấm lần nữa để bám theo xe)',
+                    onPressed: _locate,
+                  ),
                   const SizedBox(height: 12),
                   PlaceCard(controller: _places),
-                  if (!_listMode)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text('© OpenStreetMap', style: TextStyle(fontSize: 10.5, color: Color(0xAA3A3A3C))),
-                      ),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('© OpenStreetMap', style: TextStyle(fontSize: 10.5, color: Color(0xAA3A3A3C))),
                     ),
+                  ),
                 ],
               ),
             ),
@@ -851,129 +880,79 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
   }
 }
 
-/// Thanh tiêu đề ở chế độ danh sách.
-class _NearbyPill extends StatelessWidget {
-  const _NearbyPill();
+/// Thanh kính trên bản đồ: tên đường đang đi + các biển của đường đó. Bấm để xem giải thích biển.
+class _RoadPill extends StatelessWidget {
+  const _RoadPill({required this.status});
 
-  @override
-  Widget build(BuildContext context) => Glass(
-    borderRadius: BorderRadius.circular(22),
-    padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-    child: const SizedBox(
-      height: 32,
-      child: Row(
-        children: [
-          Icon(Icons.near_me_rounded, size: 18, color: Color(0xFF007AFF)),
-          SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Quanh đây', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1.1)),
-                Text(
-                  'Gần nhất trước · tự cập nhật theo vị trí',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: Color(0xFF6C6C70), height: 1.2),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-/// Công tắc kính Danh sách | Bản đồ.
-class _ModeSwitch extends StatelessWidget {
-  const _ModeSwitch({required this.list, required this.onChanged});
-
-  final bool list;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) => Glass(
-    borderRadius: BorderRadius.circular(22),
-    padding: const EdgeInsets.all(4),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _seg(Icons.format_list_bulleted_rounded, 'Danh sách', list, () => onChanged(true)),
-        _seg(Icons.map_rounded, 'Bản đồ', !list, () => onChanged(false)),
-      ],
-    ),
-  );
-
-  static Widget _seg(IconData icon, String tooltip, bool on, VoidCallback onTap) => Tooltip(
-    message: tooltip,
-    child: GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        width: 40,
-        height: 36,
-        decoration: BoxDecoration(
-          color: on ? Colors.white : Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: on ? const [BoxShadow(color: Color(0x1F000000), blurRadius: 6, offset: Offset(0, 1))] : null,
-        ),
-        child: Icon(icon, size: 20, color: on ? const Color(0xFF007AFF) : const Color(0xFF3A3A3C)),
-      ),
-    ),
-  );
-}
-
-/// Thanh trạng thái kính: tên màn + số biển / camera đang thấy.
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.status});
-
+  /// Trạng thái lớp biển trên bản đồ (đang tải thì hiện vòng xoay nhỏ).
   final ValueNotifier<SignLayerStatus?> status;
 
   @override
-  Widget build(BuildContext context) => Glass(
-    borderRadius: BorderRadius.circular(22),
-    padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-    child: SizedBox(
-      height: 32,
-      child: ValueListenableBuilder(
-        valueListenable: status,
-        builder: (context, st, _) => Row(
-          children: [
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              child: st?.loading ?? true
-                  ? const SizedBox(key: ValueKey('l'), width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : Icon(st!.icon, key: ValueKey(st.icon), size: 18, color: const Color(0xFF3A3A3C)),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Bản đồ biển báo', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1.1)),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 180),
-                    layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, ?cur]),
-                    child: Text(
-                      st?.text ?? 'Đang tải…',
-                      key: ValueKey(st?.text),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11.5, color: Color(0xFF6C6C70), height: 1.2),
-                    ),
-                  ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([RoadTracker.instance, status]),
+    builder: (context, _) {
+      final t = RoadTracker.instance;
+      final info = t.info;
+      final signs = <Widget>[
+        if (info?.maxSpeed != null) TrafficSign.maxSpeed(info!.maxSpeed!, size: 30),
+        if (info?.minSpeed != null) TrafficSign.minSpeed(info!.minSpeed!, size: 30),
+        if (info?.stopping != null) TrafficSign.stopping(info!.stopping!, size: 30),
+        ...?info?.signs.map((x) => TrafficSign.fromRoadSign(x, size: 30)).nonNulls,
+      ];
+      final street = info == null
+          ? (t.position == null ? 'Đang chờ vị trí…' : 'Đang lấy thông tin đường…')
+          : (info.street ?? 'Đường chưa có tên');
+      final sub = [
+        if (info?.ref != null && info!.ref != info.street) info.ref!,
+        if (info != null && signs.isEmpty) 'Chưa có dữ liệu biển báo',
+      ].join(' · ');
+      return GestureDetector(
+        onTap: () => RoadInfoBar.explain(context),
+        child: Glass(
+          borderRadius: BorderRadius.circular(22),
+          padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+          child: SizedBox(
+            height: 32,
+            child: Row(
+              children: [
+                if (status.value?.loading ?? false) ...[
+                  const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 10),
                 ],
-              ),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, ?cur]),
+                        child: Text(
+                          street,
+                          key: ValueKey(street),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, height: 1.15),
+                        ),
+                      ),
+                      if (sub.isNotEmpty)
+                        Text(
+                          sub,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF6C6C70), height: 1.2),
+                        ),
+                    ],
+                  ),
+                ),
+                // Biển của đường đang đi (tối đa 4, đủ biển ở màn giải thích).
+                for (final s in signs.take(4)) Padding(padding: const EdgeInsets.only(left: 4), child: s),
+              ],
             ),
-          ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 

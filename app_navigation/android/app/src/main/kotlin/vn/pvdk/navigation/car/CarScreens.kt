@@ -502,6 +502,7 @@ private fun sourceText(source: String) = when (source) {
 private data class MapItem(
     val key: String,
     val title: String,
+    /** Loại (Biển báo, Ghi chú, Cây xăng…). */
     val subtitle: String,
     val lat: Double,
     val lng: Double,
@@ -510,6 +511,8 @@ private data class MapItem(
     val color: Int,
     val sign: CarMapSign? = null,
     val place: CarPlace? = null,
+    /** Tên đường của mục: chỉ hiện khi khác đường đang đi (đường đang đi đã có ở dòng đầu). */
+    val street: String? = null,
 )
 
 /**
@@ -541,7 +544,7 @@ class RoadMapScreen(carContext: CarContext) : Screen(carContext) {
         val loc = road.location ?: return invalidate()
         maybeLoad(signs, loc) { ctx ->
             NavBackend.roadMap(ctx, loc).map { s ->
-                MapItem("s:${s.lat}:${s.lng}", s.label, s.street ?: "Biển báo", s.lat, s.lng, null, 0xFF8E8E93.toInt(), sign = s)
+                MapItem("s:${s.lat}:${s.lng}", s.label, "Biển báo", s.lat, s.lng, null, 0xFF8E8E93.toInt(), sign = s, street = s.street)
             }
         }
         maybeLoad(places, loc) { ctx ->
@@ -557,12 +560,12 @@ class RoadMapScreen(carContext: CarContext) : Screen(carContext) {
                 MapItem("f:${p.lat}:${p.lng}", p.name, "Yêu thích", p.lat, p.lng, vn.pvdk.navigation.R.drawable.ic_car_favorite, 0xFFFFB300.toInt(), place = p)
             } + NotesStore.load(ctx).map { n ->
                 MapItem(
-                    "n:${n.lat}:${n.lng}", n.text, "Ghi chú" + (n.street?.let { " · $it" } ?: ""), n.lat, n.lng,
+                    "n:${n.lat}:${n.lng}", n.text, "Ghi chú", n.lat, n.lng,
                     vn.pvdk.navigation.R.drawable.ic_car_note, 0xFFE6A700.toInt(),
-                    place = CarPlace(n.text, n.street.orEmpty(), n.lat, n.lng, null),
+                    place = CarPlace(n.text, n.street.orEmpty(), n.lat, n.lng, null), street = n.street,
                 )
             } + CustomSignsStore.near(ctx, loc, 1500f).map { s ->
-                MapItem("c:${s.lat}:${s.lng}:${s.code}", s.label, s.street ?: "Biển của bạn", s.lat, s.lng, null, 0xFF007AFF.toInt(), sign = s)
+                MapItem("c:${s.lat}:${s.lng}:${s.code}", s.label, "Biển của bạn", s.lat, s.lng, null, 0xFF007AFF.toInt(), sign = s, street = s.street)
             }
         }
         refreshIfChanged()
@@ -677,7 +680,8 @@ class RoadMapScreen(carContext: CarContext) : Screen(carContext) {
                 item.iconRes != null -> marker.setIcon(icon(carContext, item.iconRes), PlaceMarker.TYPE_ICON)
                     .setColor(CarColor.createCustom(item.color, item.color))
             }
-            val text = SpannableString("  ·  ${item.subtitle}")
+            val sub = listOfNotNull(item.subtitle, item.street?.takeUnless { it == info?.street }).joinToString(" · ")
+            val text = SpannableString("  ·  $sub")
             text.setSpan(DistanceSpan.create(distanceOf(dist)), 0, 1, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
             val row = Row.Builder()
                 .setTitle(item.title)

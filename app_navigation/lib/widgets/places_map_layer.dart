@@ -18,7 +18,7 @@ import '../core/notes.dart';
 import 'glass.dart';
 
 /// Địa điểm lân cận trên bản đồ: nhóm đang bật, kết quả tìm, địa điểm đang chọn.
-/// Dùng chung cho [PlacesMapLayer] (icon trên bản đồ), [PlaceFilterChips] (bật / tắt nhóm) và [PlaceCard].
+/// Dùng chung cho [PlacesMapLayer] (icon trên bản đồ), [PlaceCategoryIcons] / [PlaceNearestPopup] và [PlaceCard].
 class PlacesController extends ChangeNotifier {
   PlacesController() {
     Favorites.instance.load();
@@ -102,26 +102,45 @@ class PlacesController extends ChangeNotifier {
     _debounce = Timer(const Duration(milliseconds: 600), () => _fetchAll(camera.center, r));
   }
 
-  /// Chế độ danh sách: tìm quanh vị trí xe (bán kính 3 km). Chỉ gọi mạng khi xe đi xa hơn nửa bán kính lần trước.
-  void lookAround(LatLng center) {
-    _center = center;
-    _radius = 3000;
-    _fetchAll(center, 3000);
+  /// Số địa điểm trong popup gần nhất.
+  static const nearestLimit = 5;
+
+  /// [limit] địa điểm gần [at] nhất của nhóm [c]: yêu thích / ghi chú đọc trên máy; nhóm khác dùng kết quả đã tìm nếu
+  /// vẫn phủ quanh [at], không thì tìm qua máy chủ (mất mạng: bản lưu trên máy).
+  Future<List<({Place place, double distance})>> nearest(PlaceCategory c, LatLng at, {int limit = nearestLimit}) async {
+    final List<Place> items;
+    if (c.isFavorites) {
+      await Favorites.instance.load();
+      items = Favorites.instance.items;
+    } else if (c.isNotes) {
+      await Notes.instance.load();
+      items = [for (final n in Notes.instance.items) Place(id: n.id, name: n.text, address: n.street ?? '', lat: n.lat, lng: n.lng)];
+    } else {
+      final prev = _results[c.code];
+      if (prev != null && prev.radius >= c.radius && const Distance().as(LengthUnit.Meter, prev.center, at) < prev.radius / 2) {
+        items = prev.items;
+      } else {
+        try {
+          items = await NavApi.instance.nearby(category: c.code, lat: at.latitude, lng: at.longitude, radius: c.radius);
+        } catch (_) {
+          final cached = await NearbyCache.instance.load(c.code, at.latitude, at.longitude);
+          if (cached == null) rethrow;
+          return _sorted(cached.items, at, limit);
+        }
+        _results[c.code] = (items: items, center: at, radius: c.radius);
+        _rebuild();
+      }
+    }
+    return _sorted(items, at, limit);
   }
 
-  /// Địa điểm của các nhóm đang bật (kể cả yêu thích, ghi chú) — cho danh sách gần nhất.
-  List<({Place place, PlaceCategory category})> get places => [
-    for (final c in PlaceCategory.all)
-      if (enabled.contains(c.code))
-        for (final p in _results[c.code]?.items ?? const <Place>[])
-          if (p.hasLocation) (place: p, category: c),
-    if (enabled.contains('favorites'))
-      for (final p in Favorites.instance.items)
-        if (p.hasLocation) (place: p, category: PlaceCategory.favorites),
-    if (enabled.contains('notes'))
-      for (final n in Notes.instance.items)
-        (place: Place(id: n.id, name: n.text, address: n.street ?? '', lat: n.lat, lng: n.lng), category: PlaceCategory.notes),
-  ];
+  static List<({Place place, double distance})> _sorted(List<Place> items, LatLng at, int limit) {
+    final out = [
+      for (final p in items)
+        if (p.hasLocation) (place: p, distance: LocationService.distance(at.latitude, at.longitude, p.lat!, p.lng!)),
+    ]..sort((a, b) => a.distance.compareTo(b.distance));
+    return out.take(limit).toList();
+  }
 
   void _fetchAll(LatLng center, int radius) {
     for (final c in PlaceCategory.all) {
@@ -260,37 +279,103 @@ class PopIn extends StatelessWidget {
   );
 }
 
-/// Hàng nút bật / tắt nhóm địa điểm, nổi trên bản đồ.
-class PlaceFilterChips extends StatelessWidget {
-  const PlaceFilterChips({super.key, required this.controller});
+/// Hàng icon nhóm địa điểm (yêu thích, ghi chú, cây xăng…) nổi trên bản đồ. Bấm một icon để xem các địa điểm gần nhất
+/// của nhóm đó ([PlaceNearestPopup]). Chấm nhỏ dưới icon = nhóm đang hiện trên bản đồ.
+class PlaceCategoryIcons extends StatelessWidget {
+  const PlaceCategoryIcons({super.key, required this.controller, required this.onTap, this.open});
 
   final PlacesController controller;
+  final ValueChanged<PlaceCategory> onTap;
+
+  /// Nhóm đang mở popup.
+  final String? open;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
-    builder: (context, _) => SizedBox(
-      height: 40,
-      child: ShaderMask(
-        // Mờ dần ở hai mép để thấy là cuộn được.
-        shaderCallback: (r) => const LinearGradient(
-          colors: [Colors.transparent, Colors.black, Colors.black, Colors.transparent],
-          stops: [0, .03, .94, 1],
-        ).createShader(r),
-        blendMode: BlendMode.dstIn,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          children: [
-            for (final c in PlacesController.categories) ...[
-              _Chip(
-                category: c,
-                on: controller.enabled.contains(c.code),
-                loading: controller.loading.contains(c.code),
-                onTap: () => controller.toggle(c.code),
-              ),
-              const SizedBox(width: 6),
+    builder: (context, _) => Center(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Glass(
+          borderRadius: BorderRadius.circular(26),
+          padding: const EdgeInsets.all(4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final c in PlacesController.categories)
+                _CategoryIcon(
+                  category: c,
+                  open: open == c.code,
+                  onMap: controller.enabled.contains(c.code),
+                  loading: controller.loading.contains(c.code),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    onTap(c);
+                  },
+                ),
             ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _CategoryIcon extends StatelessWidget {
+  const _CategoryIcon({required this.category, required this.open, required this.onMap, required this.loading, required this.onTap});
+
+  final PlaceCategory category;
+  final bool open;
+  final bool onMap;
+  final bool loading;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: category.label,
+    child: GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: open ? category.color : Colors.transparent,
+                shape: BoxShape.circle,
+                boxShadow: open
+                    ? [BoxShadow(color: category.color.withValues(alpha: .45), blurRadius: 8, offset: const Offset(0, 2))]
+                    : null,
+              ),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 150),
+                child: loading && !open
+                    ? SizedBox(
+                        key: const ValueKey('l'),
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: category.color),
+                      )
+                    : Icon(category.icon, key: ValueKey(open), size: 21, color: open ? Colors.white : category.color),
+              ),
+            ),
+            if (onMap && !open)
+              Positioned(
+                bottom: 2,
+                child: Container(
+                  width: 4,
+                  height: 4,
+                  decoration: BoxDecoration(color: category.color, shape: BoxShape.circle),
+                ),
+              ),
           ],
         ),
       ),
@@ -298,47 +383,173 @@ class PlaceFilterChips extends StatelessWidget {
   );
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip({required this.category, required this.on, required this.loading, required this.onTap});
+/// Popup nổi trên bản đồ: [PlacesController.nearestLimit] địa điểm gần [origin] nhất của một nhóm, bật / tắt nhóm trên
+/// bản đồ. Chạm một dòng → [onPick].
+class PlaceNearestPopup extends StatefulWidget {
+  const PlaceNearestPopup({
+    super.key,
+    required this.controller,
+    required this.category,
+    required this.origin,
+    required this.onPick,
+    required this.onClose,
+  });
 
+  final PlacesController controller;
   final PlaceCategory category;
-  final bool on;
-  final bool loading;
-  final VoidCallback onTap;
+  final LatLng origin;
+  final void Function(Place place, PlaceCategory category) onPick;
+  final VoidCallback onClose;
+
+  @override
+  State<PlaceNearestPopup> createState() => _PlaceNearestPopupState();
+}
+
+class _PlaceNearestPopupState extends State<PlaceNearestPopup> {
+  late Future<List<({Place place, double distance})>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() => _future = widget.controller.nearest(widget.category, widget.origin);
 
   @override
   Widget build(BuildContext context) {
-    final fg = on ? Colors.white : const Color(0xFF1C1C1E);
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: on ? category.color : Colors.white.withValues(alpha: .92),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: on ? Colors.white.withValues(alpha: .35) : Colors.white, width: 1),
-          boxShadow: const [BoxShadow(color: Color(0x1F000000), blurRadius: 8, offset: Offset(0, 2))],
+    final c = widget.category;
+    return Glass(
+      borderRadius: BorderRadius.circular(26),
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(c.label, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, height: 1.2)),
+                    const Text('Gần bạn nhất', style: TextStyle(fontSize: 12, color: Color(0xFF6C6C70))),
+                  ],
+                ),
+              ),
+              const Text('Trên bản đồ', style: TextStyle(fontSize: 12.5, color: Color(0xFF3A3A3C))),
+              ListenableBuilder(
+                listenable: widget.controller,
+                builder: (_, _) => Switch.adaptive(
+                  value: widget.controller.enabled.contains(c.code),
+                  activeTrackColor: c.color,
+                  onChanged: (_) => widget.controller.toggle(c.code),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Đóng',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close_rounded, color: Color(0xFF8E8E93)),
+                onPressed: widget.onClose,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          FutureBuilder(
+            future: _future,
+            builder: (context, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4))),
+                );
+              }
+              if (snap.hasError) {
+                return _message(
+                  'Không tải được. Kiểm tra kết nối mạng.',
+                  action: TextButton(onPressed: () => setState(_load), child: const Text('Thử lại')),
+                );
+              }
+              final items = snap.data!;
+              if (items.isEmpty) {
+                return _message(
+                  c.isFavorites
+                      ? 'Chưa có địa điểm yêu thích.'
+                      : c.isNotes
+                      ? 'Chưa có ghi chú.'
+                      : 'Không có ${c.label.toLowerCase()} gần đây.',
+                );
+              }
+              return Column(
+                children: [
+                  for (final (n, i) in items.indexed) ...[
+                    if (n > 0) const Divider(height: 1, thickness: .5, indent: 50, endIndent: 8, color: Color(0x22000000)),
+                    _row(i.place, i.distance),
+                  ],
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _message(String text, {Widget? action}) => Padding(
+    padding: const EdgeInsets.fromLTRB(0, 14, 8, 10),
+    child: Column(
+      children: [
+        Text(
+          text,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Color(0xFF6C6C70)),
         ),
+        ?action,
+      ],
+    ),
+  );
+
+  Widget _row(Place p, double distance) {
+    final c = widget.category;
+    final dist = formatDistance(distance);
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => widget.onPick(p, c),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 150),
-              child: loading
-                  ? SizedBox(
-                      key: const ValueKey('l'),
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: fg),
-                    )
-                  : Icon(category.icon, key: ValueKey(on), size: 18, color: on ? Colors.white : category.color),
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(color: c.color, borderRadius: BorderRadius.circular(11)),
+              child: Icon(c.icon, color: Colors.white, size: 20),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    p.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, height: 1.25),
+                  ),
+                  if (p.address.isNotEmpty)
+                    Text(
+                      p.address,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Color(0xFF6C6C70), fontSize: 12.5),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
             Text(
-              category.short,
-              style: TextStyle(color: fg, fontWeight: FontWeight.w600, fontSize: 13.5),
+              dist,
+              style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, fontFeatures: [FontFeature.tabularFigures()]),
             ),
           ],
         ),
