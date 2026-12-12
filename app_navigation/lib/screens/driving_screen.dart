@@ -17,10 +17,12 @@ import '../core/nearby_cache.dart';
 import '../core/notes.dart';
 import '../core/road_tracker.dart';
 import '../core/settings.dart';
+import '../core/system_notifications.dart';
 import '../widgets/note_actions.dart';
 import '../widgets/open_place.dart';
 import '../widgets/quick_sign_bar.dart';
 import '../widgets/road_info_bar.dart';
+import '../widgets/system_notification_card.dart';
 import 'assistant_screen.dart';
 
 /// Chế độ lái xe: điện thoại trên giá đỡ (màn hình xe có thể chạy Google Maps).
@@ -30,6 +32,7 @@ import 'assistant_screen.dart';
 /// - Nút tab cỡ lớn (≥ 64 dp) để bấm nhanh khi dừng đèn đỏ.
 /// - Nội dung phụ: tốc độ, tên đường, biển báo — gọn ở trên (màn dọc) hoặc cột trái (màn ngang).
 /// - Thanh biển đặt nhanh ở đáy: bấm là đặt biển cho đoạn đang đi.
+/// - Thanh trên: thông báo mới nhất của hệ thống thay dòng "Chế độ lái xe" + nút chuông (cần quyền "Truy cập thông báo").
 /// Giữ màn hình sáng để app không xuống nền.
 class DrivingScreen extends StatefulWidget {
   const DrivingScreen({super.key});
@@ -72,6 +75,7 @@ class _DrivingScreenState extends State<DrivingScreen> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     Favorites.instance.load();
     Notes.instance.load();
+    SystemNotifications.instance.acquire();
     _startTracking();
     _restoreTab();
   }
@@ -188,6 +192,7 @@ class _DrivingScreenState extends State<DrivingScreen> {
   @override
   void dispose() {
     RoadTracker.instance.removeListener(_onTracker);
+    SystemNotifications.instance.release();
     _tts.stop();
     WakelockPlus.disable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -301,14 +306,20 @@ class _DrivingScreenState extends State<DrivingScreen> {
           size: 20,
         ),
         const SizedBox(width: 6),
+        // Thông báo mới nhất của hệ thống thay cho dòng "Chế độ lái xe" (bấm để mở).
         Expanded(
-          child: Text(
-            compact ? 'Lái xe' : (car ? 'Chế độ lái xe · Android Auto' : 'Chế độ lái xe'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: _sub, fontSize: 14, fontWeight: FontWeight.w600),
+          child: SystemNotificationTitle(
+            fallback: Text(
+              compact ? 'Lái xe' : (car ? 'Chế độ lái xe · Android Auto' : 'Chế độ lái xe'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: _sub, fontSize: 14, fontWeight: FontWeight.w600),
+            ),
           ),
         ),
+        const SizedBox(width: 8),
+        const SystemNotificationBell(),
+        const SizedBox(width: 8),
         // Nút thoát to, dễ bấm khi xe đã dừng.
         FilledButton.tonalIcon(
           onPressed: () => Navigator.of(context).maybePop(),

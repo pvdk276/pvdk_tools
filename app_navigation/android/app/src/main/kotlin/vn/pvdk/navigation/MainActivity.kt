@@ -5,7 +5,10 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import android.content.Intent
+import android.provider.Settings
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var carType: LiveData<Int>? = null
@@ -28,6 +31,31 @@ class MainActivity : FlutterActivity() {
 
                 override fun onCancel(arguments: Any?) = stop()
             })
+
+        // Thông báo mới nhất của các app khác → Chế độ lái xe (NotifListener).
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "vn.pvdk.navigation/notifications")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    NotifListener.sink = { events.success(it) }
+                    NotifListener.latest?.let { events.success(it) }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    NotifListener.sink = null
+                }
+            })
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vn.pvdk.navigation/notification_access")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "hasAccess" -> result.success(NotifListener.hasAccess(this))
+                    "openSettings" -> {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        result.success(null)
+                    }
+                    "open" -> result.success(NotifListener.open(call.argument<String>("key")))
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     private fun stop() {

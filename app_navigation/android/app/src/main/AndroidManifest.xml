@@ -37,6 +37,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Chế độ lái xe: hiện thông báo mới nhất của các app khác (người dùng tự cấp quyền "Truy cập thông báo"). -->
+        <service
+            android:name=".NotifListener"
+            android:label="KP Auto — thông báo khi lái xe"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+        </service>
+
         <!-- Android Auto: app tìm địa điểm (POI). Dẫn đường giao cho app bản đồ của xe (Google Maps, Waze...). -->
         <service
             android:name=".car.NavCarAppService"
