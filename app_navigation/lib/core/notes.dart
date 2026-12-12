@@ -137,15 +137,17 @@ class Notes extends SyncedList<RoadNote> {
     SyncService.instance.schedule();
   }
 
-  Future<void> edit(RoadNote n, String text) async {
+  /// Sửa nội dung và (tùy chọn) vị trí ghi chú — vị trí chọn lại trên bản đồ. [street] chỉ ghi đè khi [newStreet]
+  /// (đã tra tên đường tại vị trí mới; null = đường chưa có tên).
+  Future<void> edit(RoadNote n, String text, {double? lat, double? lng, bool newStreet = false, String? street}) async {
     if (text.trim().isEmpty) return;
     await put(
       RoadNote(
         id: n.id,
         text: text.trim(),
-        lat: n.lat,
-        lng: n.lng,
-        street: n.street,
+        lat: lat ?? n.lat,
+        lng: lng ?? n.lng,
+        street: newStreet ? street : n.street,
         heading: n.heading,
         createdAt: n.createdAt,
         updatedAt: syncNow(),

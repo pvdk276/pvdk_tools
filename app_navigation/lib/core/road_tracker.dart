@@ -38,6 +38,9 @@ class RoadTracker extends ChangeNotifier with WidgetsBindingObserver {
   /// Dữ liệu gốc (đã áp biển tự thêm): cảnh báo vượt tốc độ vẫn dùng tốc độ tối đa kể cả khi ẩn biển này.
   RoadInfo? _raw;
 
+  /// Biển thực sự áp dụng ở đoạn này (chưa bỏ biển ẩn trong Cài đặt) — để kiểm tra trùng khi đặt biển nhanh.
+  RoadInfo? get applied => _raw;
+
   /// Thông tin đường trước khi áp biển tự thêm (máy chủ hoặc tra trên máy).
   RoadInfo? _base;
   Position? position;

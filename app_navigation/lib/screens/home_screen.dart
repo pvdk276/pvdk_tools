@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../core/api.dart';
 import '../core/driving_mode.dart';
@@ -9,12 +10,14 @@ import '../core/notes.dart';
 import '../core/location.dart';
 import '../core/nearby_cache.dart';
 import '../core/models.dart';
+import '../core/road_area.dart';
 import '../core/road_tracker.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/note_actions.dart';
 import '../widgets/open_place.dart';
 import 'assistant_screen.dart';
+import 'custom_signs_screen.dart' show PointPickScreen;
 import 'settings_screen.dart';
 import 'search_screen.dart';
 
@@ -134,19 +137,77 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Giá trị riêng trả từ hộp thoại khi bấm "Xóa" (so bằng identical, không trùng chữ người dùng gõ).
   static const _deleteToken = '\u0000delete';
 
-  /// Nhập tay ghi chú mới tại vị trí hiện tại, hoặc sửa nội dung ghi chú [n].
+  /// Nhập tay ghi chú mới tại vị trí hiện tại, hoặc sửa nội dung + vị trí (chọn trên bản đồ) của ghi chú [n].
   Future<void> _editNote([RoadNote? n]) async {
     final ctrl = TextEditingController(text: n?.text ?? '');
+    // Vị trí mới chọn trên bản đồ (null = giữ nguyên) và tên đường tại đó (tra xong mới có).
+    LatLng? moved;
+    ({String? name})? movedStreet;
+    var lookingUp = false;
     final text = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(n == null ? 'Ghi chú tại vị trí này' : 'Sửa ghi chú'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          maxLines: 3,
-          minLines: 1,
-          decoration: const InputDecoration(hintText: 'vd Hay có ổ gà, đường hẹp, hay ngập khi mưa'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: ctrl,
+              autofocus: n == null,
+              maxLines: 3,
+              minLines: 1,
+              decoration: const InputDecoration(hintText: 'vd Hay có ổ gà, đường hẹp, hay ngập khi mưa'),
+            ),
+            if (n != null) ...[
+              const SizedBox(height: 12),
+              StatefulBuilder(
+                builder: (ctx, setLocal) {
+                  final at = moved;
+                  final street = movedStreet == null ? n.street : movedStreet!.name;
+                  final where = [
+                    if (lookingUp) 'Đang tra tên đường…' else street ?? (at == null ? 'Vị trí lúc ghi' : 'Đường chưa có tên'),
+                    if (at != null) 'dời ${formatDistance(LocationService.distance(n.lat, n.lng, at.latitude, at.longitude))}',
+                  ].join(' · ');
+                  return Row(
+                    children: [
+                      Icon(Icons.location_on_rounded, size: 20, color: at == null ? const Color(0xFF8E8E93) : const Color(0xFFFF3B30)),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text(where, maxLines: 2, overflow: TextOverflow.ellipsis)),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final picked = await Navigator.push<LatLng>(
+                            ctx,
+                            MaterialPageRoute(
+                              builder: (_) => PointPickScreen(
+                                start: moved ?? LatLng(n.lat, n.lng),
+                                title: 'Vị trí ghi chú',
+                                confirmLabel: 'Đặt ghi chú ở đây',
+                              ),
+                            ),
+                          );
+                          if (picked == null || !ctx.mounted) return;
+                          setLocal(() {
+                            moved = picked;
+                            lookingUp = true;
+                          });
+                          final name = await _streetAt(picked);
+                          // Đã chọn lại chỗ khác trong lúc tra: bỏ kết quả cũ.
+                          if (!ctx.mounted || moved != picked) return;
+                          setLocal(() {
+                            lookingUp = false;
+                            if (name != null) movedStreet = name;
+                          });
+                        },
+                        icon: const Icon(Icons.edit_location_alt_rounded, size: 20),
+                        label: const Text('Sửa trên bản đồ'),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ],
         ),
         actions: [
           if (n != null)
@@ -166,7 +227,16 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     if (text == null || text.trim().isEmpty) return;
-    if (n != null) return Notes.instance.edit(n, text);
+    if (n != null) {
+      return Notes.instance.edit(
+        n,
+        text,
+        lat: moved?.latitude,
+        lng: moved?.longitude,
+        newStreet: movedStreet != null,
+        street: movedStreet?.name,
+      );
+    }
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -177,6 +247,19 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('$e')));
     }
+  }
+
+  /// Tên đường tại [at]: hỏi máy chủ, mất mạng thì tra dữ liệu đường đã tải trên máy. null = không tra được (giữ tên cũ);
+  /// (name: null) = đường chưa có tên.
+  static Future<({String? name})?> _streetAt(LatLng at) async {
+    try {
+      final r = await NavApi.instance.road(lat: at.latitude, lng: at.longitude);
+      if (r.source != 'unavailable') return (name: r.street);
+    } catch (_) {
+      // Mất mạng: thử dữ liệu trên máy.
+    }
+    final local = RoadArea.instance.match(at.latitude, at.longitude, null);
+    return local == null ? null : (name: local.street);
   }
 
   /// Nhấn giữ ghi chú: Sửa / Xóa.

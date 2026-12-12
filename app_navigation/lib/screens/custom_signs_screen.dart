@@ -257,7 +257,7 @@ class _SignEditorState extends State<_SignEditor> {
   Future<void> _pickOnMap() async {
     final picked = await Navigator.push<LatLng>(
       context,
-      MaterialPageRoute(builder: (_) => _PointPickScreen(start: LatLng(_s.lat, _s.lng))),
+      MaterialPageRoute(builder: (_) => PointPickScreen(start: LatLng(_s.lat, _s.lng))),
     );
     if (picked == null) return;
     // Vị trí chọn tay: không biết chiều đi → áp cả hai chiều.
@@ -452,21 +452,25 @@ class _SignEditorState extends State<_SignEditor> {
 }
 
 /// Chọn một điểm: điểm nằm dưới tâm ngắm giữa bản đồ.
-class _PointPickScreen extends StatefulWidget {
-  const _PointPickScreen({required this.start});
+/// Chọn một điểm trên bản đồ: kéo bản đồ cho ghim đỏ vào đúng chỗ rồi bấm xác nhận. Trả về [LatLng] (null nếu thoát).
+/// Dùng cho vị trí biển tự thêm và vị trí ghi chú.
+class PointPickScreen extends StatefulWidget {
+  const PointPickScreen({super.key, required this.start, this.title = 'Chọn vị trí biển', this.confirmLabel = 'Đặt biển ở đây'});
 
   final LatLng start;
+  final String title;
+  final String confirmLabel;
 
   @override
-  State<_PointPickScreen> createState() => _PointPickScreenState();
+  State<PointPickScreen> createState() => _PointPickScreenState();
 }
 
-class _PointPickScreenState extends State<_PointPickScreen> {
+class _PointPickScreenState extends State<PointPickScreen> {
   late LatLng _center = widget.start;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Chọn vị trí biển')),
+    appBar: AppBar(title: Text(widget.title)),
     body: Stack(
       alignment: Alignment.center,
       children: [
@@ -498,7 +502,7 @@ class _PointPickScreenState extends State<_PointPickScreen> {
         child: FilledButton.icon(
           onPressed: () => Navigator.pop(context, _center),
           icon: const Icon(Icons.check_rounded),
-          label: const Text('Đặt biển ở đây'),
+          label: Text(widget.confirmLabel),
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
         ),
       ),

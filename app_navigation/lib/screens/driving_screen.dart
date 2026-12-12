@@ -19,6 +19,7 @@ import '../core/road_tracker.dart';
 import '../core/settings.dart';
 import '../widgets/note_actions.dart';
 import '../widgets/open_place.dart';
+import '../widgets/quick_sign_bar.dart';
 import '../widgets/road_info_bar.dart';
 import 'assistant_screen.dart';
 
@@ -28,6 +29,7 @@ import 'assistant_screen.dart';
 ///   dòng to, bấm là mở app bản đồ dẫn đường. Danh sách tự làm mới khi xe đi thêm ~1 km.
 /// - Nút tab cỡ lớn (≥ 64 dp) để bấm nhanh khi dừng đèn đỏ.
 /// - Nội dung phụ: tốc độ, tên đường, biển báo — gọn ở trên (màn dọc) hoặc cột trái (màn ngang).
+/// - Thanh biển đặt nhanh ở đáy: bấm là đặt biển cho đoạn đang đi.
 /// Giữ màn hình sáng để app không xuống nền.
 class DrivingScreen extends StatefulWidget {
   const DrivingScreen({super.key});
@@ -241,6 +243,9 @@ class _DrivingScreenState extends State<DrivingScreen> {
           _tabGrid(columns: 4, height: tabH),
           const SizedBox(height: 10),
           Expanded(child: _list()),
+          // Biển đặt nhanh cho đoạn đang đi (hay dùng nhất trước).
+          const SizedBox(height: 10),
+          QuickSignBar(height: tabH),
         ],
       ),
     );
@@ -269,6 +274,8 @@ class _DrivingScreenState extends State<DrivingScreen> {
                     ),
                     const SizedBox(height: 10),
                     Expanded(child: _list()),
+                    const SizedBox(height: 8),
+                    QuickSignBar(height: (box.maxHeight * .15).clamp(52.0, 64.0)),
                   ],
                 );
               },
