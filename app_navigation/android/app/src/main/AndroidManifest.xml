@@ -37,7 +37,10 @@
             </intent-filter>
         </activity>
 
-        <!-- Chế độ lái xe: hiện thông báo mới nhất của các app khác (người dùng tự cấp quyền "Truy cập thông báo"). -->
+        <!-- Chế độ lái xe: hiện thông báo mới nhất của các app khác (người dùng tự cấp quyền "Truy cập thông báo").
+             ĐANG TẮT: Google Play Protect chặn cài APK ngoài Play Store có quyền này ("truy cập dữ liệu nhạy cảm").
+             Bật lại: bỏ comment khối dưới + đặt SystemNotifications.featureEnabled = true
+             (lib/core/system_notifications.dart), rồi cài qua cáp (adb / flutter install) hoặc Google Play.
         <service
             android:name=".NotifListener"
             android:label="KP Auto — thông báo khi lái xe"
@@ -47,6 +50,7 @@
                 <action android:name="android.service.notification.NotificationListenerService"/>
             </intent-filter>
         </service>
+        -->
 
         <!-- Android Auto: app tìm địa điểm (POI). Dẫn đường giao cho app bản đồ của xe (Google Maps, Waze...). -->
         <service

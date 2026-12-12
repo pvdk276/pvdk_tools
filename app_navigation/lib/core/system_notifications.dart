@@ -17,7 +17,11 @@ class SystemNotifications extends ChangeNotifier {
   static const _events = EventChannel('vn.pvdk.navigation/notifications');
   static const _method = MethodChannel('vn.pvdk.navigation/notification_access');
 
-  bool get supported => Platform.isAndroid;
+  /// Tắt: Google Play Protect chặn cài APK ngoài Play Store có quyền "Truy cập thông báo". Bật lại cùng với khối
+  /// `<service android:name=".NotifListener">` đang comment trong AndroidManifest.xml.
+  static const featureEnabled = false;
+
+  bool get supported => featureEnabled && Platform.isAndroid;
 
   /// Đã được cấp quyền "Truy cập thông báo".
   bool hasAccess = false;
