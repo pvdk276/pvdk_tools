@@ -41,6 +41,9 @@ class RoadTracker extends ChangeNotifier with WidgetsBindingObserver {
   /// Biển thực sự áp dụng ở đoạn này (chưa bỏ biển ẩn trong Cài đặt) — để kiểm tra trùng khi đặt biển nhanh.
   RoadInfo? get applied => _raw;
 
+  /// Thông tin đường gốc (máy chủ / trên máy) trước khi áp biển tự thêm.
+  RoadInfo? get base => _base;
+
   /// Thông tin đường trước khi áp biển tự thêm (máy chủ hoặc tra trên máy).
   RoadInfo? _base;
   Position? position;

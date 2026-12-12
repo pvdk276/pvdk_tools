@@ -25,6 +25,9 @@ class TrafficSign extends StatelessWidget {
     final compact = (s.value ?? '').replaceAll(' ', '');
     final kind = switch (s.code) {
       'no_overtaking' => _Kind.noOvertaking,
+      'no_left_turn' => _Kind.noLeftTurn,
+      'no_right_turn' => _Kind.noRightTurn,
+      'no_u_turn' => _Kind.noUTurn,
       'one_way' => _Kind.oneWay,
       'no_motor_vehicles' => _Kind.noMotorVehicles,
       'no_cars' => _Kind.noCars,
@@ -56,6 +59,26 @@ class TrafficSign extends StatelessWidget {
   );
 }
 
+/// Biển bị vô hiệu (biển OSM bị biển của bạn thay / ẩn): xám, mờ.
+class DisabledSign extends StatelessWidget {
+  const DisabledSign({super.key, required this.child});
+
+  final Widget child;
+
+  static const _greyscale = ColorFilter.matrix([
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0, 0, 0, 1, 0,
+  ]);
+
+  @override
+  Widget build(BuildContext context) => Opacity(
+    opacity: .45,
+    child: ColorFiltered(colorFilter: _greyscale, child: child),
+  );
+}
+
 enum _Kind {
   maxSpeed,
   minSpeed,
@@ -63,6 +86,9 @@ enum _Kind {
   noParking,
   parking,
   noOvertaking,
+  noLeftTurn,
+  noRightTurn,
+  noUTurn,
   oneWay,
   noMotorVehicles,
   noCars,
@@ -162,6 +188,23 @@ class _SignPainter extends CustomPainter {
         _prohibition(canvas, c, r);
         _icon(canvas, c.translate(-r * .3, 0), Icons.directions_car_filled_rounded, r * .78, _red);
         _icon(canvas, c.translate(r * .3, 0), Icons.directions_car_filled_rounded, r * .78, Colors.black);
+      case _Kind.noLeftTurn || _Kind.noRightTurn || _Kind.noUTurn:
+        // P.123a / P.123b / P.124a: mũi tên rẽ / quay đầu đen, gạch chéo đỏ.
+        _prohibition(canvas, c, r);
+        final arrow = switch (kind) {
+          _Kind.noLeftTurn => Icons.turn_left_rounded,
+          _Kind.noRightTurn => Icons.turn_right_rounded,
+          _ => Icons.u_turn_left_rounded,
+        };
+        _icon(canvas, c, arrow, r * 1.15, Colors.black);
+        final d = r * .76 * math.cos(math.pi / 4);
+        canvas.drawLine(
+          c.translate(-d, -d),
+          c.translate(d, d),
+          Paint()
+            ..color = _red
+            ..strokeWidth = r * .16,
+        );
       case _Kind.noCars:
         _prohibition(canvas, c, r);
         _icon(canvas, c, Icons.directions_car_filled_rounded, r * 1.1, Colors.black);

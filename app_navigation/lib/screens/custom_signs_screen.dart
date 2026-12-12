@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/custom_signs.dart';
 import '../core/location.dart';
@@ -14,6 +16,7 @@ import '../core/sync.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/places_map_layer.dart';
+import '../widgets/quick_sign_bar.dart';
 import '../widgets/road_info_bar.dart';
 import '../widgets/sign_map_layer.dart';
 
@@ -255,10 +258,7 @@ class _SignEditorState extends State<_SignEditor> {
   }
 
   Future<void> _pickOnMap() async {
-    final picked = await Navigator.push<LatLng>(
-      context,
-      MaterialPageRoute(builder: (_) => PointPickScreen(start: LatLng(_s.lat, _s.lng))),
-    );
+    final picked = await Navigator.push<LatLng>(context, MaterialPageRoute(builder: (_) => PointPickScreen(start: LatLng(_s.lat, _s.lng))));
     if (picked == null) return;
     // Vị trí chọn tay: không biết chiều đi → áp cả hai chiều.
     _set(
@@ -534,6 +534,19 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
   PlaceCategory? _popup;
   LatLng? _popupAt;
 
+  /// Popup đã ghim: ở lại khi chọn địa điểm / chạm bản đồ, không tự đóng. Nhớ cho lần sau.
+  bool _pinned = false;
+  static const _prefPinned = 'map_popup_pinned';
+
+  /// Không ghim: tự đóng sau khoảng này nếu không chạm vào popup.
+  static const _autoCloseAfter = Duration(seconds: 10);
+  Timer? _autoClose;
+
+  void _armAutoClose() {
+    _autoClose?.cancel();
+    if (_popup != null && !_pinned) _autoClose = Timer(_autoCloseAfter, _closePopup);
+  }
+
   void _togglePopup(PlaceCategory c) {
     setState(() {
       if (_popup?.code == c.code) {
@@ -544,20 +557,28 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
         _popupAt = _here ?? _map.camera.center;
       }
     });
+    _armAutoClose();
   }
 
   void _closePopup() {
-    if (_popup != null) setState(() => _popup = null);
+    _autoClose?.cancel();
+    if (_popup != null && mounted) setState(() => _popup = null);
   }
 
-  /// Chọn địa điểm trong popup: hiện trên bản đồ (bật nhóm nếu đang tắt) và bay tới đó.
+  void _setPinned(bool v) {
+    setState(() => _pinned = v);
+    _armAutoClose();
+    SharedPreferences.getInstance().then((p) => p.setBool(_prefPinned, v));
+  }
+
+  /// Chọn địa điểm trong popup: chọn trên bản đồ và bay tới đó. Không ghim thì đóng popup.
   void _pick(Place p, PlaceCategory c) {
-    if (!_places.enabled.contains(c.code)) _places.toggle(c.code);
     _places.select(p, c);
     setState(() {
-      _popup = null;
+      if (!_pinned) _popup = null;
       _follow = false;
     });
+    _armAutoClose();
     _flyTo(LatLng(p.lat!, p.lng!), math.max(_map.camera.zoom, 16));
   }
 
@@ -572,11 +593,15 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
   void initState() {
     super.initState();
     RoadTracker.instance.addListener(_onPosition);
+    SharedPreferences.getInstance().then((p) {
+      if (mounted && (p.getBool(_prefPinned) ?? false)) setState(() => _pinned = true);
+    });
   }
 
   @override
   void dispose() {
     RoadTracker.instance.removeListener(_onPosition);
+    _autoClose?.cancel();
     _anim.dispose();
     _places.dispose();
     _status.dispose();
@@ -630,15 +655,6 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
     setState(() => _follow = centered ? !_follow : true);
     _lastFollow = at;
     _flyTo(at, math.max(_map.camera.zoom, 16));
-  }
-
-  void _addAtCenter() {
-    HapticFeedback.selectionClick();
-    // Đang bám theo xe: thêm tại vị trí xe (kèm hướng đi khi xe chạy); không thì tại tâm bản đồ.
-    final car = _follow ? _here : null;
-    final p = RoadTracker.instance.position;
-    final heading = car != null && p != null && p.speed > 2 ? p.heading : null;
-    editCustomSign(context, draft: _draft(car ?? _map.camera.center, heading: heading));
   }
 
   CustomSign _draft(LatLng at, {String code = 'max_speed', String? value, String action = 'set', double? heading, String? street}) =>
@@ -763,7 +779,7 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
                 },
                 onTap: (_, _) {
                   _places.select(null);
-                  _closePopup();
+                  if (!_pinned) _closePopup();
                 },
                 onLongPress: (_, at) {
                   HapticFeedback.mediumImpact();
@@ -781,6 +797,7 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
                   tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 160)),
                 ),
                 SignMapLayer(
+                  showDisabled: true,
                   status: _status,
                   onOsmTap: _osmTap,
                   onCustomTap: (s) => editCustomSign(context, existing: s),
@@ -790,7 +807,7 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
               ],
             ),
             // Popup đang mở: chạm ra ngoài để đóng.
-            if (_popup != null)
+            if (_popup != null && !_pinned)
               Positioned.fill(
                 child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: _closePopup),
               ),
@@ -832,17 +849,23 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
                 ),
                 child: _popup == null
                     ? const SizedBox.shrink()
-                    : PlaceNearestPopup(
+                    : Listener(
                         key: ValueKey(_popup!.code),
-                        controller: _places,
-                        category: _popup!,
-                        origin: _popupAt!,
-                        onPick: _pick,
-                        onClose: _closePopup,
+                        // Đang xem / chạm popup: tính lại thời gian tự đóng.
+                        onPointerDown: (_) => _armAutoClose(),
+                        child: PlaceNearestPopup(
+                          controller: _places,
+                          category: _popup!,
+                          origin: _popupAt!,
+                          onPick: _pick,
+                          onClose: _closePopup,
+                          pinned: _pinned,
+                          onPin: _setPinned,
+                        ),
                       ),
               ),
             ),
-            // Nút nổi bên phải + thẻ địa điểm ở đáy.
+            // Nút vị trí bên phải, thẻ địa điểm, thanh biển đặt nhanh ở đáy.
             Positioned(
               left: 12,
               right: 12,
@@ -852,13 +875,6 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   GlassIconButton(
-                    icon: Icons.add_rounded,
-                    size: 50,
-                    tooltip: _follow ? 'Thêm biển tại vị trí xe' : 'Thêm biển tại tâm bản đồ',
-                    onPressed: _addAtCenter,
-                  ),
-                  const SizedBox(height: 10),
-                  GlassIconButton(
                     icon: _follow ? Icons.navigation_rounded : Icons.my_location_rounded,
                     size: 50,
                     tint: _follow ? const Color(0xFF007AFF) : null,
@@ -867,6 +883,9 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
                   ),
                   const SizedBox(height: 12),
                   PlaceCard(controller: _places),
+                  // Biển đặt nhanh cho đoạn xe đang đi (thay nút +; thêm biển tại điểm khác: nhấn giữ bản đồ).
+                  const SizedBox(height: 10),
+                  const QuickSignBar(height: 60, glass: true),
                   const Padding(
                     padding: EdgeInsets.only(top: 6),
                     child: Align(

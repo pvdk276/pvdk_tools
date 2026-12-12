@@ -20,7 +20,10 @@ typedef SignLayerStatus = ({String text, IconData icon, bool loading});
 /// camera tốc độ và biển bạn tự thêm / ẩn. Chỉ tải khi bản đồ phóng đủ to (≥ [minZoom]).
 /// Marker được dựng sẵn khi dữ liệu đổi — kéo / phóng bản đồ không phải dựng lại.
 class SignMapLayer extends StatefulWidget {
-  const SignMapLayer({super.key, this.onOsmTap, this.onCustomTap, this.statusTop = 8, this.status});
+  const SignMapLayer({super.key, this.onOsmTap, this.onCustomTap, this.statusTop = 8, this.status, this.showDisabled = false});
+
+  /// Bản đồ sửa biển: biển OSM bị biển của bạn vô hiệu (conflict / ẩn) vẫn hiện, dạng xám. Bản đồ khác: bỏ hẳn.
+  final bool showDisabled;
 
   final void Function(RoadMapMarker marker)? onOsmTap;
   final void Function(CustomSign sign)? onCustomTap;
@@ -126,7 +129,7 @@ class _SignMapLayerState extends State<SignMapLayer> {
               ),
             ),
           ),
-        for (final m in data.markers) _osmMarker(m),
+        for (final m in data.markers) ?_osmMarker(m),
       ],
       for (final s in CustomSigns.instance.items) _customMarker(s),
     ];
@@ -193,13 +196,21 @@ class _SignMapLayerState extends State<SignMapLayer> {
     );
   }
 
-  Marker _osmMarker(RoadMapMarker m) {
+  /// null khi mọi biển của điểm này đã bị vô hiệu và bản đồ không hiện biển vô hiệu.
+  Marker? _osmMarker(RoadMapMarker m) {
+    final all = <(Widget, String, String?)>[
+      if (m.maxSpeed != null) (TrafficSign.maxSpeed(m.maxSpeed!, size: 24), 'max_speed', '${m.maxSpeed}'),
+      if (m.minSpeed != null) (TrafficSign.minSpeed(m.minSpeed!, size: 24), 'min_speed', '${m.minSpeed}'),
+      if (m.stopping != null && m.stopping != 'allowed') (TrafficSign.stopping(m.stopping!, size: 24), m.stopping!, null),
+      for (final s in m.signs)
+        if (TrafficSign.fromRoadSign(s, size: 24) case final w?) (w, s.code, s.value),
+    ];
+    final cs = CustomSigns.instance;
     final icons = <Widget>[
-      if (m.maxSpeed != null) TrafficSign.maxSpeed(m.maxSpeed!, size: 24),
-      if (m.minSpeed != null) TrafficSign.minSpeed(m.minSpeed!, size: 24),
-      if (m.stopping != null && m.stopping != 'allowed') TrafficSign.stopping(m.stopping!, size: 24),
-      for (final s in m.signs) ?TrafficSign.fromRoadSign(s, size: 24),
+      for (final (w, code, value) in all)
+        if (!cs.disablesOsm(m.lat, m.lng, m.bearing, m.street, code, value)) w else if (widget.showDisabled) DisabledSign(child: w),
     ].take(3).toList();
+    if (icons.isEmpty) return null;
     final arrow = m.bearing != null;
     return Marker(
       key: ValueKey('osm:${m.lat}:${m.lng}'),

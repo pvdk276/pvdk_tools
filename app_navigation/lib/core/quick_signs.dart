@@ -28,6 +28,9 @@ class QuickSigns extends ChangeNotifier {
     (code: 'no_stopping', value: null),
     (code: 'allowed', value: null),
     (code: 'no_overtaking', value: null),
+    (code: 'no_left_turn', value: null),
+    (code: 'no_right_turn', value: null),
+    (code: 'no_u_turn', value: null),
     (code: 'speed_camera', value: null),
     (code: 'max_speed', value: '70'),
     (code: 'max_speed', value: '30'),
@@ -35,7 +38,7 @@ class QuickSigns extends ChangeNotifier {
   ];
 
   /// Số biển tối đa trên thanh.
-  static const maxShown = 12;
+  static const maxShown = 16;
 
   final Map<String, int> _usage = {};
   bool _loaded = false;

@@ -19,6 +19,9 @@ const List<SignType> signTypes = [
   (code: 'allowed', label: 'Được đỗ xe', kind: 'none', unit: null),
   (code: 'speed_camera', label: 'Camera tốc độ', kind: 'limit', unit: 'km/h'),
   (code: 'no_overtaking', label: 'Cấm vượt', kind: 'none', unit: null),
+  (code: 'no_left_turn', label: 'Cấm rẽ trái', kind: 'time', unit: null),
+  (code: 'no_right_turn', label: 'Cấm rẽ phải', kind: 'time', unit: null),
+  (code: 'no_u_turn', label: 'Cấm quay đầu', kind: 'time', unit: null),
   (code: 'one_way', label: 'Đường một chiều', kind: 'none', unit: null),
   (code: 'no_cars', label: 'Cấm ô tô', kind: 'time', unit: null),
   (code: 'no_trucks', label: 'Cấm xe tải', kind: 'time', unit: null),
@@ -30,7 +33,8 @@ const List<SignType> signTypes = [
   (code: 'toll', label: 'Đường thu phí', kind: 'none', unit: null),
 ];
 
-SignType signType(String code) => signTypes.firstWhere((t) => t.code == code, orElse: () => (code: code, label: code, kind: 'none', unit: null));
+SignType signType(String code) =>
+    signTypes.firstWhere((t) => t.code == code, orElse: () => (code: code, label: code, kind: 'none', unit: null));
 
 const _stoppingCodes = {'no_stopping', 'no_parking', 'allowed'};
 
@@ -190,11 +194,14 @@ class CustomSigns extends SyncedList<CustomSign> {
   Future<void> remove(CustomSign s) => delete(s.id);
 
   /// Biển tự thêm đang áp dụng tại vị trí xe; "cả tuyến" trước, "tại điểm" sau (cụ thể hơn thì thắng).
-  List<CustomSign> activeAt(Position p, double? heading, String? street) {
+  List<CustomSign> activeAt(Position p, double? heading, String? street) => activeNear(p.latitude, p.longitude, heading, street);
+
+  /// Như [activeAt] nhưng cho một điểm bất kỳ (vd vị trí biển OSM trên bản đồ, [heading] = chiều của biển).
+  List<CustomSign> activeNear(double lat, double lng, double? heading, String? street) {
     final out = <CustomSign>[];
     final name = street == null ? null : unaccent(street).trim();
     for (final s in entries) {
-      final d = Geolocator.distanceBetween(p.latitude, p.longitude, s.lat, s.lng);
+      final d = Geolocator.distanceBetween(lat, lng, s.lat, s.lng);
       if (s.scope == 'street') {
         if (name == null || s.street == null || d > streetRange || unaccent(s.street!).trim() != name) continue;
       } else {
@@ -205,6 +212,26 @@ class CustomSigns extends SyncedList<CustomSign> {
     }
     out.sort((a, b) => (a.scope == 'street' ? 0 : 1).compareTo(b.scope == 'street' ? 0 : 1));
     return out;
+  }
+
+  /// Biển OSM ([code], [value]) tại điểm này bị biển của bạn vô hiệu (conflict): biển của bạn cùng nhóm khác loại /
+  /// khác giá trị (vd OSM cấm đỗ, bạn thêm cấm dừng đỗ; OSM tối đa 50, bạn đặt 60) hoặc bạn đã ẩn đúng biển đó.
+  /// Biển bị vô hiệu hiện xám ở bản đồ sửa biển và bảng thông tin đường, không hiện ở chỗ khác.
+  bool disablesOsm(double lat, double lng, double? heading, String? street, String code, String? value) =>
+      activeNear(lat, lng, heading, street).any((c) => overridesOsm(c, code, value));
+
+  static bool overridesOsm(CustomSign c, String code, String? value) {
+    String group(String x) => _stoppingCodes.contains(x) ? 'stopping' : x;
+    if (group(c.code) != group(code)) return false;
+    if (c.hides) return c.code == code;
+    return c.code != code || normValue(c.value) != normValue(value);
+  }
+
+  /// "3,5 t" / "3.5" / "60 km/h" → "3,5" / "3,5" / "60" để so giá trị biển.
+  static String? normValue(String? v) {
+    if (v == null) return null;
+    final s = v.replaceAll(RegExp(r'\s'), '').toLowerCase().replaceAll('.', ',').replaceFirst(RegExp(r'(km/h|t|m)$'), '');
+    return s.isEmpty ? null : s;
   }
 
   /// Áp biển tự thêm lên thông tin đường. [base] null (chưa có dữ liệu) mà không có biển nào áp dụng → null.

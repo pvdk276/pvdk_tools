@@ -30,6 +30,7 @@ class AppSettings extends ChangeNotifier {
     (id: 'allowed', label: 'Được đỗ xe', codes: ['allowed']),
     (id: 'speed_camera', label: 'Camera tốc độ phía trước', codes: ['speed_camera']),
     (id: 'no_overtaking', label: 'Cấm vượt', codes: ['no_overtaking']),
+    (id: 'no_turns', label: 'Cấm rẽ trái, rẽ phải, quay đầu', codes: ['no_left_turn', 'no_right_turn', 'no_u_turn']),
     (id: 'one_way', label: 'Đường một chiều', codes: ['one_way']),
     (
       id: 'vehicle_bans',

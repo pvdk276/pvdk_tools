@@ -137,7 +137,7 @@ class RoadSign {
   factory RoadSign.fromJson(Map<String, dynamic> j) =>
       RoadSign(code: '${j['code'] ?? ''}', value: j['value'] as String?, label: '${j['label'] ?? ''}');
 
-  /// no_overtaking | one_way | no_cars | no_trucks | no_motorcycles | no_motor_vehicles
+  /// no_overtaking | no_left_turn | no_right_turn | no_u_turn | one_way | no_cars | no_trucks | no_motorcycles | no_motor_vehicles
   /// | max_weight | max_height | max_width | toll | speed_camera
   final String code;
 

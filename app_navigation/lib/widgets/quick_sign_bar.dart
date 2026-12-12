@@ -7,15 +7,19 @@ import '../core/quick_signs.dart';
 import '../core/road_tracker.dart';
 import '../core/sync.dart';
 import '../screens/custom_signs_screen.dart' show signPreview;
+import 'glass.dart';
 
 const _stopping = {'no_stopping', 'no_parking', 'allowed'};
 
-/// Thanh biển đặt nhanh (nền tối, Chế độ lái xe): biển hay dùng nhất trước. Bấm một biển → đặt ngay cho đoạn đường
+/// Thanh biển đặt nhanh (nền tối ở Chế độ lái xe, kính sáng [glass] nổi trên bản đồ): biển hay dùng nhất trước. Bấm một biển → đặt ngay cho đoạn đường
 /// đang đi (bán kính 300 m, theo chiều xe chạy); đoạn đó đang có biển khác cùng loại thì hỏi lại trước khi thay.
 class QuickSignBar extends StatefulWidget {
-  const QuickSignBar({super.key, this.height = 64});
+  const QuickSignBar({super.key, this.height = 64, this.glass = false});
 
   final double height;
+
+  /// Kiểu kính sáng (Liquid Glass) để nổi trên bản đồ.
+  final bool glass;
 
   @override
   State<QuickSignBar> createState() => _QuickSignBarState();
@@ -37,36 +41,50 @@ class _QuickSignBarState extends State<QuickSignBar> {
     builder: (context, _) {
       final items = QuickSigns.instance.ranked;
       final size = widget.height - 18;
-      return Container(
-        height: widget.height,
-        decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(18)),
-        clipBehavior: Clip.antiAlias,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          itemCount: items.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 6),
-          itemBuilder: (context, i) {
-            final q = items[i];
-            return Tooltip(
-              message: _label(q.code, q.value),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () => applyQuickSign(context, q),
-                child: Container(
-                  width: size + 12,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: .06), borderRadius: BorderRadius.circular(14)),
-                  child: SizedBox(
-                    width: size,
-                    height: size,
-                    child: FittedBox(child: signPreview(q.code, q.value, size: size)),
-                  ),
+      final list = ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, i) {
+          final q = items[i];
+          return Tooltip(
+            message: _label(q.code, q.value),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => applyQuickSign(context, q),
+              child: Container(
+                width: size + 12,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: widget.glass ? Colors.white.withValues(alpha: .55) : Colors.white.withValues(alpha: .06),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: SizedBox(
+                  width: size,
+                  height: size,
+                  child: FittedBox(child: signPreview(q.code, q.value, size: size)),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
+      );
+      final radius = BorderRadius.circular(widget.glass ? 24 : 18);
+      if (widget.glass) {
+        return Glass(
+          borderRadius: radius,
+          child: SizedBox(
+            height: widget.height,
+            child: ClipRRect(borderRadius: radius, child: list),
+          ),
+        );
+      }
+      return Container(
+        height: widget.height,
+        decoration: BoxDecoration(color: _panel, borderRadius: radius),
+        clipBehavior: Clip.antiAlias,
+        child: list,
       );
     },
   );
@@ -107,7 +125,7 @@ Future<void> applyQuickSign(BuildContext context, QuickSign q) async {
   void say(String text, {SnackBarAction? action}) {
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text), action: action, duration: const Duration(seconds: 4)));
+      ..showSnackBar(SnackBar(persist: false, content: Text(text), action: action, duration: const Duration(seconds: 4)));
   }
 
   final t = RoadTracker.instance;
@@ -217,4 +235,89 @@ class _ConflictRow extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// Đoạn [info] có đúng biển [code] không (cấm dừng / cấm đỗ / được đỗ so chính xác mã).
+bool _has(RoadInfo? info, String code) {
+  if (info == null) return false;
+  return switch (code) {
+    'max_speed' => info.maxSpeed != null,
+    'min_speed' => info.minSpeed != null,
+    _ when _stopping.contains(code) => info.stopping == code,
+    _ => info.signs.any((s) => s.code == code),
+  };
+}
+
+/// Xóa biển [code] khỏi đoạn đường xe đang đi (hỏi lại trước). Biển tự thêm áp ở điểm này: gỡ đi; biển vẫn còn (từ
+/// OpenStreetMap hoặc biển "cả tuyến"): thêm biển ẩn tại đây (300 m, theo chiều xe chạy). Có nút Hoàn tác.
+Future<void> deleteRoadSign(BuildContext context, String code, String label) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final t = RoadTracker.instance;
+  final p = t.position;
+  if (p == null) {
+    messenger?.showSnackBar(const SnackBar(content: Text('Chưa lấy được vị trí xe.')));
+    return;
+  }
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Xóa biển báo?'),
+      content: Text('Bỏ biển "$label" ở đoạn đường này (khoảng 300 m quanh xe). Sửa lại được trong Cài đặt → Sửa biển báo.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFF3B30)),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Xóa'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  HapticFeedback.mediumImpact();
+  final heading = p.speed > 2 && p.heading >= 0 ? p.heading : null;
+  final street = t.applied?.street ?? t.base?.street;
+  final cs = CustomSigns.instance;
+  await cs.load();
+  // 1. Gỡ biển tự thêm (tại điểm) đang tạo ra biển này.
+  final removed = [
+    for (final s in cs.activeAt(p, heading, street))
+      if (s.scope == 'point' && !s.hides && s.code == code) s,
+  ];
+  for (final s in removed) {
+    await cs.remove(s);
+  }
+  // 2. Vẫn còn (OSM / biển cả tuyến): ẩn tại đây.
+  CustomSign? hide;
+  if (_has(cs.apply(t.base, p, heading), code)) {
+    hide = CustomSign(
+      id: newUid(),
+      code: code,
+      action: 'hide',
+      lat: p.latitude,
+      lng: p.longitude,
+      heading: heading,
+      street: street,
+      createdAt: DateTime.now(),
+      updatedAt: syncNow(),
+    );
+    await cs.upsert(hide);
+  }
+  messenger
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        persist: false,
+        content: Text('Đã xóa biển $label ở đoạn này.'),
+        action: SnackBarAction(
+          label: 'Hoàn tác',
+          onPressed: () async {
+            if (hide != null) await cs.remove(hide);
+            for (final s in removed) {
+              await cs.upsert(s);
+            }
+          },
+        ),
+      ),
+    );
 }

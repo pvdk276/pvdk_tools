@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/custom_signs.dart';
 import '../core/format.dart';
 import '../core/models.dart';
 import '../core/notes.dart';
@@ -10,6 +11,7 @@ import 'traffic_sign.dart';
 export 'traffic_sign.dart';
 import '../core/nav_key.dart';
 import '../screens/custom_signs_screen.dart' show SignsMapScreen;
+import 'quick_sign_bar.dart' show deleteRoadSign;
 
 /// Thanh thông tin đường luôn hiển thị ở đáy màn hình: tên đường, tốc độ hiện tại,
 /// biển tốc độ tối đa / tối thiểu và biển dừng đỗ (chỉ khi có dữ liệu).
@@ -185,21 +187,21 @@ class RoadInfoBar extends StatelessWidget {
 
   static Widget _sheet(BuildContext context, RoadInfo? info) {
     final cs = Theme.of(context).colorScheme;
-    final current = <(Widget, String)>[
-      if (info?.maxSpeed case final v?) (TrafficSign.maxSpeed(v), 'Tốc độ tối đa $v km/h'),
-      if (info?.minSpeed case final v?) (TrafficSign.minSpeed(v), 'Tốc độ tối thiểu $v km/h'),
-      if (info?.stopping case final v?)
-        (
-          TrafficSign.stopping(v),
-          switch (v) {
-            'no_stopping' => 'Cấm dừng và đỗ xe',
-            'no_parking' => 'Cấm đỗ xe',
-            _ => 'Được đỗ xe bên phải đường',
-          },
-        ),
-      for (final s in info?.signs ?? const <RoadSign>[])
-        if (TrafficSign.fromRoadSign(s) case final w?) (w, s.label),
+    final t = RoadTracker.instance;
+    final p = t.position;
+    // Biển tự thêm đang áp ở đây: biển nào do bạn đặt thì hiện màu, còn lại là của OpenStreetMap (xám).
+    final mine = p == null
+        ? const <CustomSign>[]
+        : CustomSigns.instance.activeAt(p, p.speed > 2 && p.heading >= 0 ? p.heading : null, t.base?.street ?? info?.street);
+    bool isMine(_Entry e) => mine.any((s) => !s.hides && s.code == e.code);
+    final applied = _entries(t.applied);
+    // Biển OpenStreetMap bị biển của bạn thay (khác giá trị / loại cùng nhóm) hoặc ẩn đi.
+    final overridden = [
+      for (final b in _entries(t.base))
+        if (AppSettings.instance.signVisible(b.code) && !applied.any((a) => a.code == b.code && a.value == b.value))
+          (entry: b, replaced: applied.any((a) => _group(a.code) == _group(b.code))),
     ];
+    final current = _entries(info);
     final source = switch (info?.source) {
       'osm' => 'OpenStreetMap (trực tuyến)',
       'saved' => 'Dữ liệu đường đã lưu (máy chủ / máy này)',
@@ -208,13 +210,27 @@ class RoadInfoBar extends StatelessWidget {
       'none' => 'Không có đường OpenStreetMap ở gần',
       _ => 'Đang lấy thông tin…',
     };
-    Widget row(Widget sign, String text) => Padding(
+    Widget row(Widget sign, String text, {String? deleteCode, String? note, bool grey = false}) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
         children: [
-          sign,
+          grey ? DisabledSign(child: sign) : sign,
           const SizedBox(width: 14),
-          Expanded(child: Text(text)),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(text, style: grey ? TextStyle(color: cs.onSurfaceVariant) : null),
+                if (note != null) Text(note, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+              ],
+            ),
+          ),
+          if (deleteCode != null)
+            IconButton(
+              tooltip: 'Xóa biển này ở đoạn đường',
+              icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFFF3B30)),
+              onPressed: () => deleteRoadSign(context, deleteCode, text),
+            ),
         ],
       ),
     );
@@ -230,9 +246,26 @@ class RoadInfoBar extends StatelessWidget {
         Text('Nguồn: $source', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
         const SizedBox(height: 12),
         if (current.isEmpty)
-          Text(info == null ? 'Chưa có vị trí.' : 'Chưa có dữ liệu biển báo cho đoạn này.', style: TextStyle(color: cs.onSurfaceVariant))
+          Text(
+            info == null
+                ? 'Chưa có vị trí.'
+                : overridden.isNotEmpty
+                ? 'Không còn biển nào áp dụng ở đoạn này.'
+                : 'Chưa có dữ liệu biển báo cho đoạn này.',
+            style: TextStyle(color: cs.onSurfaceVariant),
+          )
         else
-          for (final (sign, text) in current) row(sign, text),
+          for (final e in current)
+            isMine(e)
+                ? row(e.sign, e.label, deleteCode: e.code, note: 'Biển của bạn')
+                : row(e.sign, e.label, deleteCode: e.code, note: 'OpenStreetMap'),
+        for (final o in overridden)
+          row(
+            o.entry.sign,
+            o.entry.label,
+            note: o.replaced ? 'OpenStreetMap · đã thay bằng biển của bạn' : 'OpenStreetMap · bạn đã ẩn',
+            grey: true,
+          ),
         const SizedBox(height: 8),
         Theme(
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -266,9 +299,36 @@ class RoadInfoBar extends StatelessWidget {
   }
 }
 
+/// Một biển trong bảng: mã, giá trị (để so trùng), hình, nhãn.
+typedef _Entry = ({String code, String? value, Widget sign, String label});
+
+List<_Entry> _entries(RoadInfo? i) => [
+  if (i?.maxSpeed case final v?) (code: 'max_speed', value: '$v', sign: TrafficSign.maxSpeed(v), label: 'Tốc độ tối đa $v km/h'),
+  if (i?.minSpeed case final v?) (code: 'min_speed', value: '$v', sign: TrafficSign.minSpeed(v), label: 'Tốc độ tối thiểu $v km/h'),
+  if (i?.stopping case final v?)
+    (
+      code: v,
+      value: null,
+      sign: TrafficSign.stopping(v),
+      label: switch (v) {
+        'no_stopping' => 'Cấm dừng và đỗ xe',
+        'no_parking' => 'Cấm đỗ xe',
+        _ => 'Được đỗ xe bên phải đường',
+      },
+    ),
+  for (final s in i?.signs ?? const <RoadSign>[])
+    if (TrafficSign.fromRoadSign(s) case final w?) (code: s.code, value: s.value, sign: w, label: s.label),
+];
+
+/// Cấm dừng đỗ / cấm đỗ / được đỗ cùng một nhóm (thay nhau).
+String _group(String code) => const {'no_stopping', 'no_parking', 'allowed'}.contains(code) ? 'stopping' : code;
+
 /// Các biển khác có thể hiện (mẫu trong bảng giải thích).
 const _otherSigns = [
   ('no_overtaking', null, 'Cấm vượt (P.125)'),
+  ('no_left_turn', null, 'Cấm rẽ trái, có thể kèm khung giờ (P.123a)'),
+  ('no_right_turn', null, 'Cấm rẽ phải, có thể kèm khung giờ (P.123b)'),
+  ('no_u_turn', null, 'Cấm quay đầu xe, có thể kèm khung giờ (P.124a)'),
   ('no_trucks', null, 'Cấm xe tải, có thể kèm khung giờ (P.106a)'),
   ('no_cars', null, 'Cấm ô tô (P.103a)'),
   ('no_motorcycles', null, 'Cấm mô tô, xe máy (P.104)'),

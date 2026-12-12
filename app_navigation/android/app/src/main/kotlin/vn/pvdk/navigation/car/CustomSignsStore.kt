@@ -61,6 +61,35 @@ object CustomSignsStore {
         )
     }
 
+    /**
+     * Bộ lọc biển OSM trên bản đồ xe: true nếu biển ([code], [value]) tại điểm (lat, lng, chiều [bearing], đường
+     * [street]) bị biển của bạn vô hiệu — cùng nhóm khác loại / khác giá trị, hoặc bạn đã ẩn đúng biển đó.
+     * Cùng quy tắc với CustomSigns.disablesOsm() bên Flutter. Biển vô hiệu không hiện trên xe.
+     */
+    fun osmDisabledFilter(ctx: Context): (Double, Double, Double?, String?, String, String?) -> Boolean {
+        val all = load(ctx)
+        if (all.isEmpty()) return { _, _, _, _, _, _ -> false }
+        val res = FloatArray(1)
+        fun group(x: String) = if (x in stoppingCodes) "stopping" else x
+        return { lat, lng, bearing, street, code, value ->
+            val name = street?.let(::unaccent)
+            all.any { s ->
+                Location.distanceBetween(lat, lng, s.lat, s.lng, res)
+                val here = if (s.wholeStreet) {
+                    name != null && s.street != null && res[0] <= STREET_RANGE && unaccent(s.street) == name
+                } else {
+                    res[0] <= s.radius && (s.heading == null || bearing == null || diff(bearing, s.heading) <= 60)
+                }
+                here && group(s.code) == group(code) &&
+                    (if (s.hide) s.code == code else s.code != code || norm(s.value) != norm(value))
+            }
+        }
+    }
+
+    /** "3,5 t" / "3.5" / "60 km/h" → "3,5" / "3,5" / "60" (như CustomSigns.normValue). */
+    private fun norm(v: String?): String? =
+        v?.replace(Regex("\\s"), "")?.lowercase()?.replace('.', ',')?.replaceFirst(Regex("(km/h|t|m)$"), "")?.ifEmpty { null }
+
     /** Áp biển tự thêm lên thông tin đường của vị trí [loc]. */
     fun apply(ctx: Context, loc: Location, road: CarRoadInfo): CarRoadInfo {
         val all = load(ctx)

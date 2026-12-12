@@ -159,10 +159,14 @@ object NavBackend {
             return d[0].toInt()
         }
         val out = mutableListOf<CarMapSign>()
+        // Biển OSM bị biển của bạn vô hiệu (conflict / ẩn) không hiện trên xe.
+        val disabled = CustomSignsStore.osmDisabledFilter(ctx)
         val markers = o.optJSONArray("markers")
         for (i in 0 until (markers?.length() ?: 0)) {
             val m = markers!!.optJSONObject(i) ?: continue
             val lat = m.optDouble("lat"); val lng = m.optDouble("lng")
+            val bearing = if (m.isNull("bearing")) null else m.optDouble("bearing").takeUnless { it.isNaN() }
+            val street = m.optStringOrNull("street")
             val list = buildList {
                 if (!m.isNull("max_speed")) add(CarSign("max_speed", "${m.optInt("max_speed")}", "Tối đa ${m.optInt("max_speed")} km/h"))
                 if (!m.isNull("min_speed")) add(CarSign("min_speed", "${m.optInt("min_speed")}", "Tối thiểu ${m.optInt("min_speed")} km/h"))
@@ -174,13 +178,13 @@ object NavBackend {
                     val x = arr!!.optJSONObject(j) ?: continue
                     add(CarSign(x.optString("code"), x.optStringOrNull("value"), x.optString("label")))
                 }
-            }
+            }.filterNot { disabled(lat, lng, bearing, street, it.code, it.value) }
             val first = list.firstOrNull() ?: continue
             out += CarMapSign(
                 code = first.code,
                 value = first.value,
                 label = list.joinToString(" · ") { it.label },
-                street = m.optStringOrNull("street"),
+                street = street,
                 lat = lat,
                 lng = lng,
                 distanceM = dist(lat, lng),

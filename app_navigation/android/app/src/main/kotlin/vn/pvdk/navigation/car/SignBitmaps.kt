@@ -93,6 +93,8 @@ object SignBitmaps {
                 p.color = YELLOW; c.drawCircle(cx, s * .62f, s * .06f, p)
             }
             "no_overtaking" -> { prohibition(); drawPair(c, cx, r) }
+            "no_left_turn", "no_right_turn" -> { prohibition(); drawNoTurn(c, cx, r, left = code == "no_left_turn") }
+            "no_u_turn" -> { prohibition(); drawNoUTurn(c, cx, r) }
             "no_cars" -> { prohibition(); text("🚗", r * .95f, Color.BLACK) }
             "no_trucks" -> { prohibition(); text("🚚", r * .95f, Color.BLACK) }
             "no_motorcycles" -> { prohibition(); text("🏍", r * .95f, Color.BLACK) }
@@ -119,6 +121,53 @@ object SignBitmaps {
             else -> return null
         }
         return bmp
+    }
+
+    /** P.123a / P.123b cấm rẽ trái / phải: mũi tên rẽ đen + gạch chéo đỏ (trên trái → dưới phải). */
+    private fun drawNoTurn(c: Canvas, cx: Float, r: Float, left: Boolean) {
+        val sg = if (left) -1f else 1f
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = r * .14f; color = Color.BLACK
+            strokeCap = Paint.Cap.BUTT; strokeJoin = Paint.Join.ROUND
+        }
+        // Thân mũi tên: đi lên rồi bẻ sang trái / phải.
+        val bendY = cx - r * .12f
+        c.drawPath(Path().apply {
+            moveTo(cx - sg * r * .14f, cx + r * .5f)
+            lineTo(cx - sg * r * .14f, bendY + r * .14f)
+            quadTo(cx - sg * r * .14f, bendY - r * .1f, cx + sg * r * .1f, bendY - r * .1f)
+            lineTo(cx + sg * r * .2f, bendY - r * .1f)
+        }, stroke)
+        // Đầu mũi tên.
+        val tipX = cx + sg * r * .5f
+        val baseX = cx + sg * r * .2f
+        c.drawPath(Path().apply {
+            moveTo(tipX, bendY - r * .1f); lineTo(baseX, bendY - r * .34f); lineTo(baseX, bendY + r * .14f); close()
+        }, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK })
+        val d = (r * .76f * cos(PI / 4)).toFloat()
+        c.drawLine(cx - d, cx - d, cx + d, cx + d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = RED; strokeWidth = r * .16f })
+    }
+
+    /** P.124a cấm quay đầu: mũi tên chữ U (đi lên, vòng sang trái, quay xuống) + gạch chéo đỏ. */
+    private fun drawNoUTurn(c: Canvas, cx: Float, r: Float) {
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = r * .14f; color = Color.BLACK; strokeJoin = Paint.Join.ROUND
+        }
+        val right = cx + r * .2f
+        val left = cx - r * .24f
+        val top = cx - r * .12f
+        c.drawPath(Path().apply {
+            moveTo(right, cx + r * .5f)
+            lineTo(right, top)
+            arcTo(RectF(left, top - r * .22f, right, top + r * .22f), 0f, -180f, false)
+            lineTo(left, cx + r * .1f)
+        }, stroke)
+        // Đầu mũi tên hướng xuống.
+        c.drawPath(Path().apply {
+            moveTo(left, cx + r * .42f); lineTo(left - r * .2f, cx + r * .1f); lineTo(left + r * .2f, cx + r * .1f); close()
+        }, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK })
+        val d = (r * .76f * cos(PI / 4)).toFloat()
+        c.drawLine(cx - d, cx - d, cx + d, cx + d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = RED; strokeWidth = r * .16f })
     }
 
     /** P.125 cấm vượt: hai xe nhìn từ sau (xe trái đỏ, xe phải đen), vẽ khối đơn giản. */

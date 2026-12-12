@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
 import '../core/favorites.dart';
@@ -25,22 +24,13 @@ class PlacesController extends ChangeNotifier {
     Notes.instance.load();
     Favorites.instance.addListener(_rebuild);
     Notes.instance.addListener(_rebuild);
-    SharedPreferences.getInstance().then((p) {
-      final saved = p.getStringList(_prefKey);
-      if (saved != null) {
-        enabled = saved.toSet();
-        _rebuild();
-      }
-    });
   }
 
-  static const _prefKey = 'map_place_layers';
   static const categories = [PlaceCategory.favorites, PlaceCategory.notes, ...PlaceCategory.all];
 
   /// Phóng nhỏ hơn mức này thì không tìm (vùng quá rộng, tốn lượt tìm kiếm).
   static const minZoom = 13.0;
 
-  Set<String> enabled = {'fuel', 'parking', 'rest_stop', 'favorites'};
   final loading = <String>{};
   final _results = <String, ({List<Place> items, LatLng center, int radius})>{};
 
@@ -66,15 +56,6 @@ class PlacesController extends ChangeNotifier {
 
   void _notify() {
     if (!_disposed) notifyListeners();
-  }
-
-  Future<void> toggle(String code) async {
-    HapticFeedback.selectionClick();
-    enabled.contains(code) ? enabled.remove(code) : enabled.add(code);
-    if (selected != null && !enabled.contains(selected!.category.code)) selected = null;
-    _rebuild();
-    (await SharedPreferences.getInstance()).setStringList(_prefKey, enabled.toList());
-    if (_center != null) _fetchAll(_center!, _radius);
   }
 
   void select(Place? p, [PlaceCategory? c]) {
@@ -144,7 +125,7 @@ class PlacesController extends ChangeNotifier {
 
   void _fetchAll(LatLng center, int radius) {
     for (final c in PlaceCategory.all) {
-      if (!enabled.contains(c.code) || loading.contains(c.code)) continue;
+      if (loading.contains(c.code)) continue;
       // Trạm dừng nghỉ thưa (cách nhau hàng chục km): tìm rộng hơn khung đang xem.
       final r = c.code == 'rest_stop' ? math.max(radius, 10000) : radius;
       final prev = _results[c.code];
@@ -195,21 +176,16 @@ class PlacesController extends ChangeNotifier {
 
     if (_zoomed) {
       for (final c in PlaceCategory.all) {
-        if (!enabled.contains(c.code)) continue;
         for (final p in _results[c.code]?.items ?? const <Place>[]) {
           add(p, c);
         }
       }
     }
-    if (enabled.contains('favorites')) {
-      for (final p in Favorites.instance.items) {
-        add(p, PlaceCategory.favorites);
-      }
+    for (final p in Favorites.instance.items) {
+      add(p, PlaceCategory.favorites);
     }
-    if (enabled.contains('notes')) {
-      for (final n in Notes.instance.items) {
-        add(Place(id: n.id, name: n.text, address: n.street ?? '', lat: n.lat, lng: n.lng), PlaceCategory.notes);
-      }
+    for (final n in Notes.instance.items) {
+      add(Place(id: n.id, name: n.text, address: n.street ?? '', lat: n.lat, lng: n.lng), PlaceCategory.notes);
     }
     // Địa điểm đang chọn vẽ sau cùng (nằm trên).
     out.sort((a, b) => (a.width > 40 ? 1 : 0) - (b.width > 40 ? 1 : 0));
@@ -280,7 +256,7 @@ class PopIn extends StatelessWidget {
 }
 
 /// Hàng icon nhóm địa điểm (yêu thích, ghi chú, cây xăng…) nổi trên bản đồ. Bấm một icon để xem các địa điểm gần nhất
-/// của nhóm đó ([PlaceNearestPopup]). Chấm nhỏ dưới icon = nhóm đang hiện trên bản đồ.
+/// của nhóm đó ([PlaceNearestPopup]).
 class PlaceCategoryIcons extends StatelessWidget {
   const PlaceCategoryIcons({super.key, required this.controller, required this.onTap, this.open});
 
@@ -307,7 +283,6 @@ class PlaceCategoryIcons extends StatelessWidget {
                 _CategoryIcon(
                   category: c,
                   open: open == c.code,
-                  onMap: controller.enabled.contains(c.code),
                   loading: controller.loading.contains(c.code),
                   onTap: () {
                     HapticFeedback.selectionClick();
@@ -323,11 +298,10 @@ class PlaceCategoryIcons extends StatelessWidget {
 }
 
 class _CategoryIcon extends StatelessWidget {
-  const _CategoryIcon({required this.category, required this.open, required this.onMap, required this.loading, required this.onTap});
+  const _CategoryIcon({required this.category, required this.open, required this.loading, required this.onTap});
 
   final PlaceCategory category;
   final bool open;
-  final bool onMap;
   final bool loading;
   final VoidCallback onTap;
 
@@ -367,15 +341,6 @@ class _CategoryIcon extends StatelessWidget {
                     : Icon(category.icon, key: ValueKey(open), size: 21, color: open ? Colors.white : category.color),
               ),
             ),
-            if (onMap && !open)
-              Positioned(
-                bottom: 2,
-                child: Container(
-                  width: 4,
-                  height: 4,
-                  decoration: BoxDecoration(color: category.color, shape: BoxShape.circle),
-                ),
-              ),
           ],
         ),
       ),
@@ -383,8 +348,8 @@ class _CategoryIcon extends StatelessWidget {
   );
 }
 
-/// Popup nổi trên bản đồ: [PlacesController.nearestLimit] địa điểm gần [origin] nhất của một nhóm, bật / tắt nhóm trên
-/// bản đồ. Chạm một dòng → [onPick].
+/// Popup nổi trên bản đồ: [PlacesController.nearestLimit] địa điểm gần [origin] nhất của một nhóm. Chạm một dòng →
+/// [onPick]. Nút ghim: [pinned] thì popup ở lại (màn cha quyết định tự đóng khi không ghim).
 class PlaceNearestPopup extends StatefulWidget {
   const PlaceNearestPopup({
     super.key,
@@ -393,8 +358,12 @@ class PlaceNearestPopup extends StatefulWidget {
     required this.origin,
     required this.onPick,
     required this.onClose,
+    required this.pinned,
+    required this.onPin,
   });
 
+  final bool pinned;
+  final ValueChanged<bool> onPin;
   final PlacesController controller;
   final PlaceCategory category;
   final LatLng origin;
@@ -437,14 +406,16 @@ class _PlaceNearestPopupState extends State<PlaceNearestPopup> {
                   ],
                 ),
               ),
-              const Text('Trên bản đồ', style: TextStyle(fontSize: 12.5, color: Color(0xFF3A3A3C))),
-              ListenableBuilder(
-                listenable: widget.controller,
-                builder: (_, _) => Switch.adaptive(
-                  value: widget.controller.enabled.contains(c.code),
-                  activeTrackColor: c.color,
-                  onChanged: (_) => widget.controller.toggle(c.code),
-                ),
+              IconButton(
+                tooltip: widget.pinned ? 'Bỏ ghim (tự đóng)' : 'Ghim popup (không tự đóng)',
+                visualDensity: VisualDensity.compact,
+                isSelected: widget.pinned,
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  widget.onPin(!widget.pinned);
+                },
+                icon: const Icon(Icons.push_pin_outlined, color: Color(0xFF8E8E93)),
+                selectedIcon: Icon(Icons.push_pin_rounded, color: c.color),
               ),
               IconButton(
                 tooltip: 'Đóng',
