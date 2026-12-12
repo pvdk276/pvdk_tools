@@ -108,6 +108,22 @@ class Notes extends SyncedList<RoadNote> {
     return note;
   }
 
+  /// Ghi chú tại điểm chọn trên bản đồ: không biết chiều đi → nhắc mọi chiều.
+  Future<RoadNote> addAt(String text, {required double lat, required double lng, String? street}) async {
+    await load();
+    final note = RoadNote(
+      id: newUid(),
+      text: text.trim(),
+      lat: lat,
+      lng: lng,
+      street: street,
+      createdAt: DateTime.now(),
+      updatedAt: syncNow(),
+    );
+    await put(note);
+    return note;
+  }
+
   Future<void> remove(RoadNote n) => delete(n.id);
 
   /// Hoàn tác xóa: đưa ghi chú trở lại (bản mới hơn lệnh xóa nên thắng khi đồng bộ).

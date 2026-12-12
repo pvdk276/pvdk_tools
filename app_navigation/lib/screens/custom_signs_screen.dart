@@ -15,6 +15,7 @@ import '../core/road_tracker.dart';
 import '../core/sync.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
+import '../widgets/note_actions.dart';
 import '../widgets/places_map_layer.dart';
 import '../widgets/quick_sign_bar.dart';
 import '../widgets/road_info_bar.dart';
@@ -511,7 +512,7 @@ class _PointPickScreenState extends State<PointPickScreen> {
 }
 
 /// Bản đồ biển báo: xem biển OSM máy chủ đã lưu + biển của bạn. Chạm biển OSM để sửa / ẩn, chạm biển của bạn để
-/// sửa, nhấn giữ bản đồ để thêm biển tại điểm đó. Thanh trên: đường đang đi + biển của đường đó; hàng icon nhóm địa
+/// sửa, nhấn giữ bản đồ để thêm biển hoặc ghi chú tại điểm đó. Thanh trên: đường đang đi + biển của đường đó; hàng icon nhóm địa
 /// điểm — bấm để xem 5 địa điểm gần nhất trong popup nổi trên bản đồ.
 class SignsMapScreen extends StatefulWidget {
   const SignsMapScreen({super.key});
@@ -657,6 +658,36 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
     _flyTo(at, math.max(_map.camera.zoom, 16));
   }
 
+  /// Nhấn giữ bản đồ: thêm biển báo hoặc ghi chú tại điểm đó.
+  Future<void> _longPress(LatLng at) async {
+    HapticFeedback.mediumImpact();
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.signpost_rounded, color: Color(0xFFFF3B30)),
+              title: const Text('Thêm biển báo tại đây'),
+              onTap: () => Navigator.pop(ctx, 'sign'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.sticky_note_2_rounded, color: Color(0xFFE6A700)),
+              title: const Text('Thêm ghi chú tại đây'),
+              subtitle: const Text('Nhắc khi xe đi tới gần (mọi chiều)'),
+              onTap: () => Navigator.pop(ctx, 'note'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (v == 'sign') return editCustomSign(context, draft: _draft(at));
+    if (v == 'note') return editNote(context, at: at);
+  }
+
   CustomSign _draft(LatLng at, {String code = 'max_speed', String? value, String action = 'set', double? heading, String? street}) =>
       CustomSign(
         id: newUid(),
@@ -781,10 +812,7 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
                   _places.select(null);
                   if (!_pinned) _closePopup();
                 },
-                onLongPress: (_, at) {
-                  HapticFeedback.mediumImpact();
-                  editCustomSign(context, draft: _draft(at));
-                },
+                onLongPress: (_, at) => _longPress(at),
               ),
               children: [
                 TileLayer(

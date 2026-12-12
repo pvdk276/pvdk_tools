@@ -15,6 +15,7 @@ import '../core/models.dart';
 import '../core/nearby_cache.dart';
 import '../core/notes.dart';
 import 'glass.dart';
+import 'open_place.dart';
 
 /// Địa điểm lân cận trên bản đồ: nhóm đang bật, kết quả tìm, địa điểm đang chọn.
 /// Dùng chung cho [PlacesMapLayer] (icon trên bản đồ), [PlaceCategoryIcons] / [PlaceNearestPopup] và [PlaceCard].
@@ -556,12 +557,6 @@ class PlaceCard extends StatelessWidget {
   Widget _card(BuildContext context, Place p, PlaceCategory c) {
     final pos = LocationService.last;
     final dist = pos == null ? null : LocationService.distance(pos.latitude, pos.longitude, p.lat!, p.lng!);
-    Future<void> open(MapApp app) async {
-      HapticFeedback.lightImpact();
-      if (!await MapLauncher.open(p, app) && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Không tìm thấy app bản đồ nào trên máy.')));
-      }
-    }
 
     return Glass(
       key: ValueKey('${p.lat}:${p.lng}:${p.name}'),
@@ -610,28 +605,20 @@ class PlaceCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
+          // Mở bằng app bản đồ theo cài đặt chung ("Mở địa điểm bằng"); chưa chọn thì hỏi như các màn khác.
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () => open(MapApp.google),
-                    icon: const Icon(Icons.navigation_rounded, size: 20),
-                    label: const Text('Google Maps'),
-                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46), shape: const StadiumBorder()),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => open(MapApp.other),
-                    icon: const Icon(Icons.map_rounded, size: 20),
-                    label: const Text('Vietmap'),
-                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46), shape: const StadiumBorder()),
-                  ),
-                ),
-              ],
+            child: FutureBuilder<MapApp?>(
+              future: MapLauncher.preferred(),
+              builder: (context, snap) => FilledButton.icon(
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  openPlace(context, p);
+                },
+                icon: const Icon(Icons.navigation_rounded, size: 20),
+                label: Text(snap.data == null ? 'Dẫn đường' : 'Dẫn đường bằng ${snap.data == MapApp.google ? 'Google Maps' : 'Vietmap'}'),
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46), shape: const StadiumBorder()),
+              ),
             ),
           ),
         ],
