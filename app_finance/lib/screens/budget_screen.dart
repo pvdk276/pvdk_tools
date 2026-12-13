@@ -2217,7 +2217,7 @@ class _AccumulationCard extends StatelessWidget {
 ///  1. thẻ Còn lại Thực tế / Kế hoạch;
 ///  2. mục tiêu tháng này (suy ra từ mục tiêu năm);
 ///  3. Còn lại: cách tính Kế hoạch và Thực tế;
-///  4. thống kê theo loại (Chi, Trả vay, Tích lũy, Còn dư) tính % trên Thu — Kế hoạch và Thực tế.
+///  4. thống kê theo loại (Chi gồm cả giao dịch thẻ, Trả vay, Tích lũy, Còn dư) tính % trên Thu — Kế hoạch và Thực tế.
 class _OverviewTab extends StatelessWidget {
   const _OverviewTab();
 
@@ -2363,8 +2363,8 @@ class _OverviewTab extends StatelessWidget {
               title: act['actual_input'] != null ? 'Thực tế (nhập tay)' : 'Thực tế (tự tính)',
               icon: Icons.savings_rounded,
               actions: [
-                // Lọc thành viên: chỉ chính người đó sửa được Còn lại thực tế của mình.
-                if (!scoped || filter == s.myId)
+                // Lọc thành viên: chính người đó hoặc chủ hộ sửa được Còn lại thực tế của thành viên.
+                if (!scoped || s.canEditRemaining(filter))
                   IconButton(
                     tooltip: 'Nhập Còn lại thực tế',
                     visualDensity: VisualDensity.compact,
@@ -2422,7 +2422,8 @@ class _OverviewTab extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
               child: Text(
-                'Tỷ lệ % trên Thu của tháng. Chi gồm thanh toán thẻ; Tích lũy = phần tăng tích lũy trong tháng; '
+                'Tỷ lệ % trên Thu của tháng. Chi gộp giao dịch thường và giao dịch thẻ (tính theo ngày chi, '
+                'không theo ngày trả sao kê); Tích lũy = phần tăng tích lũy trong tháng; '
                 'Còn dư = Thu − Chi − Trả vay − Tích lũy.',
                 style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
               ),
@@ -2566,16 +2567,25 @@ class _ShareSection extends StatelessWidget {
     final v = values;
     final income = v == null ? 0.0 : toNum(v['income']).toDouble();
     final rows = v == null
-        ? <(String, double, Color, IconData)>[]
+        ? <(String, double, Color, IconData, String?)>[]
         : () {
-            final expense = toNum(v['expense']).toDouble();
+            // Chi gộp giao dịch thường + giao dịch thẻ (chi bằng thẻ tính ngay khi chi);
+            // số cũ trong cache chưa có expense_all → dùng Chi theo thanh toán thẻ.
+            final expense = toNum(v['expense_all'] ?? v['expense']).toDouble();
+            final card = toNum(v['expense_card']).toDouble();
             final loan = toNum(v['loan']).toDouble();
             final saving = toNum(v['saving']).toDouble();
             return [
-              ('Chi (gồm thẻ)', expense, AppColors.expense, Icons.north_east_rounded),
-              ('Trả vay', loan, const Color(0xFF7C3AED), Icons.account_balance_rounded),
-              ('Tích lũy', saving, AppColors.warning, Icons.diamond_rounded),
-              ('Còn dư', income - expense - loan - saving, const Color(0xFF2563EB), Icons.savings_rounded),
+              (
+                'Chi (gồm thẻ)',
+                expense,
+                AppColors.expense,
+                Icons.north_east_rounded,
+                v['expense_all'] != null ? 'Thường ${moneyShort(expense - card)} · Thẻ ${moneyShort(card)}' : null,
+              ),
+              ('Trả vay', loan, const Color(0xFF7C3AED), Icons.account_balance_rounded, null),
+              ('Tích lũy', saving, AppColors.warning, Icons.diamond_rounded, null),
+              ('Còn dư', income - expense - loan - saving, const Color(0xFF2563EB), Icons.savings_rounded, null),
             ];
           }();
     return PlanSection(
@@ -2600,19 +2610,22 @@ class _ShareSection extends StatelessWidget {
             ),
           ),
       ],
-      children: [for (final r in rows) _ShareLine(r.$1, r.$2, income, r.$3, r.$4)],
+      children: [for (final r in rows) _ShareLine(r.$1, r.$2, income, r.$3, r.$4, detail: r.$5)],
     );
   }
 }
 
 class _ShareLine extends StatelessWidget {
-  const _ShareLine(this.label, this.amount, this.income, this.color, this.icon);
+  const _ShareLine(this.label, this.amount, this.income, this.color, this.icon, {this.detail});
 
   final String label;
   final double amount;
   final double income;
   final Color color;
   final IconData icon;
+
+  /// Dòng phụ dưới thanh tỷ lệ (vd. tách Chi thường / Chi thẻ).
+  final String? detail;
 
   @override
   Widget build(BuildContext context) {
@@ -2671,6 +2684,10 @@ class _ShareLine extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (detail != null) ...[
+                  const SizedBox(height: 4),
+                  Text(detail!, style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                ],
               ],
             ),
           ),

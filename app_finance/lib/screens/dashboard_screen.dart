@@ -75,8 +75,8 @@ class DashboardScreen extends StatelessWidget {
               d['remaining'],
               readOnly: readOnly,
               scoped: scoped,
-              // Còn lại thực tế: cả nhà (không phải thành viên) hoặc chính mình khi lọc theo mình.
-              editActual: scoped ? filter == s.myId : !member,
+              // Còn lại thực tế: cả nhà (không phải thành viên); lọc thành viên: chính mình hoặc chủ hộ.
+              editActual: s.canEditRemaining(filter),
               memberId: filter,
             ),
             Padding(
@@ -191,7 +191,7 @@ class _RemainingHero extends StatelessWidget {
   final dynamic r;
   final bool readOnly;
 
-  /// Hiện nút sửa Còn lại thực tế ([memberId] != null: của riêng thành viên đó = chính mình).
+  /// Hiện nút sửa Còn lại thực tế ([memberId] != null: của riêng thành viên đó — chính mình hoặc chủ hộ sửa).
   final bool editActual;
   final int? memberId;
 

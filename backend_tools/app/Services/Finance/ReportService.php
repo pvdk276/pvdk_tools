@@ -1112,6 +1112,7 @@ class ReportService
                 $actual = [
                     'income' => $ra['income'],
                     'expense' => round($ra['expense'] + $ra['card'], 2),
+                    ...$this->spentExpenseByMethod($family, $start, $end, $memberId),
                     'loan' => $ra['loan'],
                     'remaining' => $ra['actual'],
                     'saving' => round($acc - $prevActualAcc, 2),
@@ -1129,6 +1130,8 @@ class ReportService
                 'planned' => [
                     'income' => $plan['income'],
                     'expense' => round($plan['expense_non_card'] + $plan['card'], 2),
+                    'expense_all' => $plan['expense'],
+                    'expense_card' => $plan['expense_by_card'],
                     'loan' => $plan['loan'],
                     'remaining' => $remainingPlanned,
                     'saving' => round($accPlanned - $prevPlannedAcc, 2),
@@ -1608,7 +1611,7 @@ class ReportService
     public function cachedTimeline(Family $family, int $year, bool $refresh = false, ?int $memberId = null): array
     {
         $version = Cache::get(EnsureFamilyMember::versionKey($family->id), '0');
-        $key = "finance:timeline:v5:{$family->id}:{$year}:{$version}".($memberId ? ":m{$memberId}" : '');
+        $key = "finance:timeline:v6:{$family->id}:{$year}:{$version}".($memberId ? ":m{$memberId}" : '');
         if ($refresh) {
             Cache::forget($key);
         }
@@ -1745,6 +1748,7 @@ class ReportService
                 $actual = [
                     'income' => $ie['income'],
                     'expense' => round($ra['expense'] + $ra['card'], 2),
+                    ...$this->spentExpenseByMethod($family, $start, $end),
                     'loan' => $ra['loan'],
                     'remaining' => $remaining,
                     'saving' => round($acc - $prevActual, 2),
@@ -1762,6 +1766,9 @@ class ReportService
                 'planned' => [
                     'income' => $plan['income'],
                     'expense' => round($plan['expense'] - $plan['expense_by_card'] + $plan['card'], 2),
+                    // Thống kê theo loại: chi bằng thẻ tính ngay khi chi (cố định trả bằng thẻ + kế hoạch loại Thẻ).
+                    'expense_all' => round($plan['expense'] + $plan['card_fixed'], 2),
+                    'expense_card' => round($plan['expense_by_card'] + $plan['card_fixed'], 2),
                     'loan' => $plan['loan'],
                     'remaining' => $remainingPlanned,
                     'saving' => round($accPlanned - $prevPlanned, 2),
@@ -1783,6 +1790,24 @@ class ReportService
             'first_year' => $first ? $family->periodOf(CarbonImmutable::parse($first))[0] : $cy,
             'months' => $months,
         ];
+    }
+
+    /**
+     * Chi thực tế để thống kê theo loại: gộp giao dịch thường và giao dịch thẻ (chi bằng thẻ tính theo ngày chi,
+     * không chờ thanh toán sao kê). Thành viên: giao dịch người đó thực hiện.
+     *
+     * @return array{expense_all: float, expense_card: float}
+     */
+    private function spentExpenseByMethod(Family $family, CarbonImmutable $start, CarbonImmutable $end, ?int $memberId = null): array
+    {
+        $rows = $family->transactions()->spent()->where('kind', 'expense')
+            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
+            ->when($memberId, fn ($q) => $q->where('performed_by', $memberId))
+            ->selectRaw("CASE WHEN payment_method = 'credit_card' THEN 'card' ELSE 'other' END as method, SUM(amount) as total")
+            ->groupBy('method')->pluck('total', 'method');
+        $card = round((float) ($rows['card'] ?? 0), 2);
+
+        return ['expense_all' => round((float) ($rows['other'] ?? 0) + $card, 2), 'expense_card' => $card];
     }
 
     /** Tích lũy thực tế lũy kế cuối tháng: số nhập tay của tháng, không có thì tổng giá trị tài sản tích lũy. */

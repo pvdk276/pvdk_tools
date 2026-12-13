@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Finance;
 
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Family;
+use App\Models\Finance\FamilyMember;
 use App\Models\Finance\RemainingItem;
 use App\Services\Finance\RemainingService;
 use App\Services\Finance\ReportService;
@@ -93,7 +94,7 @@ class RemainingController extends Controller
             $data['member_id'] = $request->user()->id;
         }
         if (! empty($data['member_id'])) {
-            return $this->adjustMember($family, $year, $month, (int) $data['member_id'], $data['amount'] ?? null);
+            return $this->adjustMember($request, $family, $year, $month, (int) $data['member_id'], $data['amount'] ?? null);
         }
         $period = $family->period($year, $month);
 
@@ -117,17 +118,21 @@ class RemainingController extends Controller
     }
 
     /**
-     * Còn lại thực tế của một thành viên: chỉ chính người đó sửa được; luôn tạo giao dịch "Chênh lệch"
+     * Còn lại thực tế của một thành viên: chính người đó hoặc chủ hộ sửa được; luôn tạo giao dịch "Chênh lệch"
      * (người thực hiện = thành viên, qua ví đầu tiên của họ) để Còn lại tự tính khớp số nhập.
      */
-    private function adjustMember(Family $family, int $year, int $month, int $member, $amount)
+    private function adjustMember(Request $request, Family $family, int $year, int $month, int $member, $amount)
     {
-        abort_unless($member === (int) auth()->id(), 403, 'Chỉ được sửa Còn lại thực tế của chính mình.');
+        abort_unless(
+            $member === (int) auth()->id()
+                || ($request->attributes->get('family_role') === 'owner'
+                    && FamilyMember::where('family_id', $family->id)->where('member_id', $member)->exists()),
+            403, 'Chỉ chủ hộ hoặc chính thành viên được sửa Còn lại thực tế của thành viên.');
         abort_if($amount === null, 422, 'Nhập số Còn lại thực tế.');
         $diff = round((float) $amount - app(ReportService::class)->memberRemainingActual($family, $year, $month, $member)['actual'], 2);
         if (abs($diff) >= 0.005) {
             $account = $family->accounts()->where('status', 'active')->where('user_id', $member)->orderBy('id')->first();
-            DB::transaction(fn () => $this->createAdjustment($family, $year, $month, $diff, $account));
+            DB::transaction(fn () => $this->createAdjustment($family, $year, $month, $diff, $account, $member));
         }
         $actual = app(ReportService::class)->memberRemainingActual($family, $year, $month, $member);
 
@@ -173,7 +178,7 @@ class RemainingController extends Controller
     }
 
     /** Giao dịch "Chênh lệch Còn lại" (+ thu / − chi) qua ví cho trước (nếu có). */
-    private function createAdjustment(Family $family, int $year, int $month, float $diff, $account): void
+    private function createAdjustment(Family $family, int $year, int $month, float $diff, $account, ?int $performer = null): void
     {
         $kind = $diff > 0 ? 'income' : 'expense';
         $category = $family->categories()->firstOrCreate(['type' => $kind, 'name' => 'Chênh lệch'], ['icon' => 'tune']);
@@ -194,7 +199,7 @@ class RemainingController extends Controller
             'confirmed_at' => now(),
             'paid_at' => $kind === 'expense' ? now() : null,
             'paid_deduct_account' => $kind === 'expense' && $account !== null,
-            'performed_by' => auth()->id(),
+            'performed_by' => $performer ?? auth()->id(),
             'note' => 'Tạo khi nhập tay Còn lại thực tế',
         ]);
         if ($account) {

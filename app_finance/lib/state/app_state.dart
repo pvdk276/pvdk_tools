@@ -304,6 +304,12 @@ class AppState extends ChangeNotifier {
   /// Thành viên (không phải chủ hộ/quản trị): không có màn Kế hoạch; ngoài Giao dịch và ví/thẻ của mình thì chỉ xem.
   bool get isMember => family?['role'] == 'member';
 
+  /// Chủ hộ: sửa được cả Còn lại thực tế của từng thành viên.
+  bool get isOwner => family?['role'] == 'owner';
+
+  /// Sửa được Còn lại thực tế: [memberId] null = số chung (không phải thành viên); có = chính mình hoặc chủ hộ.
+  bool canEditRemaining(int? memberId) => memberId == null ? !isMember : (memberId == myId || isOwner);
+
   /// Id người dùng hiện tại (server trả kèm thông tin gia đình).
   int? get myId => family?['me'] as int?;
 
