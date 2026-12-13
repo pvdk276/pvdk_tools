@@ -38,6 +38,7 @@ class AppSettings extends ChangeNotifier {
       codes: ['no_cars', 'no_trucks', 'no_motorcycles', 'no_motor_vehicles'],
     ),
     (id: 'dimensions', label: 'Hạn chế tải trọng, chiều cao, chiều rộng', codes: ['max_weight', 'max_height', 'max_width']),
+    (id: 'lanes', label: 'Biển chia làn (hướng đi, loại xe, tốc độ từng làn)', codes: ['lanes']),
     (id: 'toll', label: 'Đường thu phí', codes: ['toll']),
   ];
 

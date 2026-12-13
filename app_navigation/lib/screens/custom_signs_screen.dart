@@ -839,58 +839,62 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
               Positioned.fill(
                 child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: _closePopup),
               ),
-            // Thanh trên: nút quay lại + đường đang đi, dưới là hàng icon nhóm địa điểm.
+            // Thanh trên: nút quay lại + đường đang đi (biển của đường ở dòng dưới tên đường), dưới là hàng icon nhóm
+            // địa điểm rồi popup địa điểm gần nhất — xếp dọc nên thanh đường cao bao nhiêu cũng không bị che.
             Positioned(
               top: pad.top + 8,
-              left: 12,
-              right: 12,
-              child: Row(
-                children: [
-                  GlassIconButton(
-                    icon: Icons.arrow_back_rounded,
-                    size: 44,
-                    tooltip: 'Quay lại',
-                    onPressed: () => Navigator.maybePop(context),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(child: _RoadPill(status: _status)),
-                ],
-              ),
-            ),
-            Positioned(
-              top: pad.top + 60,
               left: 0,
               right: 0,
-              child: PlaceCategoryIcons(controller: _places, open: _popup?.code, onTap: _togglePopup),
-            ),
-            Positioned(
-              top: pad.top + 112,
-              left: 12,
-              right: 12,
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, a) => FadeTransition(
-                  opacity: a,
-                  child: ScaleTransition(scale: Tween(begin: .96, end: 1.0).animate(a), alignment: Alignment.topCenter, child: child),
-                ),
-                child: _popup == null
-                    ? const SizedBox.shrink()
-                    : Listener(
-                        key: ValueKey(_popup!.code),
-                        // Đang xem / chạm popup: tính lại thời gian tự đóng.
-                        onPointerDown: (_) => _armAutoClose(),
-                        child: PlaceNearestPopup(
-                          controller: _places,
-                          category: _popup!,
-                          origin: _popupAt!,
-                          onPick: _pick,
-                          onClose: _closePopup,
-                          pinned: _pinned,
-                          onPin: _setPinned,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        GlassIconButton(
+                          icon: Icons.arrow_back_rounded,
+                          size: 44,
+                          tooltip: 'Quay lại',
+                          onPressed: () => Navigator.maybePop(context),
                         ),
+                        const SizedBox(width: 8),
+                        Expanded(child: _RoadPill(status: _status)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  PlaceCategoryIcons(controller: _places, open: _popup?.code, onTap: _togglePopup),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, a) => FadeTransition(
+                        opacity: a,
+                        child: ScaleTransition(scale: Tween(begin: .96, end: 1.0).animate(a), alignment: Alignment.topCenter, child: child),
                       ),
+                      child: _popup == null
+                          ? const SizedBox.shrink()
+                          : Listener(
+                              key: ValueKey(_popup!.code),
+                              // Đang xem / chạm popup: tính lại thời gian tự đóng.
+                              onPointerDown: (_) => _armAutoClose(),
+                              child: PlaceNearestPopup(
+                                controller: _places,
+                                category: _popup!,
+                                origin: _popupAt!,
+                                onPick: _pick,
+                                onClose: _closePopup,
+                                pinned: _pinned,
+                                onPin: _setPinned,
+                              ),
+                            ),
+                    ),
+                  ),
+                ],
               ),
             ),
             // Nút vị trí bên phải, thẻ địa điểm, thanh biển đặt nhanh ở đáy.
@@ -961,50 +965,98 @@ class _RoadPill extends StatelessWidget {
         onTap: () => RoadInfoBar.explain(context),
         child: Glass(
           borderRadius: BorderRadius.circular(22),
-          padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
-          child: SizedBox(
-            height: 32,
-            child: Row(
-              children: [
-                if (status.value?.loading ?? false) ...[
-                  const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-                  const SizedBox(width: 10),
-                ],
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 180),
-                        layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, ?cur]),
-                        child: Text(
-                          street,
-                          key: ValueKey(street),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, height: 1.15),
-                        ),
-                      ),
-                      if (sub.isNotEmpty)
-                        Text(
-                          sub,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF6C6C70), height: 1.2),
-                        ),
+          padding: EdgeInsets.fromLTRB(14, 6, 10, signs.isEmpty ? 6 : 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                height: 32,
+                child: Row(
+                  children: [
+                    // Tốc độ hiện tại: đỏ khi vượt tốc độ tối đa (như thanh thông tin đường).
+                    _SpeedNow(speed: t.speedKmh, exceeding: t.exceeding),
+                    Container(width: 1, height: 22, margin: const EdgeInsets.symmetric(horizontal: 10), color: const Color(0x223C3C43)),
+                    if (status.value?.loading ?? false) ...[
+                      const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                      const SizedBox(width: 10),
                     ],
-                  ),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 180),
+                            layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, ?cur]),
+                            child: Text(
+                              street,
+                              key: ValueKey(street),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, height: 1.15),
+                            ),
+                          ),
+                          if (sub.isNotEmpty)
+                            Text(
+                              sub,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11.5, color: Color(0xFF6C6C70), height: 1.2),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                // Biển của đường đang đi (tối đa 4, đủ biển ở màn giải thích).
-                for (final s in signs.take(4)) Padding(padding: const EdgeInsets.only(left: 4), child: s),
+              ),
+              // Mọi biển của đường đang đi, dưới tên đường (nhiều thì xuống dòng).
+              if (signs.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 180),
+                  alignment: Alignment.topLeft,
+                  child: Wrap(spacing: 6, runSpacing: 6, children: signs),
+                ),
               ],
-            ),
+            ],
           ),
         ),
       );
     },
   );
+}
+
+/// Số km/h hiện tại gọn trong thanh đường của bản đồ.
+class _SpeedNow extends StatelessWidget {
+  const _SpeedNow({required this.speed, required this.exceeding});
+
+  final double? speed;
+  final bool exceeding;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = exceeding ? const Color(0xFFFF3B30) : const Color(0xFF1C1C1E);
+    return SizedBox(
+      width: 36,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            speed == null ? '–' : speed!.round().toString(),
+            style: TextStyle(
+              fontSize: 18,
+              height: 1.05,
+              fontWeight: FontWeight.w800,
+              color: color,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          Text('km/h', style: TextStyle(fontSize: 9.5, height: 1.1, color: exceeding ? color : const Color(0xFF6C6C70))),
+        ],
+      ),
+    );
+  }
 }
 
 /// Chấm vị trí hiện tại: quầng mờ + chấm xanh, có mũi tên hướng đi khi xe chạy.

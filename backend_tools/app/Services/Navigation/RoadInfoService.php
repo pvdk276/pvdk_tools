@@ -470,11 +470,112 @@ class RoadInfoService
             }
         }
 
+        if ($lanes = self::lanes($tags, $forward)) {
+            $out[] = $lanes;
+        }
+
         if (($tags['toll'] ?? null) === 'yes') {
             $out[] = ['code' => 'toll', 'value' => null, 'label' => 'Đường thu phí'];
         }
 
         return $out;
+    }
+
+    private const LANE_TURNS = [
+        'left' => 'L', 'sharp_left' => 'L', 'slight_left' => 'SL', 'through' => 'S',
+        'slight_right' => 'SR', 'right' => 'R', 'sharp_right' => 'R', 'reverse' => 'U',
+    ];
+
+    private const LANE_TURN_LABELS = ['L' => 'rẽ trái', 'SL' => 'chếch trái', 'S' => 'đi thẳng', 'SR' => 'chếch phải', 'R' => 'rẽ phải', 'U' => 'quay đầu'];
+
+    /** Thẻ OSM → chữ loại xe trong value (c ô tô, m xe máy, t xe tải, b xe buýt). */
+    private const LANE_VEHICLES = ['motorcar' => 'c', 'motorcycle' => 'm', 'hgv' => 't', 'bus' => 'b', 'psv' => 'b'];
+
+    private const LANE_VEHICLE_LABELS = ['c' => 'ô tô', 'm' => 'xe máy', 't' => 'xe tải', 'b' => 'xe buýt'];
+
+    /**
+     * Biển chia làn (R.411 hướng đi từng làn, R.412 / R.415 làn theo loại xe, P.127 tốc độ từng làn) từ các thẻ
+     * turn:lanes, maxspeed:lanes, <xe>:lanes=designated theo chiều xe. Chỉ trả khi có thông tin riêng từng làn thật
+     * (không phải mọi làn đều chỉ đi thẳng / cùng tốc độ).
+     *
+     * value: các làn từ trái sang phải cách nhau "|", mỗi làn "<hướng,...>[@km/h][:<loại xe>]", vd "L|S@80|S,R@60:m".
+     *
+     * @return array{code:string,value:string,label:string}|null
+     */
+    private static function lanes(array $tags, bool $forward): ?array
+    {
+        $dir = $forward ? 'forward' : 'backward';
+        $oneway = self::oneway($tags);
+        // Đường hai chiều: thẻ không có :forward / :backward không rõ thuộc chiều nào → bỏ qua.
+        $list = function (string $key) use ($tags, $dir, $oneway): ?array {
+            $v = $tags["$key:$dir"] ?? ($oneway ? $tags[$key] ?? null : null);
+
+            return $v === null ? null : array_map('trim', explode('|', $v));
+        };
+
+        $turns = $list('turn:lanes');
+        $speeds = $list('maxspeed:lanes');
+        $vehicles = [];
+        foreach (self::LANE_VEHICLES as $key => $letter) {
+            if ($v = $list("$key:lanes")) {
+                $vehicles[] = [$letter, $v];
+            }
+        }
+        $n = count($turns ?? $speeds ?? $vehicles[0][1] ?? []);
+        if ($n < 2 || $n > 8) {
+            return null;
+        }
+        // Số làn giữa các thẻ lệch nhau = dữ liệu sai: bỏ thẻ lệch, không đoán.
+        if ($speeds !== null && count($speeds) !== $n) {
+            $speeds = null;
+        }
+        $vehicles = array_filter($vehicles, fn ($x) => count($x[1]) === $n);
+
+        $lanes = [];
+        $meaningful = false;
+        $speedSet = [];
+        for ($i = 0; $i < $n; $i++) {
+            $t = [];
+            foreach (explode(';', $turns[$i] ?? '') as $raw) {
+                if ($code = self::LANE_TURNS[trim($raw)] ?? null) {
+                    $t[$code] = true;
+                }
+            }
+            $t = array_keys($t);
+            $speed = self::speed($speeds[$i] ?? null);
+            $veh = [];
+            foreach ($vehicles as [$letter, $values]) {
+                if ($values[$i] === 'designated') {
+                    $veh[$letter] = true;
+                }
+            }
+            $veh = array_keys($veh);
+            $meaningful = $meaningful || $veh || array_diff($t, ['S']);
+            $speedSet[$speed ?? 'none'] = true;
+            $lanes[] = [$t, $speed, $veh];
+        }
+        // Tốc độ khác nhau giữa các làn cũng là thông tin riêng từng làn.
+        if (! $meaningful && ! (count($speedSet) > 1)) {
+            return null;
+        }
+
+        $value = implode('|', array_map(
+            fn ($l) => implode(',', $l[0]).($l[1] ? "@{$l[1]}" : '').($l[2] ? ':'.implode('', $l[2]) : ''),
+            $lanes,
+        ));
+        $texts = array_map(function ($l) {
+            $s = implode(', ', array_map(fn ($c) => self::LANE_TURN_LABELS[$c], $l[0]));
+            if ($l[2]) {
+                $s = trim("$s (".implode(', ', array_map(fn ($c) => self::LANE_VEHICLE_LABELS[$c], $l[2])).')');
+            }
+            if ($l[1]) {
+                $s = trim("$s {$l[1]} km/h");
+            }
+
+            return $s !== '' ? $s : '–';
+        }, $lanes);
+
+        return ['code' => 'lanes', 'value' => $value, 'label' => "Chia làn $n làn: ".implode(' | ', $texts)];
     }
 
     /** "no @ (06:00-21:00)" → "06:00–21:00"; điều kiện khác (trọng lượng, ngày) → "có điều kiện". */

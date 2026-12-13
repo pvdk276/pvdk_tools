@@ -31,6 +31,8 @@ Khi Google Maps đang dẫn đường, màn hình xe là của Google Maps — m
 
 Tốc độ tối đa / tối thiểu, cấm dừng đỗ / cấm đỗ / được đỗ, và nếu OpenStreetMap có: cấm vượt, cấm ô tô / xe tải (kể cả theo khung giờ) / mô tô / xe cơ giới, hạn chế tải trọng / chiều cao / chiều rộng, đường một chiều, đường thu phí, camera tốc độ phía trước (≤ 600 m, theo hướng đi).
 
+**Biển chia làn** (R.411 / R.412 / R.415, tốc độ từng làn P.127): hướng đi, loại xe dành riêng và tốc độ tối đa của từng làn, từ thẻ OSM `turn:lanes`, `maxspeed:lanes`, `<xe>:lanes=designated` (theo chiều xe; đường hai chiều cần hậu tố `:forward` / `:backward`). Chỉ hiện khi các làn thật sự khác nhau (không hiện nếu mọi làn chỉ đi thẳng, cùng tốc độ).
+
 ### Sửa biển báo (Cài đặt → Sửa biển báo)
 
 Thêm biển còn thiếu, sửa biển sai (vd tốc độ 50 → 60) hoặc **ẩn** biển OSM sai / đã dỡ. Mỗi biển áp cho *đoạn quanh một điểm* (bán kính 100 m – 2 km, một chiều hoặc hai chiều) hoặc *cả tuyến đường* cùng tên (trong 20 km). Vị trí lấy từ xe hoặc chọn trên bản đồ. Biển của người dùng thắng dữ liệu OSM, dùng được khi mất mạng, áp cả trên Android Auto (`CustomSignsStore.kt`) và đồng bộ theo tài khoản (bảng `navigation_signs`).

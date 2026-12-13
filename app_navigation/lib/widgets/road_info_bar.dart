@@ -104,7 +104,8 @@ class RoadInfoBar extends StatelessWidget {
           final gap = compact ? 6.0 : 8.0;
 
           // Phần cố định: lề + ô tốc độ + các biển. Tên đường còn < 110dp thì đưa biển xuống dòng dưới.
-          final fixed = hPad + 12 + (compact ? 42 : 52) + 12 + signs.length * (signSize + gap) + 44;
+          final fixed =
+              hPad + 12 + (compact ? 42 : 52) + 12 + signs.fold(0.0, (a, w) => a + (w is TrafficSign ? w.width : signSize) + gap) + 44;
           final stacked = signs.isNotEmpty && width - fixed < 110;
 
           return Padding(
@@ -336,6 +337,7 @@ const _otherSigns = [
   ('max_height', '4,5 m', 'Hạn chế chiều cao (P.117)'),
   ('max_width', '2,5 m', 'Hạn chế chiều rộng (P.118)'),
   ('one_way', null, 'Đường một chiều (I.407a)'),
+  ('lanes', null, 'Biển chia làn: hướng đi, loại xe, tốc độ từng làn (R.411, R.412, R.415)'),
   ('toll', null, 'Đường thu phí'),
   ('speed_camera', null, 'Camera tốc độ phía trước (trong 600 m)'),
 ];

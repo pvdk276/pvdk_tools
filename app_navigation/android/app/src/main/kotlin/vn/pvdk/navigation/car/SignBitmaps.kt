@@ -118,9 +118,121 @@ object SignBitmaps {
                     c.drawPath(path, p)
                 }
             }
+            "lanes" -> drawLanes(c, s, value ?: "L|S|S,R")
             else -> return null
         }
         return bmp
+    }
+
+    private data class Lane(val turns: List<String>, val speed: Int?, val vehicles: String)
+
+    /** value cùng định dạng RoadInfoService::lanes: "L|S@80|S,R@60:m" (trái → phải). */
+    private fun parseLanes(v: String): List<Lane> {
+        val re = Regex("^([A-Z,]*)(?:@(\\d+))?(?::([a-z]+))?$")
+        return v.split('|').mapNotNull { lane ->
+            val m = re.matchEntire(lane.trim()) ?: return@mapNotNull null
+            Lane(m.groupValues[1].split(',').filter { it.isNotEmpty() }, m.groupValues[2].toIntOrNull(), m.groupValues[3])
+        }
+    }
+
+    /** Biển chia làn trong khung vuông: nền xanh, vạch đứt giữa các làn, tốc độ / mũi tên / loại xe từng làn. */
+    private fun drawLanes(c: Canvas, s: Float, value: String) {
+        val lanes = parseLanes(value)
+        if (lanes.isEmpty()) return
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = BLUE
+        c.drawRoundRect(RectF(0f, 0f, s, s), s * .12f, s * .12f, p)
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = s * .03f; color = Color.WHITE }
+        c.drawRoundRect(RectF(s * .045f, s * .045f, s * .955f, s * .955f), s * .09f, s * .09f, stroke)
+        val pad = s * .06f
+        val laneW = (s - pad * 2) / lanes.size
+        val hasSpeed = lanes.any { it.speed != null }
+        val hasVehicle = lanes.any { it.vehicles.isNotEmpty() }
+        val top = if (hasSpeed) s * .38f else s * .12f
+        val bottom = if (hasVehicle) s * .7f else s * .9f
+        val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = s * .02f }
+        for (i in 1 until lanes.size) {
+            val x = pad + laneW * i
+            var y = s * .12f
+            while (y < s * .88f) { c.drawLine(x, y, x, y + s * .06f, dash); y += s * .12f }
+        }
+        fun text(t: String, x: Float, y: Float, size: Float, color: Int) {
+            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color; textSize = size; textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val fm = tp.fontMetrics
+            c.drawText(t, x, y - (fm.ascent + fm.descent) / 2, tp)
+        }
+        lanes.forEachIndexed { i, l ->
+            val cx = pad + laneW * (i + .5f)
+            l.speed?.let { v ->
+                val r = minOf(laneW * .38f, s * .15f)
+                p.color = RED; c.drawCircle(cx, s * .2f, r, p)
+                p.color = Color.WHITE; c.drawCircle(cx, s * .2f, r * .78f, p)
+                text("$v", cx, s * .2f, r * (if ("$v".length >= 3) .8f else 1f), Color.BLACK)
+            }
+            val half = minOf(laneW * .42f, (bottom - top) / 2)
+            for (t in l.turns) drawLaneArrow(c, cx, (top + bottom) / 2, half, t)
+            if (l.vehicles.isNotEmpty()) {
+                val icons = l.vehicles.map { when (it) { 'm' -> "🏍"; 't' -> "🚚"; 'b' -> "🚌"; else -> "🚗" } }
+                val w = minOf(laneW * .8f / icons.size, s * .2f)
+                icons.forEachIndexed { j, e -> text(e, cx + (j - (icons.size - 1) / 2f) * w, s * .81f, w * .9f, Color.WHITE) }
+            }
+        }
+    }
+
+    /** Mũi tên mặt đường trắng trong ô cao 2·[half] quanh (cx, cy): thân từ dưới lên rồi bẻ theo hướng [turn]. */
+    private fun drawLaneArrow(c: Canvas, cx: Float, cy: Float, half: Float, turn: String) {
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = half * .28f; color = Color.WHITE
+            strokeCap = Paint.Cap.BUTT; strokeJoin = Paint.Join.ROUND
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        val bottom = cy + half
+        val head = half * .42f
+        fun headAt(x: Float, y: Float, angleDeg: Double) {
+            val a = Math.toRadians(angleDeg)
+            val dx = Math.sin(a).toFloat(); val dy = -Math.cos(a).toFloat()
+            val bx = x - dx * head; val by = y - dy * head
+            c.drawPath(Path().apply {
+                moveTo(x, y); lineTo(bx - dy * head * .7f, by + dx * head * .7f); lineTo(bx + dy * head * .7f, by - dx * head * .7f); close()
+            }, fill)
+        }
+        when (turn) {
+            "L", "R" -> {
+                val sg = if (turn == "L") -1f else 1f
+                val bendY = cy - half * .15f
+                c.drawPath(Path().apply {
+                    moveTo(cx, bottom); lineTo(cx, bendY + half * .2f)
+                    quadTo(cx, bendY, cx + sg * half * .25f, bendY); lineTo(cx + sg * (half - head), bendY)
+                }, stroke)
+                headAt(cx + sg * half, bendY, if (turn == "L") -90.0 else 90.0)
+            }
+            "SL", "SR" -> {
+                val sg = if (turn == "SL") -1f else 1f
+                val tipX = cx + sg * half * .6f; val tipY = cy - half
+                c.drawPath(Path().apply {
+                    moveTo(cx, bottom); lineTo(cx, cy)
+                    lineTo(tipX - sg * head * .5f, tipY + head * .85f)
+                }, stroke)
+                headAt(tipX, tipY, sg * 30.0)
+            }
+            "U" -> {
+                val left = cx - half * .55f
+                val top = cy - half * .45f
+                c.drawPath(Path().apply {
+                    moveTo(cx, bottom); lineTo(cx, top)
+                    arcTo(RectF(left, top - half * .3f, cx, top + half * .3f), 0f, -180f, false)
+                    lineTo(left, cy + half * .2f)
+                }, stroke)
+                headAt(left, cy + half * .2f + head, 180.0)
+            }
+            else -> {
+                c.drawLine(cx, bottom, cx, cy - half + head, stroke)
+                headAt(cx, cy - half, 0.0)
+            }
+        }
     }
 
     /** P.123a / P.123b cấm rẽ trái / phải: mũi tên rẽ đen + gạch chéo đỏ (trên trái → dưới phải). */

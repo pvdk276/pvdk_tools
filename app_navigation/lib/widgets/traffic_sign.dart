@@ -38,11 +38,16 @@ class TrafficSign extends StatelessWidget {
       'max_width' => _Kind.maxWidth,
       'toll' => _Kind.toll,
       'speed_camera' => _Kind.speedCamera,
+      'lanes' => _Kind.lanes,
       _ => null,
     };
     if (kind == null) return null;
+    if (kind == _Kind.lanes) return TrafficSign._(kind, text: s.value ?? _sampleLanes, label: s.label, size: size);
     return TrafficSign._(kind, text: compact.isEmpty ? null : compact, label: s.label, size: size);
   }
+
+  /// Mẫu biển chia làn khi không có dữ liệu làn (chú giải, Cài đặt).
+  static const _sampleLanes = 'L|S|S,R';
 
   final _Kind _kind;
   final String? text;
@@ -51,11 +56,14 @@ class TrafficSign extends StatelessWidget {
 
   static const defaultSize = 46.0;
 
+  /// Chiều rộng thật: biển chia làn rộng theo số làn, biển khác vuông.
+  double get width => _kind == _Kind.lanes ? size * math.max(1.0, .12 + _LaneSpec.parse(text!).length * .5) : size;
+
   @override
   Widget build(BuildContext context) => Semantics(
     label: label,
     // Không dùng Tooltip: thanh thông tin đường nằm ngoài Navigator nên không có Overlay.
-    child: CustomPaint(size: Size.square(size), painter: _SignPainter(_kind, text)),
+    child: CustomPaint(size: Size(width, size), painter: _SignPainter(_kind, text)),
   );
 }
 
@@ -99,6 +107,30 @@ enum _Kind {
   maxWidth,
   toll,
   speedCamera,
+  lanes,
+}
+
+/// Một làn của biển chia làn: hướng (L, SL, S, SR, R, U), tốc độ tối đa, loại xe dành riêng (c, m, t, b).
+/// Cùng định dạng value với RoadInfoService::lanes: "L|S@80|S,R@60:m".
+class _LaneSpec {
+  const _LaneSpec(this.turns, this.speed, this.vehicles);
+
+  final List<String> turns;
+  final int? speed;
+  final String vehicles;
+
+  static List<_LaneSpec> parse(String v) => [
+    for (final lane in v.split('|'))
+      if (RegExp(r'^([A-Z,]*)(?:@(\d+))?(?::([a-z]+))?$').firstMatch(lane.trim()) case final m?)
+        _LaneSpec(
+          [
+            for (final t in (m[1] ?? '').split(','))
+              if (t.isNotEmpty) t,
+          ],
+          int.tryParse(m[2] ?? ''),
+          m[3] ?? '',
+        ),
+  ];
 }
 
 class _SignPainter extends CustomPainter {
@@ -156,6 +188,10 @@ class _SignPainter extends CustomPainter {
           ..close();
         canvas.drawPath(inner, fill..color = _yellow);
         _icon(canvas, Offset(c.dx, h * .62), Icons.photo_camera_rounded, size.width * .34, Colors.black);
+        return;
+
+      case _Kind.lanes:
+        _lanes(canvas, size);
         return;
 
       default:
@@ -244,6 +280,76 @@ class _SignPainter extends CustomPainter {
         }
       default:
         break;
+    }
+  }
+
+  /// Biển chia làn: nền xanh, vạch trắng đứt giữa các làn; mỗi làn có biển tốc độ (nếu có), mũi tên hướng đi
+  /// (nhiều hướng thì chồng lên nhau như mũi tên trên mặt đường) và loại xe dành riêng.
+  void _lanes(Canvas canvas, Size size) {
+    final lanes = _LaneSpec.parse(text ?? '');
+    if (lanes.isEmpty) return;
+    final h = size.height;
+    final rect = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(h * .12));
+    canvas.drawRRect(rect, Paint()..color = _blue);
+    canvas.drawRRect(
+      rect.deflate(h * .045),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = h * .03
+        ..color = Colors.white,
+    );
+    final pad = h * .06;
+    final laneW = (size.width - pad * 2) / lanes.length;
+    final hasSpeed = lanes.any((l) => l.speed != null);
+    final hasVehicle = lanes.any((l) => l.vehicles.isNotEmpty);
+    final top = hasSpeed ? h * .38 : h * .1;
+    final bottom = hasVehicle ? h * .7 : h * .92;
+    final arrowSize = math.min(laneW * 1.05, bottom - top);
+    final dash = Paint()
+      ..color = Colors.white
+      ..strokeWidth = h * .025;
+    for (var i = 1; i < lanes.length; i++) {
+      final x = pad + laneW * i;
+      for (var y = h * .12; y < h * .88; y += h * .12) {
+        canvas.drawLine(Offset(x, y), Offset(x, y + h * .06), dash);
+      }
+    }
+    for (final (i, l) in lanes.indexed) {
+      final cx = pad + laneW * (i + 0.5);
+      if (l.speed case final v?) {
+        final r = math.min(laneW * .36, h * .15);
+        final c = Offset(cx, h * .2);
+        canvas.drawCircle(c, r, Paint()..color = _red);
+        canvas.drawCircle(c, r * .78, Paint()..color = Colors.white);
+        _text(canvas, c, '$v', r * ('$v'.length >= 3 ? .8 : 1.0), Colors.black);
+      }
+      final mid = Offset(cx, (top + bottom) / 2);
+      for (final t in l.turns) {
+        final icon = switch (t) {
+          'L' => Icons.turn_left_rounded,
+          'SL' => Icons.turn_slight_left_rounded,
+          'SR' => Icons.turn_slight_right_rounded,
+          'R' => Icons.turn_right_rounded,
+          'U' => Icons.u_turn_left_rounded,
+          _ => Icons.straight_rounded,
+        };
+        _icon(canvas, mid, icon, arrowSize, Colors.white);
+      }
+      if (l.vehicles.isNotEmpty) {
+        final icons = [
+          for (final v in l.vehicles.split(''))
+            switch (v) {
+              'm' => Icons.two_wheeler_rounded,
+              't' => Icons.local_shipping_rounded,
+              'b' => Icons.directions_bus_filled_rounded,
+              _ => Icons.directions_car_filled_rounded,
+            },
+        ];
+        final s = math.min(laneW * .8 / icons.length, h * .2);
+        for (final (j, icon) in icons.indexed) {
+          _icon(canvas, Offset(cx + (j - (icons.length - 1) / 2) * s, h * .81), icon, s, Colors.white);
+        }
+      }
     }
   }
 
