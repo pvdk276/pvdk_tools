@@ -20,9 +20,21 @@ class ExpenseGroup extends FinanceModel
         'period' => 'date:Y-m-d',
         'paid_at' => 'datetime',
         'details' => 'array',
+        'assignee_id' => 'integer',
     ];
 
     public function transactions(): HasMany { return $this->hasMany(Transaction::class); }
+
+    /** Phần KH chưa thanh toán (dự báo Còn lại): đã tích → 0; chưa: KH − đã chi, không ít hơn số đã ghi nhận chưa thanh toán. */
+    public function plannedLeft(): float
+    {
+        if ($this->paid_at !== null) {
+            return 0.0;
+        }
+
+        return max((float) $this->planned_amount - (float) $this->transactions()->spent()->sum('amount'),
+            (float) $this->transactions()->unpaidExpense()->sum('amount'), 0);
+    }
 
     /** Khoản chi có chi tiết áp dụng cho tháng tài chính (năm, tháng). */
     public function scopeInPeriod(Builder $q, int $year, int $month): Builder

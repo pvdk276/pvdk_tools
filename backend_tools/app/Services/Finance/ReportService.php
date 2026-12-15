@@ -154,11 +154,16 @@ class ReportService
                     ->orWhere(fn ($q) => $q->whereNull('assignee_id')
                         ->whereIn('asset_id', $this->memberAssetIds($family, $memberId)))))
                 ->whereDate('period', RecurringExpense::periodKey($year, $month))->get(['amount']);
-            if ($fixed->isEmpty() && $items->isEmpty()) {
+            // Khoản chi có chi tiết giao cho thành viên: tính vào chi phát sinh.
+            $groups = $kind === 'expense'
+                ? $family->expenseGroups()->inPeriod($year, $month)->where('assignee_id', $memberId)->get(['planned_amount'])
+                : collect();
+            if ($fixed->isEmpty() && $items->isEmpty() && $groups->isEmpty()) {
                 return null;
             }
 
-            return ['fixed' => round((float) $fixed->sum('amount'), 2), 'extra' => round((float) $items->sum('amount'), 2)];
+            return ['fixed' => round((float) $fixed->sum('amount'), 2),
+                'extra' => round((float) $items->sum('amount') + (float) $groups->sum('planned_amount'), 2)];
         };
         $tile = function (string $kind, float $actual) use ($plan, $fixedActual) {
             $p = $plan($kind);
@@ -956,8 +961,13 @@ class ReportService
         foreach (['income', 'expense', 'saving'] as $kind) {
             $fixed = $fixedOf($kind);
             $items = $itemsOf($kind);
-            $has = $has || $fixed->isNotEmpty() || $items->isNotEmpty();
-            $totals[$kind] = round((float) $fixed->sum('amount') + (float) $items->sum('amount'), 2);
+            // Khoản chi có chi tiết giao cho thành viên (không trả bằng thẻ).
+            $groups = $kind === 'expense'
+                ? $family->expenseGroups()->inPeriod($year, $month)->where('assignee_id', $memberId)->get(['planned_amount'])
+                : collect();
+            $has = $has || $fixed->isNotEmpty() || $items->isNotEmpty() || $groups->isNotEmpty();
+            $totals[$kind] = round((float) $fixed->sum('amount') + (float) $items->sum('amount')
+                + (float) $groups->sum('planned_amount'), 2);
             if ($kind === 'expense') {
                 $totals['expense_by_card'] = round((float) $fixed->where('payment_method', 'credit_card')->sum('amount'), 2);
             }
@@ -1063,6 +1073,11 @@ class ReportService
                 ->whereDate('period', RecurringExpense::periodKey($y, $m))->get());
             foreach ($planItems as $pi) {
                 $sum += $pi['paid'] ? 0 : max((float) $pi['amount'] - (float) $pi['actual_amount'], (float) $pi['pending_amount'], 0);
+            }
+            if ($kind === 'expense') {
+                foreach ($family->expenseGroups()->inPeriod($y, $m)->where('assignee_id', $memberId)->get() as $g) {
+                    $sum += $g->plannedLeft();
+                }
             }
 
             return $sum;

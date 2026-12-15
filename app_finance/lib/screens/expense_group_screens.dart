@@ -346,6 +346,9 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
   // Chi tiết ghi chú: không ảnh hưởng số tiền kế hoạch / thực tế.
   final details = DetailLines(existing?['details']);
   var closed = existing?['status'] == 'closed';
+  // Giao cho thành viên (chủ hộ / quản trị). Mới thêm khi đang lọc theo một thành viên → mặc định người đó.
+  final canAssign = !s.isMember;
+  int? assigneeId = existing != null ? existing['assignee_id'] : s.memberFilter;
   final key = GlobalKey<FormState>();
   final ok = await showDialog<bool>(
     context: context,
@@ -380,6 +383,7 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
                   ],
                   onChanged: (v) => set(() => period = v),
                 ),
+                if (canAssign) AssigneeField(value: assigneeId, onChanged: (v) => set(() => assigneeId = v)),
                 MoneyField(
                   controller: planned,
                   label: period != null ? 'Kế hoạch' : 'Dự kiến (không bắt buộc)',
@@ -436,6 +440,7 @@ Future<dynamic> showGroupForm(BuildContext context, {dynamic existing}) async {
     'details': details.body,
     'year': period?.year,
     'month': period?.month,
+    if (canAssign) 'assignee_id': assigneeId,
     if (existing != null) 'status': closed ? 'closed' : 'open',
   };
   return runAction(

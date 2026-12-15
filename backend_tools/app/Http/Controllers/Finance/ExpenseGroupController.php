@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Finance\ExpenseGroup;
 use App\Models\Finance\Family;
 use App\Models\Finance\RecurringExpense;
+use App\Services\Finance\RecurringExpenseService;
 use Illuminate\Http\Request;
 
 /** Khoản chi có chi tiết (vd: "Đi về Tết" gồm vé xe, quà, ăn uống...). */
@@ -15,7 +16,9 @@ class ExpenseGroupController extends Controller
     public function index(Request $request, Family $family)
     {
         return $family->expenseGroups()
-            ->when(EnsureFamilyMember::ownOnly($request), fn ($q) => $q->where('user_id', $request->user()->id))
+            // Chỉ xem của mình: khoản do mình tạo hoặc được giao cho mình.
+            ->when(EnsureFamilyMember::ownOnly($request), fn ($q) => $q->where(fn ($q) => $q
+                ->where('user_id', $request->user()->id)->orWhere('assignee_id', $request->user()->id)))
             ->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))
             // Theo tháng tài chính áp dụng (tab Kế hoạch → Chi).
             ->when($request->query('year') && $request->query('month'),
@@ -26,7 +29,7 @@ class ExpenseGroupController extends Controller
 
     public function store(Request $request, Family $family)
     {
-        $group = $family->expenseGroups()->create($this->values($request->validate($this->rules())));
+        $group = $family->expenseGroups()->create($this->values($family, $request->validate($this->rules())));
 
         return response()->json($group->summary(), 201);
     }
@@ -50,7 +53,7 @@ class ExpenseGroupController extends Controller
         $rules = collect($this->rules())->map(fn ($r) => preg_replace('/^required\|/', 'sometimes|', $r))->all();
         $rules['status'] = 'sometimes|in:open,closed';
         $rules['paid'] = 'sometimes|boolean';
-        $expenseGroup->update($this->values($request->validate($rules), $expenseGroup));
+        $expenseGroup->update($this->values($family, $request->validate($rules), $expenseGroup));
 
         return $expenseGroup->summary();
     }
@@ -71,6 +74,7 @@ class ExpenseGroupController extends Controller
             'planned_amount' => 'nullable|numeric|min:0',
             'start_date' => 'nullable|date',
             'note' => 'nullable|string|max:1000',
+            'assignee_id' => 'nullable|integer', // thành viên phụ trách; null = chung
             // Chi tiết ghi chú {name, amount}: không ảnh hưởng số tiền.
             'details' => 'nullable|array|max:200',
             'details.*.name' => 'nullable|string|max:255',
@@ -81,9 +85,12 @@ class ExpenseGroupController extends Controller
         ];
     }
 
-    /** year/month → period; paid → paid_at. */
-    private function values(array $data, ?ExpenseGroup $group = null): array
+    /** year/month → period; paid → paid_at; kiểm tra thành viên phụ trách thuộc gia đình. */
+    private function values(Family $family, array $data, ?ExpenseGroup $group = null): array
     {
+        if (array_key_exists('assignee_id', $data)) {
+            $data['assignee_id'] = app(RecurringExpenseService::class)->assertAssignee($family, 'expense', $data['assignee_id']);
+        }
         if (array_key_exists('year', $data)) {
             $data['period'] = $data['year'] ? RecurringExpense::periodKey((int) $data['year'], (int) $data['month']) : null;
         }

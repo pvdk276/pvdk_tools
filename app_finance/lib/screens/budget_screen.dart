@@ -221,13 +221,13 @@ class _BudgetTab extends StatelessWidget {
         ];
       },
       builder: (context, data, reload) {
-        // Lọc theo thành viên: chỉ khoản cố định / phát sinh được giao cho người đó
-        // (bỏ kế hoạch theo danh mục và khoản chi có chi tiết — là kế hoạch chung).
+        // Lọc theo thành viên: chỉ khoản cố định / phát sinh / khoản chi có chi tiết được giao cho người đó
+        // (bỏ kế hoạch theo danh mục — là kế hoạch chung).
         final filter = context.select<AppState, int?>((s) => s.memberFilter);
         final scoped = filter != null;
         bool assigned(dynamic r) => !scoped || r['assignee_id'] == filter;
         final lines = scoped ? const [] : List.from(data[0]);
-        final groups = scoped ? const [] : List.from(data[2]);
+        final groups = List.from(data[2]).where(assigned).toList();
         final groupPlanned = groups.fold<double>(0, (a, g) => a + toNum(g['planned_amount']));
         final items = List.from(data[3]['items'] ?? []).where(assigned).toList();
         final itemsPlanned = items.fold<double>(0, (a, i) => a + toNum(i['amount']));
@@ -245,10 +245,12 @@ class _BudgetTab extends StatelessWidget {
           };
         }
         final planned = scoped
-            ? toNum(recurring['planned_total']) + itemsPlanned
+            ? toNum(recurring['planned_total']) + groupPlanned + itemsPlanned
             : lines.fold<double>(0, (a, l) => a + toNum(l['planned_amount'])) + groupPlanned + itemsPlanned;
         final actual = scoped
-            ? toNum(recurring['paid_total']) + itemsActual
+            ? toNum(recurring['paid_total']) +
+                  groups.fold<double>(0, (a, g) => a + toNum(g['actual_amount'])) +
+                  itemsActual
             : lines.fold<double>(0, (a, l) => a + toNum(l['actual_amount']));
         final extraPlanned = lines.fold<double>(0, (a, l) => a + toNum(l['extra_planned']));
         final extraActual = lines.fold<double>(0, (a, l) => a + toNum(l['extra_actual']));
@@ -271,7 +273,7 @@ class _BudgetTab extends StatelessWidget {
             ),
             // Phía trên: cố định hàng tháng. Phía dưới: phát sinh thêm theo danh mục.
             RecurringChecklist(recurring),
-            if (_expense && !scoped) _GroupSection(groups, planned: groupPlanned),
+            if (_expense) _GroupSection(groups, planned: groupPlanned),
             PlanSection(
               title: '${_expense ? 'Chi' : 'Thu'} phát sinh thêm',
               icon: Icons.category_rounded,
@@ -780,7 +782,11 @@ class _GroupSection extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(g['name'], style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                        NameWithAssignee(
+                          g['name'] ?? '',
+                          assigneeId: g['assignee_id'],
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                        ),
                         planMeta(context, [
                           ('${g['items_count']} chi tiết', null),
                           if (toNum(g['pending_amount']) > 0)
