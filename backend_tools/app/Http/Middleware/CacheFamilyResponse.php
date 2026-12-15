@@ -20,6 +20,9 @@ class CacheFamilyResponse
 {
     private const TTL_HOURS = 12;
 
+    /** Tăng khi đổi cấu trúc / cách tính của response → bỏ cache cũ ngay khi deploy. */
+    private const SCHEMA = 2;
+
     public function handle(Request $request, Closure $next)
     {
         if (! $request->isMethod('GET') || $request->boolean('refresh')) {
@@ -30,7 +33,7 @@ class CacheFamilyResponse
         $version = Cache::get(EnsureFamilyMember::versionKey($familyId), '0');
         $query = $request->query();
         ksort($query);
-        $key = 'finance:resp:'.$familyId.':'.$version.':'.$request->user()->id.':'.now()->toDateString().':'
+        $key = 'finance:resp:v'.self::SCHEMA.':'.$familyId.':'.$version.':'.$request->user()->id.':'.now()->toDateString().':'
             .md5($request->path().'?'.http_build_query($query));
 
         $hit = Cache::get($key);

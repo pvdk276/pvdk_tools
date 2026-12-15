@@ -39,9 +39,14 @@ class TrafficSign extends StatelessWidget {
       'toll' => _Kind.toll,
       'speed_camera' => _Kind.speedCamera,
       'lanes' => _Kind.lanes,
+      'reserved_lane' => _Kind.reservedLane,
+      'reserved_lane_end' => _Kind.reservedLaneEnd,
       _ => null,
     };
     if (kind == null) return null;
+    if (kind == _Kind.reservedLane || kind == _Kind.reservedLaneEnd) {
+      return TrafficSign._(kind, text: s.value ?? 'bus', label: s.label, size: size);
+    }
     if (kind == _Kind.lanes) return TrafficSign._(kind, text: s.value ?? _sampleLanes, label: s.label, size: size);
     return TrafficSign._(kind, text: compact.isEmpty ? null : compact, label: s.label, size: size);
   }
@@ -108,6 +113,8 @@ enum _Kind {
   toll,
   speedCamera,
   lanes,
+  reservedLane,
+  reservedLaneEnd,
 }
 
 /// Một làn của biển chia làn: hướng (L, SL, S, SR, R, U), tốc độ tối đa, loại xe dành riêng (c, m, t, b).
@@ -192,6 +199,62 @@ class _SignPainter extends CustomPainter {
 
       case _Kind.lanes:
         _lanes(canvas, size);
+        return;
+
+      // R.412a–h làn dành riêng / R.412i–p hết làn dành riêng: nền xanh, hình xe trắng (hết làn: gạch chéo đỏ),
+      // mũi tên chỉ xuống làn ở dưới.
+      case _Kind.reservedLane || _Kind.reservedLaneEnd:
+        final rect = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(size.width * .14));
+        canvas.drawRRect(rect, fill..color = _blue);
+        canvas.drawRRect(
+          rect.deflate(size.width * .05),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = size.width * .035
+            ..color = Colors.white,
+        );
+        final icons = switch (text) {
+          'coach' => [Icons.airport_shuttle_rounded],
+          'car' => [Icons.directions_car_filled_rounded],
+          'truck' => [Icons.local_shipping_rounded],
+          'motorcycle' => [Icons.two_wheeler_rounded],
+          'motorcar' => [Icons.time_to_leave_rounded],
+          'motorcycle_bicycle' => [Icons.two_wheeler_rounded, Icons.pedal_bike_rounded],
+          'bicycle' => [Icons.pedal_bike_rounded],
+          _ => [Icons.directions_bus_filled_rounded],
+        };
+        final iconSize = size.width * (icons.length > 1 ? .4 : .56);
+        for (final (i, icon) in icons.indexed) {
+          _icon(canvas, Offset(c.dx + (i - (icons.length - 1) / 2) * iconSize, size.height * .4), icon, iconSize, Colors.white);
+        }
+        // Mũi tên trắng chỉ xuống làn.
+        final a = size.width * .09;
+        final tipY = size.height * .86;
+        canvas.drawPath(
+          Path()
+            ..moveTo(c.dx, tipY)
+            ..lineTo(c.dx - a, tipY - a)
+            ..lineTo(c.dx + a, tipY - a)
+            ..close(),
+          fill..color = Colors.white,
+        );
+        canvas.drawLine(
+          Offset(c.dx, size.height * .7),
+          Offset(c.dx, tipY - a),
+          Paint()
+            ..color = Colors.white
+            ..strokeWidth = size.width * .05,
+        );
+        if (kind == _Kind.reservedLaneEnd) {
+          canvas.drawLine(
+            Offset(size.width * .86, size.height * .14),
+            Offset(size.width * .14, size.height * .86),
+            Paint()
+              ..color = _red
+              ..strokeWidth = size.width * .1
+              ..strokeCap = StrokeCap.round,
+          );
+        }
         return;
 
       default:

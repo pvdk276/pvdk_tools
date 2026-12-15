@@ -358,7 +358,13 @@ const _otherSigns = [
   ('max_height', '4,5 m', 'Hạn chế chiều cao (P.117)'),
   ('max_width', '2,5 m', 'Hạn chế chiều rộng (P.118)'),
   ('one_way', null, 'Đường một chiều (I.407a)'),
-  ('lanes', null, 'Biển chia làn: hướng đi, loại xe, tốc độ từng làn (R.411, R.412, R.415)'),
+  ('lanes', null, 'Hướng đi trên từng làn (R.411), loại xe và tốc độ từng làn (R.415)'),
+  (
+    'reserved_lane',
+    'bus',
+    'Làn đường dành riêng cho từng loại xe: ô tô khách, ô tô con, ô tô tải, xe máy, xe buýt, ô tô, xe đạp (R.412a–h)',
+  ),
+  ('reserved_lane_end', 'bus', 'Hết làn đường dành riêng (R.412i–p)'),
   ('toll', null, 'Đường thu phí'),
   ('speed_camera', null, 'Camera tốc độ phía trước (trong 600 m)'),
 ];

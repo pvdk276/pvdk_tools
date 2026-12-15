@@ -119,6 +119,31 @@ object SignBitmaps {
                 }
             }
             "lanes" -> drawLanes(c, s, value ?: "L|S|S,R")
+            // R.412a–h làn dành riêng / R.412i–p hết làn dành riêng: nền xanh, hình xe, mũi tên xuống làn (hết: gạch đỏ).
+            "reserved_lane", "reserved_lane_end" -> {
+                blueSquare()
+                val icons = when (value) {
+                    "coach" -> listOf("🚐"); "car" -> listOf("🚗"); "truck" -> listOf("🚚"); "motorcycle" -> listOf("🏍")
+                    "motorcar" -> listOf("🚙"); "motorcycle_bicycle" -> listOf("🏍", "🚲"); "bicycle" -> listOf("🚲")
+                    else -> listOf("🚌")
+                }
+                val w = s * (if (icons.size > 1) .36f else .5f)
+                icons.forEachIndexed { i, e ->
+                    val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = w; textAlign = Paint.Align.CENTER }
+                    val fm = tp.fontMetrics
+                    c.drawText(e, cx + (i - (icons.size - 1) / 2f) * w * 1.1f, s * .4f - (fm.ascent + fm.descent) / 2, tp)
+                }
+                p.color = Color.WHITE
+                val a = s * .09f
+                val tipY = s * .86f
+                c.drawPath(Path().apply { moveTo(cx, tipY); lineTo(cx - a, tipY - a); lineTo(cx + a, tipY - a); close() }, p)
+                c.drawLine(cx, s * .7f, cx, tipY - a, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = s * .05f })
+                if (code == "reserved_lane_end") {
+                    c.drawLine(s * .86f, s * .14f, s * .14f, s * .86f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = RED; strokeWidth = s * .1f; strokeCap = Paint.Cap.ROUND
+                    })
+                }
+            }
             else -> return null
         }
         return bmp

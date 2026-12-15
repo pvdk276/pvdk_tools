@@ -43,7 +43,11 @@ Widget signPreview(String code, String? value, {double size = 40}) {
       TrafficSign.fromRoadSign(
             RoadSign(
               code: code,
-              value: t.kind == 'measure' ? '${value ?? (t.unit == 't' ? '10' : '3,5')} ${t.unit}' : null,
+              value: switch (t.kind) {
+                'measure' => '${value ?? (t.unit == 't' ? '10' : '3,5')} ${t.unit}',
+                'vehicle' => value,
+                _ => null,
+              },
               label: t.label,
             ),
             size: size,
@@ -230,16 +234,20 @@ class _SignEditorState extends State<_SignEditor> {
   late List<Lane> _lanes = parseLanes(widget.initial.code == 'lanes' ? widget.initial.value : null);
 
   static const List<Lane> _defaultLanes = [
-    (turns: ['L'], vehicles: ''),
-    (turns: ['S'], vehicles: ''),
-    (turns: ['S', 'R'], vehicles: ''),
+    (turns: ['L'], speed: null, vehicles: ''),
+    (turns: ['S'], speed: null, vehicles: ''),
+    (turns: ['S', 'R'], speed: null, vehicles: ''),
   ];
+
+  /// Loại xe của biển làn đường dành riêng / hết làn dành riêng (mã trong reservedLaneVehicles).
+  late String _vehicle = reservedLaneVehicle(widget.initial.value)?.code ?? 'bus';
 
   SignType get _type => signType(_s.code);
 
   bool get _isLanes => _type.kind == 'lanes';
+  bool get _isVehicle => _type.kind == 'vehicle';
   bool get _needsValue => !_s.hides && (_type.kind == 'speed' || _type.kind == 'measure');
-  bool get _hasValue => !_s.hides && _type.kind != 'none' && !_isLanes;
+  bool get _hasValue => !_s.hides && _type.kind != 'none' && !_isLanes && !_isVehicle;
 
   void _pickType(SignType t) {
     if (t.code != _s.code) _value.clear();
@@ -268,8 +276,9 @@ class _SignEditorState extends State<_SignEditor> {
       if (_lanes.isEmpty || _lanes.any((l) => l.turns.isEmpty)) return setState(() => _error = 'Chọn hướng đi cho mọi làn');
       value = formatLanes(_lanes);
       // Máy chủ lưu tối đa 50 ký tự.
-      if (value.length > 50) return setState(() => _error = 'Quá nhiều hướng / loại xe — bớt làn hoặc hướng đi');
+      if (value.length > 50) return setState(() => _error = 'Quá nhiều hướng / loại xe / tốc độ — bớt làn hoặc hướng đi');
     }
+    if (_isVehicle && !_s.hides) value = _vehicle;
     final street = _street.text.trim();
     if (_s.scope == 'street' && street.isEmpty) return setState(() => _error = 'Nhập tên đường cho phạm vi "cả tuyến"');
     await CustomSigns.instance.upsert(
@@ -369,6 +378,24 @@ class _SignEditorState extends State<_SignEditor> {
           ],
           const SizedBox(height: 6),
           Text(_type.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (_isVehicle && !_s.hides) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final v in reservedLaneVehicles)
+                  ChoiceChip(
+                    avatar: SizedBox(width: 24, height: 24, child: signPreview(_s.code, v.code, size: 24)),
+                    label: Text(v.label),
+                    selected: v.code == _vehicle,
+                    onSelected: (_) => setState(() => _vehicle = v.code),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(reservedLaneLabel(_s.code, _vehicle), style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+          ],
           if (_isLanes && !_s.hides) ...[
             const SizedBox(height: 12),
             _LaneEditor(
@@ -497,7 +524,8 @@ class _SignEditorState extends State<_SignEditor> {
   }
 }
 
-/// Soạn biển chỉ dẫn làn đường: mỗi làn (trái → phải) chọn các hướng đi và loại xe dành riêng (nếu có).
+/// Soạn biển chỉ dẫn làn đường: mỗi làn (trái → phải) chọn các hướng đi (R.411), loại xe dành riêng (R.415) và tốc độ
+/// tối đa của làn (nếu có).
 class _LaneEditor extends StatelessWidget {
   const _LaneEditor({required this.lanes, required this.onChanged});
 
@@ -546,17 +574,6 @@ class _LaneEditor extends StatelessWidget {
                   children: [
                     Text('Làn ${i + 1}', style: const TextStyle(fontWeight: FontWeight.w600)),
                     const Spacer(),
-                    DropdownButton<String>(
-                      value: lane.vehicles.length == 1 ? lane.vehicles : '',
-                      underline: const SizedBox(),
-                      isDense: true,
-                      items: [
-                        const DropdownMenuItem(value: '', child: Text('Mọi loại xe')),
-                        for (final MapEntry(:key, :value) in laneVehicleLabels.entries)
-                          DropdownMenuItem(value: key, child: Text('Dành cho $value')),
-                      ],
-                      onChanged: (v) => _update(i, (turns: lane.turns, vehicles: v ?? '')),
-                    ),
                     IconButton(
                       tooltip: 'Bỏ làn này',
                       icon: const Icon(Icons.remove_circle_outline_rounded, color: Color(0xFFFF3B30)),
@@ -580,9 +597,39 @@ class _LaneEditor extends StatelessWidget {
                             for (final x in laneTurns)
                               if (x == t ? on : lane.turns.contains(x)) x,
                           ],
+                          speed: lane.speed,
                           vehicles: lane.vehicles,
                         )),
                       ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                // Loại xe trên làn (R.415) và tốc độ tối đa của làn.
+                Wrap(
+                  spacing: 16,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    DropdownButton<String>(
+                      value: lane.vehicles.length == 1 ? lane.vehicles : '',
+                      underline: const SizedBox(),
+                      isDense: true,
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('Mọi loại xe')),
+                        for (final MapEntry(:key, :value) in laneVehicleLabels.entries)
+                          DropdownMenuItem(value: key, child: Text('Dành cho $value')),
+                      ],
+                      onChanged: (v) => _update(i, (turns: lane.turns, speed: lane.speed, vehicles: v ?? '')),
+                    ),
+                    DropdownButton<int?>(
+                      value: laneSpeeds.contains(lane.speed) ? lane.speed : null,
+                      underline: const SizedBox(),
+                      isDense: true,
+                      items: [
+                        const DropdownMenuItem(value: null, child: Text('Không ghi tốc độ')),
+                        for (final v in laneSpeeds) DropdownMenuItem(value: v, child: Text('Tối đa $v km/h')),
+                      ],
+                      onChanged: (v) => _update(i, (turns: lane.turns, speed: v, vehicles: lane.vehicles)),
+                    ),
                   ],
                 ),
               ],
@@ -592,7 +639,7 @@ class _LaneEditor extends StatelessWidget {
           OutlinedButton.icon(
             onPressed: () => onChanged([
               ...lanes,
-              (turns: ['S'], vehicles: ''),
+              (turns: ['S'], speed: null, vehicles: ''),
             ]),
             icon: const Icon(Icons.add_rounded),
             label: const Text('Thêm làn (bên phải)'),

@@ -1050,8 +1050,10 @@ class ReportService
     private function memberForecast(Family $family, int $y, int $m, int $memberId, array $plan): array
     {
         $recurring = app(RecurringExpenseService::class);
+        // Chưa tích: phần KH chưa thực hiện, nhưng không ít hơn số đã ghi nhận mà chưa thanh toán / chưa nhận.
         $left = fn (array $i) => ($i['paid'] ?? false) ? 0.0
-            : ((float) $i['amount'] >= (float) ($i['actual'] ?? 0) ? (float) $i['amount'] - (float) ($i['actual'] ?? 0) : (float) $i['actual']);
+            : max((float) $i['amount'] - (float) ($i['confirmed_amount'] ?? 0),
+                (float) ($i['actual'] ?? 0) - (float) ($i['confirmed_amount'] ?? 0), 0);
         // Chi cố định (không trả bằng thẻ) / thu cố định + kế hoạch lẻ được giao: phần chưa thanh toán / chưa nhận.
         $flowLeft = function (string $kind) use ($family, $y, $m, $memberId, $recurring, $left): float {
             $sum = (float) collect($recurring->forPeriod($family, $y, $m, $kind)['items'])
@@ -1287,6 +1289,16 @@ class ReportService
         // TT khoản cố định chưa tích: gồm cả số thực tế đã ghi nhận nhưng chưa thanh toán.
         $fixedActual = fn (array $i, float $done) => in_array($i['id'], $paidIds) ? $done
             : max($done, (float) ($periodItems[$i['id']]['actual'] ?? 0));
+        // Còn lại của khoản cố định chưa tích: phần KH chưa thực hiện, nhưng không ít hơn số đã ghi nhận mà chưa
+        // thanh toán / chưa nhận (số đó chưa vào ví). [$done] = số đã thanh toán / đã nhận / đã gửi.
+        $fixedRow = function (string $name, ?string $category, array $i, float $done, string $note) use ($row, $fixedActual, $paidIds) {
+            $r = $row($name, $category, (float) $i['amount'], $fixedActual($i, $done), 'fixed', $note, in_array($i['id'], $paidIds));
+            if (! $r['paid']) {
+                $r['left'] = round(max((float) $i['amount'] - $done, $r['actual'] - $done, 0), 2);
+            }
+
+            return $r;
+        };
 
         if ($kind === 'saving') {
             $fixed = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: 'saving');
@@ -1294,9 +1306,8 @@ class ReportService
                 ->whereBetween('contribution_date', $range)->with('asset:id,name')->get();
             $fixedIds = $fixed->pluck('id')->all();
             foreach ($fixed as $i) {
-                $rows[] = $row($i['name'] ?: ($i['asset']?->name ?? 'Tích lũy'), null, (float) $i['amount'],
-                    $fixedActual($i, (float) $done->where('recurring_expense_id', $i['id'])->sum('amount')), 'fixed',
-                    'Ngày '.$i['day_of_month'], in_array($i['id'], $paidIds));
+                $rows[] = $fixedRow($i['name'] ?: ($i['asset']?->name ?? 'Tích lũy'), null, $i,
+                    (float) $done->where('recurring_expense_id', $i['id'])->sum('amount'), 'Ngày '.$i['day_of_month']);
             }
             // Số gửi lẻ (không theo khoản cố định), theo tài sản; trừ dần vào kế hoạch lẻ cùng tài sản.
             // Gửi / rút theo kế hoạch tích lũy thêm đã tích: tiền nằm ở khoản thu/chi → dòng đã thanh toán, không cộng lại.
@@ -1328,9 +1339,8 @@ class ReportService
                 ->whereBetween('report_date', $range)->with('category:id,name')->get();
             $fixedIds = $fixed->pluck('id')->all();
             foreach ($fixed as $i) {
-                $rows[] = $row($i['name'] ?: ($i['category']?->name ?? ''), $i['category']?->name, (float) $i['amount'],
-                    $fixedActual($i, (float) $done->where('recurring_expense_id', $i['id'])->sum('amount')), 'fixed',
-                    'Ngày '.$i['day_of_month'], in_array($i['id'], $paidIds));
+                $rows[] = $fixedRow($i['name'] ?: ($i['category']?->name ?? ''), $i['category']?->name, $i,
+                    (float) $done->where('recurring_expense_id', $i['id'])->sum('amount'), 'Ngày '.$i['day_of_month']);
             }
             $loose = $done->reject(fn ($t) => $t->recurring_expense_id && in_array($t->recurring_expense_id, $fixedIds));
             if ($kind === 'expense') {

@@ -138,7 +138,7 @@ class RoadSign {
       RoadSign(code: '${j['code'] ?? ''}', value: j['value'] as String?, label: '${j['label'] ?? ''}');
 
   /// no_overtaking | no_left_turn | no_right_turn | no_u_turn | one_way | no_cars | no_trucks | no_motorcycles | no_motor_vehicles
-  /// | max_weight | max_height | max_width | toll | speed_camera
+  /// | max_weight | max_height | max_width | toll | speed_camera | lanes | reserved_lane | reserved_lane_end
   final String code;
 
   /// vd "10 t", "4,5 m", "06:00–21:00", "350 m".

@@ -41,9 +41,39 @@ const List<SignType> signTypes = [
   (code: 'max_height', label: 'Hạn chế chiều cao', kind: 'measure', unit: 'm', type: signTypeRegulatory),
   (code: 'max_width', label: 'Hạn chế chiều rộng', kind: 'measure', unit: 'm', type: signTypeRegulatory),
   (code: 'toll', label: 'Đường thu phí', kind: 'none', unit: null, type: signTypeRegulatory),
-  // Cùng mã "lanes" với biển chia làn của OpenStreetMap (RoadInfoService::lanes) để biển của bạn thay được biển OSM.
-  (code: 'lanes', label: 'Chỉ dẫn làn đường', kind: 'lanes', unit: null, type: signTypeGuidance),
+  // Biển làn đường theo QCVN 41:2024/BGTVT.
+  // R.411 hướng đi từng làn, R.415 loại xe từng làn, kèm tốc độ từng làn. Cùng mã "lanes" với biển chia làn của
+  // OpenStreetMap (RoadInfoService::lanes) để biển của bạn thay được biển OSM.
+  (code: 'lanes', label: 'Hướng đi, loại xe, tốc độ trên từng làn', kind: 'lanes', unit: null, type: signTypeGuidance),
+  // R.412a–h: làn đường dành riêng cho từng loại xe (value = mã trong [reservedLaneVehicles]).
+  (code: 'reserved_lane', label: 'Làn đường dành riêng', kind: 'vehicle', unit: null, type: signTypeGuidance),
+  // R.412i–p: hết làn đường dành riêng.
+  (code: 'reserved_lane_end', label: 'Hết làn đường dành riêng', kind: 'vehicle', unit: null, type: signTypeGuidance),
 ];
+
+/// Loại xe của biển làn đường dành riêng: mã (value), tên, số hiệu biển bắt đầu / hết làn (QCVN 41:2024/BGTVT).
+typedef ReservedLaneVehicle = ({String code, String label, String start, String end});
+
+const List<ReservedLaneVehicle> reservedLaneVehicles = [
+  (code: 'coach', label: 'ô tô khách', start: 'R.412a', end: 'R.412i'),
+  (code: 'car', label: 'ô tô con', start: 'R.412b', end: 'R.412j'),
+  (code: 'truck', label: 'ô tô tải', start: 'R.412c', end: 'R.412k'),
+  (code: 'motorcycle', label: 'xe máy', start: 'R.412d', end: 'R.412l'),
+  (code: 'bus', label: 'xe buýt', start: 'R.412e', end: 'R.412m'),
+  (code: 'motorcar', label: 'ô tô', start: 'R.412f', end: 'R.412n'),
+  (code: 'motorcycle_bicycle', label: 'xe máy và xe đạp', start: 'R.412g', end: 'R.412o'),
+  (code: 'bicycle', label: 'xe đạp', start: 'R.412h', end: 'R.412p'),
+];
+
+ReservedLaneVehicle? reservedLaneVehicle(String? code) => reservedLaneVehicles.where((v) => v.code == code).firstOrNull;
+
+/// "Làn đường dành riêng cho xe buýt (R.412e)" / "Hết làn đường dành riêng cho xe buýt (R.412m)".
+String reservedLaneLabel(String code, String? vehicle) {
+  final v = reservedLaneVehicle(vehicle);
+  final end = code == 'reserved_lane_end';
+  final base = end ? 'Hết làn đường dành riêng' : 'Làn đường dành riêng';
+  return v == null ? base : '$base cho ${v.label} (${end ? v.end : v.start})';
+}
 
 SignType signType(String code) => signTypes.firstWhere(
   (t) => t.code == code,
@@ -56,8 +86,12 @@ List<SignType> signTypesOf(int type) => [
     if (t.type == type) t,
 ];
 
-/// Một làn của biển chỉ dẫn làn đường: hướng đi (L, SL, S, SR, R, U) và loại xe dành riêng (c, m, t, b).
-typedef Lane = ({List<String> turns, String vehicles});
+/// Một làn của biển chỉ dẫn làn đường: hướng đi (L, SL, S, SR, R, U), tốc độ tối đa (km/h, null = không ghi)
+/// và loại xe dành riêng (c, m, t, b).
+typedef Lane = ({List<String> turns, int? speed, String vehicles});
+
+/// Tốc độ chọn được cho từng làn.
+const laneSpeeds = [30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
 
 /// Thứ tự hướng đi trong một làn (trái → phải, quay đầu cuối).
 const laneTurns = ['L', 'SL', 'S', 'SR', 'R', 'U'];
@@ -69,20 +103,22 @@ const laneVehicleLabels = {'c': 'ô tô', 'm': 'xe máy', 't': 'xe tải', 'b': 
 /// Số làn tối đa của biển chỉ dẫn làn đường tự thêm.
 const maxLanes = 6;
 
-/// "L|S|S,R:m" → các làn (bỏ tốc độ "@80" nếu có). Cùng định dạng với RoadInfoService::lanes.
+/// "L|S@80|S,R@60:m" → các làn. Cùng định dạng với RoadInfoService::lanes.
 List<Lane> parseLanes(String? v) => [
   for (final lane in (v ?? '').split('|'))
-    if (RegExp(r'^([A-Z,]*)(?:@\d+)?(?::([a-z]+))?$').firstMatch(lane.trim()) case final m?)
+    if (RegExp(r'^([A-Z,]*)(?:@(\d+))?(?::([a-z]+))?$').firstMatch(lane.trim()) case final m?)
       (
         turns: [
           for (final t in laneTurns)
             if ((m[1] ?? '').split(',').contains(t)) t,
         ],
-        vehicles: m[2] ?? '',
+        speed: int.tryParse(m[2] ?? ''),
+        vehicles: m[3] ?? '',
       ),
 ];
 
-String formatLanes(List<Lane> lanes) => lanes.map((l) => l.turns.join(',') + (l.vehicles.isEmpty ? '' : ':${l.vehicles}')).join('|');
+String formatLanes(List<Lane> lanes) =>
+    lanes.map((l) => l.turns.join(',') + (l.speed == null ? '' : '@${l.speed}') + (l.vehicles.isEmpty ? '' : ':${l.vehicles}')).join('|');
 
 /// "Chia làn 3 làn: rẽ trái | đi thẳng | đi thẳng, rẽ phải (xe máy)" — như nhãn của máy chủ.
 String lanesLabel(String? value) {
@@ -92,6 +128,7 @@ String lanesLabel(String? value) {
       [
         l.turns.map((t) => laneTurnLabels[t]).join(', '),
         if (l.vehicles.isNotEmpty) '(${l.vehicles.split('').map((v) => laneVehicleLabels[v] ?? v).join(', ')})',
+        if (l.speed != null) '${l.speed} km/h',
       ].where((s) => s.isNotEmpty).join(' '),
   ];
   return 'Chia làn ${lanes.length} làn: ${texts.map((s) => s.isEmpty ? '–' : s).join(' | ')}';
@@ -169,6 +206,7 @@ class CustomSign {
       'time' when v != null => '${t.label} $v',
       'limit' when v != null => '${t.label} (giới hạn $v km/h)',
       'lanes' when v != null => lanesLabel(v),
+      'vehicle' => reservedLaneLabel(code, v),
       _ => t.label,
     };
   }

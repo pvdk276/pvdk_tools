@@ -41,7 +41,13 @@ class AppSettings extends ChangeNotifier {
     ),
     (id: 'dimensions', label: 'Hạn chế tải trọng, chiều cao, chiều rộng', codes: ['max_weight', 'max_height', 'max_width'], type: 1),
     (id: 'toll', label: 'Đường thu phí', codes: ['toll'], type: 1),
-    (id: 'lanes', label: 'Chỉ dẫn làn đường (hướng đi, loại xe, tốc độ từng làn)', codes: ['lanes'], type: 2),
+    (id: 'lanes', label: 'Hướng đi, loại xe, tốc độ trên từng làn (R.411, R.415)', codes: ['lanes'], type: 2),
+    (
+      id: 'reserved_lane',
+      label: 'Làn đường dành riêng / hết làn dành riêng (R.412)',
+      codes: ['reserved_lane', 'reserved_lane_end'],
+      type: 2,
+    ),
   ];
 
   bool signVisible(String code) => !hiddenSigns.contains(code);
