@@ -149,6 +149,14 @@ class RoadInfoBar extends StatelessWidget {
   static bool _explaining = false;
   static bool _mapOpen = false;
 
+  /// Số màn đang mở có thanh tên đường riêng ở trên (Bản đồ biển báo). Khi kết nối Android Auto thì chỉ giữ thanh
+  /// trên đó, ẩn thanh này ở đáy để không hiện hai thanh tên đường.
+  static final topRoadBars = ValueNotifier<int>(0);
+
+  /// Màn có thanh tên đường phía trên mở ([delta] = 1, gọi ở initState) / đóng (-1, ở dispose). Đổi sau khung hình
+  /// vì thanh này là widget cha của màn đang dựng.
+  static void topRoadBar(int delta) => WidgetsBinding.instance.addPostFrameCallback((_) => topRoadBars.value += delta);
+
   /// Mở Bản đồ biển báo quanh vị trí xe. Bấm nhiều lần chỉ mở một màn.
   static Future<void> openMap([BuildContext? from]) async {
     if (_mapOpen) return;
@@ -274,17 +282,30 @@ class RoadInfoBar extends StatelessWidget {
             tilePadding: EdgeInsets.zero,
             childrenPadding: EdgeInsets.zero,
             title: const Text('Ý nghĩa các loại biển', style: TextStyle(fontWeight: FontWeight.w600)),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final (sign, text) in [
-                (TrafficSign.maxSpeed(50), 'Tốc độ tối đa cho phép (P.127)'),
-                (TrafficSign.minSpeed(30), 'Tốc độ tối thiểu (R.306)'),
-                (TrafficSign.stopping('no_stopping'), 'Cấm dừng và đỗ xe (P.130)'),
-                (TrafficSign.stopping('no_parking'), 'Cấm đỗ xe (P.131a)'),
-                (TrafficSign.stopping('allowed'), 'Được đỗ xe bên phải đường (I.408)'),
-                for (final (code, value, text) in _otherSigns)
-                  (TrafficSign.fromRoadSign(RoadSign(code: code, value: value, label: text))!, text),
-              ])
-                row(sign, text),
+              // Cả hai loại: biển báo (type 1) và biển chỉ dẫn làn đường (type 2).
+              for (final MapEntry(key: type, value: name) in signTypeNames.entries) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 2),
+                  child: Text(
+                    name,
+                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                for (final (sign, text) in [
+                  if (type == signTypeRegulatory) ...[
+                    (TrafficSign.maxSpeed(50), 'Tốc độ tối đa cho phép (P.127)'),
+                    (TrafficSign.minSpeed(30), 'Tốc độ tối thiểu (R.306)'),
+                    (TrafficSign.stopping('no_stopping'), 'Cấm dừng và đỗ xe (P.130)'),
+                    (TrafficSign.stopping('no_parking'), 'Cấm đỗ xe (P.131a)'),
+                    (TrafficSign.stopping('allowed'), 'Được đỗ xe bên phải đường (I.408)'),
+                  ],
+                  for (final (code, value, text) in _otherSigns)
+                    if (signType(code).type == type) (TrafficSign.fromRoadSign(RoadSign(code: code, value: value, label: text))!, text),
+                ])
+                  row(sign, text),
+              ],
             ],
           ),
         ),

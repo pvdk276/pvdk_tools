@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -90,6 +91,13 @@ class DrivingMode extends ChangeNotifier {
     if (active == v) return;
     active = v;
     if (!v) _openedByCar = false;
-    notifyListeners();
+    // Gọi từ initState / dispose của DrivingScreen (giữa lúc dựng khung hình): thanh thông tin đường ở đáy là widget
+    // cha (MaterialApp.builder) nên không dựng lại được ngay → báo sau khung hình, nếu không thanh đáy vẫn hiện
+    // chồng với thông tin đường phía trên của Chế độ lái xe.
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => notifyListeners());
+    } else {
+      notifyListeners();
+    }
   }
 }

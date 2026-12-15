@@ -2,16 +2,16 @@
 
 namespace App\Services\Finance;
 
+use App\Http\Middleware\EnsureFamilyMember;
 use App\Models\Finance\AssetContribution;
 use App\Models\Finance\Category;
 use App\Models\Finance\Family;
 use App\Models\Finance\LiabilitySchedule;
 use App\Models\Finance\PlanItem;
 use App\Models\Finance\RecurringExpense;
-use App\Http\Middleware\EnsureFamilyMember;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Báo cáo. Mỗi chỉ số ghi rõ phạm vi: chi phí ≠ dòng tiền ≠ dư nợ ≠ tài sản.
@@ -608,19 +608,19 @@ class ReportService
     }
 
     /** id tài sản (kể cả đã xóa) giao cho thành viên. */
-    private function memberAssetIds(Family $family, int $memberId): \Illuminate\Support\Collection
+    private function memberAssetIds(Family $family, int $memberId): Collection
     {
         return $this->once("massets:{$family->id}:{$memberId}", fn () => $family->assets()->withTrashed()->assignedTo($memberId)->pluck('id'));
     }
 
     /** id khoản vay giao cho thành viên. */
-    private function memberLoanIds(Family $family, int $memberId): \Illuminate\Support\Collection
+    private function memberLoanIds(Family $family, int $memberId): Collection
     {
         return $this->once("mloans:{$family->id}:{$memberId}", fn () => $family->liabilities()->assignedTo($memberId)->pluck('id'));
     }
 
     /** id thẻ tín dụng do thành viên tạo. */
-    private function memberCardIds(Family $family, int $memberId): \Illuminate\Support\Collection
+    private function memberCardIds(Family $family, int $memberId): Collection
     {
         return $this->once("mcards:{$family->id}:{$memberId}", fn () => $family->creditCards()->where('user_id', $memberId)->pluck('id'));
     }
@@ -634,7 +634,7 @@ class ReportService
     }
 
     /** Giá trị từng tài sản tích lũy tại một ngày: [{id, name, value}]. */
-    public function assetValuesAt(Family $family, CarbonImmutable $date): \Illuminate\Support\Collection
+    public function assetValuesAt(Family $family, CarbonImmutable $date): Collection
     {
         $assets = $this->once('assets:'.$family->id,
             fn () => $family->assets()->where('include_in_net_worth', true)->with(['valuations', 'sales'])->orderBy('id')->get());
@@ -994,7 +994,7 @@ class ReportService
      * Còn lại kế hoạch của thành viên — cùng cách tính với cả nhà (remainingPlanned), chỉ phần của người đó:
      *  - Tháng đã qua / tương lai: đầu tháng + Thu KH − Chi KH (không gồm chi bằng thẻ) − Thẻ KH − Vay KH − Tích lũy KH.
      *    Đầu tháng = Còn lại thực tế tháng trước (tháng trước đã qua / đang diễn ra), không thì KH tháng trước (lũy kế).
-     *  - Tháng hiện tại (dự báo): Còn lại thực tế của thành viên − phần chưa thanh toán của chi, thẻ, vay, tích lũy được giao.
+     *  - Tháng hiện tại (dự báo): Còn lại thực tế của thành viên + thu chưa nhận − phần chưa thanh toán của chi, thẻ, vay, tích lũy được giao.
      *
      * @return array<string, mixed>
      */
@@ -1046,20 +1046,27 @@ class ReportService
         return $result;
     }
 
-    /** Dự báo Còn lại cuối tháng hiện tại của thành viên: thực tế hiện tại − phần kế hoạch chưa thanh toán (KH − TT). */
+    /** Dự báo Còn lại cuối tháng hiện tại của thành viên: thực tế hiện tại + thu chưa nhận − phần kế hoạch chưa thanh toán (KH − TT). */
     private function memberForecast(Family $family, int $y, int $m, int $memberId, array $plan): array
     {
         $recurring = app(RecurringExpenseService::class);
         $left = fn (array $i) => ($i['paid'] ?? false) ? 0.0
             : ((float) $i['amount'] >= (float) ($i['actual'] ?? 0) ? (float) $i['amount'] - (float) ($i['actual'] ?? 0) : (float) $i['actual']);
-        // Chi cố định (không trả bằng thẻ) + kế hoạch chi lẻ được giao.
-        $expenseLeft = (float) collect($recurring->forPeriod($family, $y, $m, 'expense')['items'])
-            ->where('assignee_id', $memberId)->where('is_skipped', false)->where('payment_method', '!=', 'credit_card')->sum($left);
-        $planItems = app(PlanItemService::class)->present($family->planItems()->where('kind', 'expense')->where('assignee_id', $memberId)
-            ->whereDate('period', RecurringExpense::periodKey($y, $m))->get());
-        foreach ($planItems as $pi) {
-            $expenseLeft += $pi['paid'] ? 0 : max((float) $pi['amount'] - (float) $pi['actual_amount'], (float) $pi['pending_amount'], 0);
-        }
+        // Chi cố định (không trả bằng thẻ) / thu cố định + kế hoạch lẻ được giao: phần chưa thanh toán / chưa nhận.
+        $flowLeft = function (string $kind) use ($family, $y, $m, $memberId, $recurring, $left): float {
+            $sum = (float) collect($recurring->forPeriod($family, $y, $m, $kind)['items'])
+                ->where('assignee_id', $memberId)->where('is_skipped', false)
+                ->when($kind === 'expense', fn ($c) => $c->where('payment_method', '!=', 'credit_card'))->sum($left);
+            $planItems = app(PlanItemService::class)->present($family->planItems()->where('kind', $kind)->where('assignee_id', $memberId)
+                ->whereDate('period', RecurringExpense::periodKey($y, $m))->get());
+            foreach ($planItems as $pi) {
+                $sum += $pi['paid'] ? 0 : max((float) $pi['amount'] - (float) $pi['actual_amount'], (float) $pi['pending_amount'], 0);
+            }
+
+            return $sum;
+        };
+        $expenseLeft = $flowLeft('expense');
+        $incomeLeft = $flowLeft('income');
         // Tích lũy: khoản gửi cố định + kế hoạch lẻ của thành viên, phần chưa gửi (cùng cách với cả nhà).
         $memberAssets = $this->memberAssetIds($family, $memberId);
         $fixed = $recurring->itemsFor($family, $y, $m, kind: 'saving')->where('assignee_id', $memberId);
@@ -1073,12 +1080,13 @@ class ReportService
         $row = [
             'mode' => 'forecast',
             'actual_now' => $actualNow,
+            'income_left' => round($incomeLeft, 2),
             'expense_left' => round($expenseLeft, 2),
             'card_left' => round($unpaid($plan['_cards']), 2),
             'loan_left' => round($unpaid($plan['_loans']), 2),
             'saving_left' => round($savingLeft, 2),
         ];
-        $row['forecast'] = round($actualNow - $row['expense_left'] - $row['card_left'] - $row['loan_left'] - $row['saving_left'], 2);
+        $row['forecast'] = round($actualNow + $row['income_left'] - $row['expense_left'] - $row['card_left'] - $row['loan_left'] - $row['saving_left'], 2);
 
         return $row;
     }
@@ -1162,7 +1170,7 @@ class ReportService
      * Còn lại kế hoạch (tự tính, không nhập tay):
      *   = Còn lại đầu tháng + Thu KH − Chi KH (không gồm chi bằng thẻ) − Thẻ (KH thanh toán thẻ trong tháng)
      *     − Vay (gốc + lãi) − Tích lũy.
-     * Riêng tháng hiện tại: = Còn lại thực tế (ví, đã gồm thu đã nhận) − phần chưa thanh toán của chi, thẻ, vay, tích lũy
+     * Riêng tháng hiện tại: = Còn lại thực tế (ví, đã gồm thu đã nhận) + thu chưa nhận − phần chưa thanh toán của chi, thẻ, vay, tích lũy
      *     (khoản đã thanh toán = 0, chưa thanh toán = KH − TT).
      * Còn lại đầu tháng = Còn lại thực tế cuối tháng trước (tháng trước đã qua/đang diễn ra);
      * tháng trước còn ở tương lai thì lấy Còn lại kế hoạch của tháng trước (lũy kế kế hoạch).
@@ -1206,8 +1214,8 @@ class ReportService
                     - $plan['card'] - $plan['loan'] - $plan['saving'], 2);
                 $forecast = [];
                 if ($k === $current) {
-                    // Tháng hiện tại: Còn lại thực tế (= ví, đã gồm thu đã nhận) − phần chưa thanh toán của
-                    // chi, thẻ, vay, tích lũy. Khoản đã thanh toán → còn lại = 0; chưa thanh toán → KH − TT.
+                    // Tháng hiện tại: Còn lại thực tế (= ví, đã gồm thu đã nhận) + thu kế hoạch chưa nhận − phần chưa
+                    // thanh toán của chi, thẻ, vay, tích lũy. Khoản đã thanh toán / đã nhận → còn lại = 0; chưa → KH − TT.
                     $ra = $this->remainingActual($family, $y, $m);
                     $obligations = app(PlanObligationService::class);
                     $unpaid = fn (array $items) => round((float) collect($items)->where('paid', false)
@@ -1215,12 +1223,13 @@ class ReportService
                     $forecast = [
                         'mode' => 'forecast',
                         'actual_now' => $ra['actual'],
+                        'income_left' => $this->remainingDetail($family, $y, $m, 'income')['left'],
                         'expense_left' => $this->remainingDetail($family, $y, $m, 'expense')['left'],
                         'card_left' => $unpaid($obligations->cards($family, $y, $m)['items']),
                         'loan_left' => $unpaid($obligations->loans($family, $y, $m)['items']),
                         'saving_left' => $this->remainingDetail($family, $y, $m, 'saving')['left'],
                     ];
-                    $computed = round($ra['actual'] - $forecast['expense_left'] - $forecast['card_left']
+                    $computed = round($ra['actual'] + $forecast['income_left'] - $forecast['expense_left'] - $forecast['card_left']
                         - $forecast['loan_left'] - $forecast['saving_left'], 2);
                 }
                 $input = $period->remaining_planned !== null ? round((float) $period->remaining_planned, 2) : null;
@@ -1263,15 +1272,15 @@ class ReportService
         // Khoản ngoài kế hoạch luôn đã thực hiện.
         $row = fn (string $name, ?string $category, float $planned, float $actual, string $type, ?string $note = null,
             ?bool $paid = null) => [
-            'name' => $name,
-            'category' => $category,
-            'planned' => round($planned, 2),
-            'actual' => round($actual, 2),
-            'paid' => $paid ??= $type === 'unplanned',
-            'left' => $paid ? 0.0 : round($planned >= $actual ? $planned - $actual : $actual, 2),
-            'type' => $type, // fixed | group | item | extra | unplanned
-            'note' => $note,
-        ];
+                'name' => $name,
+                'category' => $category,
+                'planned' => round($planned, 2),
+                'actual' => round($actual, 2),
+                'paid' => $paid ??= $type === 'unplanned',
+                'left' => $paid ? 0.0 : round($planned >= $actual ? $planned - $actual : $actual, 2),
+                'type' => $type, // fixed | group | item | extra | unplanned
+                'note' => $note,
+            ];
         $periodItems = collect(app(RecurringExpenseService::class)->forPeriod($family, $year, $month, $kind)['items'])
             ->keyBy('id');
         $paidIds = $periodItems->where('paid', true)->keys()->all();

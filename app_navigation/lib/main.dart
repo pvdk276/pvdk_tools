@@ -60,25 +60,26 @@ class NavigationApp extends StatelessWidget {
       // Giữ cấu trúc cây cố định (chỉ ẩn/hiện) để Navigator không bị gắn lại khi bàn phím bật/tắt.
       builder: (context, child) {
         final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+        final listenable = Listenable.merge([DrivingMode.instance, AppSettings.instance, RoadInfoBar.topRoadBars]);
+        // Chế độ lái xe đã hiện thông tin to toàn màn hình: ẩn thanh nhỏ. Đang kết nối Android Auto mà màn hiện tại
+        // đã có thanh tên đường ở trên (Bản đồ biển báo): chỉ giữ thanh trên. Có thể tắt hẳn trong Cài đặt.
+        bool showBar() {
+          final d = DrivingMode.instance;
+          final topBar = d.carConnected && RoadInfoBar.topRoadBars.value > 0;
+          return !keyboard && !d.active && !topBar && AppSettings.instance.showRoadBar;
+        }
+
         return Column(
           children: [
-            // Chế độ lái xe đã hiện thông tin to toàn màn hình: ẩn thanh nhỏ. Có thể tắt hẳn trong Cài đặt.
             Expanded(
               child: ListenableBuilder(
-                listenable: Listenable.merge([DrivingMode.instance, AppSettings.instance]),
-                builder: (context, _) {
-                  final bar = !keyboard && !DrivingMode.instance.active && AppSettings.instance.showRoadBar;
-                  return MediaQuery.removePadding(context: context, removeBottom: bar, child: child!);
-                },
+                listenable: listenable,
+                builder: (context, _) => MediaQuery.removePadding(context: context, removeBottom: showBar(), child: child!),
               ),
             ),
             ListenableBuilder(
-              listenable: Listenable.merge([DrivingMode.instance, AppSettings.instance]),
-              builder: (_, bar) => Visibility(
-                visible: !keyboard && !DrivingMode.instance.active && AppSettings.instance.showRoadBar,
-                maintainState: true,
-                child: bar!,
-              ),
+              listenable: listenable,
+              builder: (_, bar) => Visibility(visible: showBar(), maintainState: true, child: bar!),
               child: const RoadInfoBar(),
             ),
           ],

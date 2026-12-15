@@ -2263,7 +2263,7 @@ class _OverviewTab extends StatelessWidget {
               mode: 'income',
               hint:
                   'Đầu tháng + thu − chi − thẻ − trả vay − gửi tích lũy. '
-                  'Tháng hiện tại: KH = ví − phần chưa thanh toán của chi, thẻ, vay, tích lũy. '
+                  'Tháng hiện tại: KH = ví + thu chưa nhận − phần chưa thanh toán của chi, thẻ, vay, tích lũy. '
                   'Chi bằng thẻ chỉ trừ khi trả sao kê.',
             ),
             if (goal != null) _MonthGoals(goal: goal, month: month),
@@ -2283,7 +2283,14 @@ class _OverviewTab extends StatelessWidget {
               children: plan['mode'] == 'forecast'
                   ? [
                       // Tháng hiện tại: dự báo từ thực tế.
-                      PlanLine('Còn lại thực tế', m(plan['actual_now']), hint: 'Số dư ví, đã gồm thu'),
+                      PlanLine('Còn lại thực tế', m(plan['actual_now']), hint: 'Số dư ví, đã gồm thu đã nhận'),
+                      PlanLine(
+                        '+ Thu',
+                        m(plan['income_left']),
+                        color: AppColors.income,
+                        hint: 'Kế hoạch chưa nhận',
+                        onTap: scoped ? null : () => showRemainingDetail(context, 'income'),
+                      ),
                       PlanLine(
                         '− Chi',
                         m(plan['expense_left']),

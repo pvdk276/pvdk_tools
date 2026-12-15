@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/custom_signs.dart';
 import '../core/models.dart';
 import '../core/settings.dart';
 import '../widgets/common.dart';
@@ -59,17 +60,31 @@ class SignSettingsScreen extends StatelessWidget {
                   child: const Text('Hiện tất cả'),
                 ),
               ),
-              SectionCard(
-                children: [
-                  for (final g in AppSettings.signGroups)
-                    SwitchListTile.adaptive(
-                      secondary: SizedBox(width: 40, child: Center(child: _preview(g))),
-                      title: Text(g.label),
-                      value: s.groupVisible(g),
-                      onChanged: (v) => s.setGroupVisible(g, v),
-                    ),
-                ],
-              ),
+              // Hiện cả hai loại: biển báo (type 1) và biển chỉ dẫn làn đường (type 2).
+              for (final (i, MapEntry(key: type, value: name)) in signTypeNames.entries.indexed) ...[
+                Padding(
+                  padding: EdgeInsets.fromLTRB(16, i == 0 ? 0 : 16, 16, 6),
+                  child: Text(
+                    name,
+                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                SectionCard(
+                  children: [
+                    for (final g in AppSettings.signGroups)
+                      if (g.type == type)
+                        SwitchListTile.adaptive(
+                          secondary: SizedBox(
+                            width: 40,
+                            child: Center(child: FittedBox(child: _preview(g))),
+                          ),
+                          title: Text(g.label),
+                          value: s.groupVisible(g),
+                          onChanged: (v) => s.setGroupVisible(g, v),
+                        ),
+                  ],
+                ),
+              ],
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                 child: Text(

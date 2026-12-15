@@ -1,8 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Nhóm biển báo có thể ẩn trong Cài đặt: (mã nhóm, tên, các mã biển thuộc nhóm).
-typedef SignGroup = ({String id, String label, List<String> codes});
+/// Nhóm biển báo có thể ẩn trong Cài đặt: (mã nhóm, tên, các mã biển thuộc nhóm, loại biển).
+/// [type]: 1 = biển báo, 2 = biển chỉ dẫn làn đường (signTypeRegulatory / signTypeGuidance ở custom_signs.dart).
+typedef SignGroup = ({String id, String label, List<String> codes, int type});
 
 /// Cài đặt của app (màn Cài đặt). Lưu bằng SharedPreferences cũ (legacy) có chủ ý: Android Auto (Kotlin) đọc
 /// một số khóa trong "FlutterSharedPreferences" — "flutter.set_note_alerts", "flutter.set_note_distance"
@@ -24,22 +25,23 @@ class AppSettings extends ChangeNotifier {
   Set<String> hiddenSigns = {};
 
   static const List<SignGroup> signGroups = [
-    (id: 'max_speed', label: 'Tốc độ tối đa', codes: ['max_speed']),
-    (id: 'min_speed', label: 'Tốc độ tối thiểu', codes: ['min_speed']),
-    (id: 'no_stopping', label: 'Cấm dừng, đỗ / cấm đỗ', codes: ['no_stopping', 'no_parking']),
-    (id: 'allowed', label: 'Được đỗ xe', codes: ['allowed']),
-    (id: 'speed_camera', label: 'Camera tốc độ phía trước', codes: ['speed_camera']),
-    (id: 'no_overtaking', label: 'Cấm vượt', codes: ['no_overtaking']),
-    (id: 'no_turns', label: 'Cấm rẽ trái, rẽ phải, quay đầu', codes: ['no_left_turn', 'no_right_turn', 'no_u_turn']),
-    (id: 'one_way', label: 'Đường một chiều', codes: ['one_way']),
+    (id: 'max_speed', label: 'Tốc độ tối đa', codes: ['max_speed'], type: 1),
+    (id: 'min_speed', label: 'Tốc độ tối thiểu', codes: ['min_speed'], type: 1),
+    (id: 'no_stopping', label: 'Cấm dừng, đỗ / cấm đỗ', codes: ['no_stopping', 'no_parking'], type: 1),
+    (id: 'allowed', label: 'Được đỗ xe', codes: ['allowed'], type: 1),
+    (id: 'speed_camera', label: 'Camera tốc độ phía trước', codes: ['speed_camera'], type: 1),
+    (id: 'no_overtaking', label: 'Cấm vượt', codes: ['no_overtaking'], type: 1),
+    (id: 'no_turns', label: 'Cấm rẽ trái, rẽ phải, quay đầu', codes: ['no_left_turn', 'no_right_turn', 'no_u_turn'], type: 1),
+    (id: 'one_way', label: 'Đường một chiều', codes: ['one_way'], type: 1),
     (
       id: 'vehicle_bans',
       label: 'Cấm theo loại xe (ô tô, xe tải, mô tô, xe cơ giới)',
       codes: ['no_cars', 'no_trucks', 'no_motorcycles', 'no_motor_vehicles'],
+      type: 1,
     ),
-    (id: 'dimensions', label: 'Hạn chế tải trọng, chiều cao, chiều rộng', codes: ['max_weight', 'max_height', 'max_width']),
-    (id: 'lanes', label: 'Biển chia làn (hướng đi, loại xe, tốc độ từng làn)', codes: ['lanes']),
-    (id: 'toll', label: 'Đường thu phí', codes: ['toll']),
+    (id: 'dimensions', label: 'Hạn chế tải trọng, chiều cao, chiều rộng', codes: ['max_weight', 'max_height', 'max_width'], type: 1),
+    (id: 'toll', label: 'Đường thu phí', codes: ['toll'], type: 1),
+    (id: 'lanes', label: 'Chỉ dẫn làn đường (hướng đi, loại xe, tốc độ từng làn)', codes: ['lanes'], type: 2),
   ];
 
   bool signVisible(String code) => !hiddenSigns.contains(code);

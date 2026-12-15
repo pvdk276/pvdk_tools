@@ -7,34 +7,95 @@ import 'models.dart';
 import 'sync.dart';
 
 /// Kiểu giá trị của một loại biển: speed (km/h, bắt buộc), measure (t / m, bắt buộc), time (khung giờ, tùy chọn),
-/// limit (giới hạn km/h, tùy chọn), none.
-typedef SignType = ({String code, String label, String kind, String? unit});
+/// limit (giới hạn km/h, tùy chọn), lanes (hướng đi / loại xe từng làn, bắt buộc), none.
+/// [type]: phân loại biển — [signTypeRegulatory] (1) hoặc [signTypeGuidance] (2).
+typedef SignType = ({String code, String label, String kind, String? unit, int type});
+
+/// Loại 1: biển báo (cấm, hiệu lệnh, tốc độ, dừng đỗ, camera...).
+const signTypeRegulatory = 1;
+
+/// Loại 2: biển chỉ dẫn làn đường (hướng đi, loại xe trên từng làn).
+const signTypeGuidance = 2;
+
+/// Tên các loại biển theo [SignType.type], theo thứ tự hiển thị.
+const signTypeNames = {signTypeRegulatory: 'Biển báo', signTypeGuidance: 'Biển chỉ dẫn làn đường'};
 
 /// Loại biển người dùng thêm / sửa được — cùng mã với máy chủ (RoadInfoService) và TrafficSign.
 const List<SignType> signTypes = [
-  (code: 'max_speed', label: 'Tốc độ tối đa', kind: 'speed', unit: 'km/h'),
-  (code: 'min_speed', label: 'Tốc độ tối thiểu', kind: 'speed', unit: 'km/h'),
-  (code: 'no_stopping', label: 'Cấm dừng và đỗ xe', kind: 'none', unit: null),
-  (code: 'no_parking', label: 'Cấm đỗ xe', kind: 'none', unit: null),
-  (code: 'allowed', label: 'Được đỗ xe', kind: 'none', unit: null),
-  (code: 'speed_camera', label: 'Camera tốc độ', kind: 'limit', unit: 'km/h'),
-  (code: 'no_overtaking', label: 'Cấm vượt', kind: 'none', unit: null),
-  (code: 'no_left_turn', label: 'Cấm rẽ trái', kind: 'time', unit: null),
-  (code: 'no_right_turn', label: 'Cấm rẽ phải', kind: 'time', unit: null),
-  (code: 'no_u_turn', label: 'Cấm quay đầu', kind: 'time', unit: null),
-  (code: 'one_way', label: 'Đường một chiều', kind: 'none', unit: null),
-  (code: 'no_cars', label: 'Cấm ô tô', kind: 'time', unit: null),
-  (code: 'no_trucks', label: 'Cấm xe tải', kind: 'time', unit: null),
-  (code: 'no_motorcycles', label: 'Cấm mô tô, xe máy', kind: 'time', unit: null),
-  (code: 'no_motor_vehicles', label: 'Cấm xe cơ giới', kind: 'time', unit: null),
-  (code: 'max_weight', label: 'Hạn chế tải trọng', kind: 'measure', unit: 't'),
-  (code: 'max_height', label: 'Hạn chế chiều cao', kind: 'measure', unit: 'm'),
-  (code: 'max_width', label: 'Hạn chế chiều rộng', kind: 'measure', unit: 'm'),
-  (code: 'toll', label: 'Đường thu phí', kind: 'none', unit: null),
+  (code: 'max_speed', label: 'Tốc độ tối đa', kind: 'speed', unit: 'km/h', type: signTypeRegulatory),
+  (code: 'min_speed', label: 'Tốc độ tối thiểu', kind: 'speed', unit: 'km/h', type: signTypeRegulatory),
+  (code: 'no_stopping', label: 'Cấm dừng và đỗ xe', kind: 'none', unit: null, type: signTypeRegulatory),
+  (code: 'no_parking', label: 'Cấm đỗ xe', kind: 'none', unit: null, type: signTypeRegulatory),
+  (code: 'allowed', label: 'Được đỗ xe', kind: 'none', unit: null, type: signTypeRegulatory),
+  (code: 'speed_camera', label: 'Camera tốc độ', kind: 'limit', unit: 'km/h', type: signTypeRegulatory),
+  (code: 'no_overtaking', label: 'Cấm vượt', kind: 'none', unit: null, type: signTypeRegulatory),
+  (code: 'no_left_turn', label: 'Cấm rẽ trái', kind: 'time', unit: null, type: signTypeRegulatory),
+  (code: 'no_right_turn', label: 'Cấm rẽ phải', kind: 'time', unit: null, type: signTypeRegulatory),
+  (code: 'no_u_turn', label: 'Cấm quay đầu', kind: 'time', unit: null, type: signTypeRegulatory),
+  (code: 'one_way', label: 'Đường một chiều', kind: 'none', unit: null, type: signTypeRegulatory),
+  (code: 'no_cars', label: 'Cấm ô tô', kind: 'time', unit: null, type: signTypeRegulatory),
+  (code: 'no_trucks', label: 'Cấm xe tải', kind: 'time', unit: null, type: signTypeRegulatory),
+  (code: 'no_motorcycles', label: 'Cấm mô tô, xe máy', kind: 'time', unit: null, type: signTypeRegulatory),
+  (code: 'no_motor_vehicles', label: 'Cấm xe cơ giới', kind: 'time', unit: null, type: signTypeRegulatory),
+  (code: 'max_weight', label: 'Hạn chế tải trọng', kind: 'measure', unit: 't', type: signTypeRegulatory),
+  (code: 'max_height', label: 'Hạn chế chiều cao', kind: 'measure', unit: 'm', type: signTypeRegulatory),
+  (code: 'max_width', label: 'Hạn chế chiều rộng', kind: 'measure', unit: 'm', type: signTypeRegulatory),
+  (code: 'toll', label: 'Đường thu phí', kind: 'none', unit: null, type: signTypeRegulatory),
+  // Cùng mã "lanes" với biển chia làn của OpenStreetMap (RoadInfoService::lanes) để biển của bạn thay được biển OSM.
+  (code: 'lanes', label: 'Chỉ dẫn làn đường', kind: 'lanes', unit: null, type: signTypeGuidance),
 ];
 
-SignType signType(String code) =>
-    signTypes.firstWhere((t) => t.code == code, orElse: () => (code: code, label: code, kind: 'none', unit: null));
+SignType signType(String code) => signTypes.firstWhere(
+  (t) => t.code == code,
+  orElse: () => (code: code, label: code, kind: 'none', unit: null, type: signTypeRegulatory),
+);
+
+/// Các loại biển thuộc nhóm [type].
+List<SignType> signTypesOf(int type) => [
+  for (final t in signTypes)
+    if (t.type == type) t,
+];
+
+/// Một làn của biển chỉ dẫn làn đường: hướng đi (L, SL, S, SR, R, U) và loại xe dành riêng (c, m, t, b).
+typedef Lane = ({List<String> turns, String vehicles});
+
+/// Thứ tự hướng đi trong một làn (trái → phải, quay đầu cuối).
+const laneTurns = ['L', 'SL', 'S', 'SR', 'R', 'U'];
+
+const laneTurnLabels = {'L': 'rẽ trái', 'SL': 'chếch trái', 'S': 'đi thẳng', 'SR': 'chếch phải', 'R': 'rẽ phải', 'U': 'quay đầu'};
+
+const laneVehicleLabels = {'c': 'ô tô', 'm': 'xe máy', 't': 'xe tải', 'b': 'xe buýt'};
+
+/// Số làn tối đa của biển chỉ dẫn làn đường tự thêm.
+const maxLanes = 6;
+
+/// "L|S|S,R:m" → các làn (bỏ tốc độ "@80" nếu có). Cùng định dạng với RoadInfoService::lanes.
+List<Lane> parseLanes(String? v) => [
+  for (final lane in (v ?? '').split('|'))
+    if (RegExp(r'^([A-Z,]*)(?:@\d+)?(?::([a-z]+))?$').firstMatch(lane.trim()) case final m?)
+      (
+        turns: [
+          for (final t in laneTurns)
+            if ((m[1] ?? '').split(',').contains(t)) t,
+        ],
+        vehicles: m[2] ?? '',
+      ),
+];
+
+String formatLanes(List<Lane> lanes) => lanes.map((l) => l.turns.join(',') + (l.vehicles.isEmpty ? '' : ':${l.vehicles}')).join('|');
+
+/// "Chia làn 3 làn: rẽ trái | đi thẳng | đi thẳng, rẽ phải (xe máy)" — như nhãn của máy chủ.
+String lanesLabel(String? value) {
+  final lanes = parseLanes(value);
+  final texts = [
+    for (final l in lanes)
+      [
+        l.turns.map((t) => laneTurnLabels[t]).join(', '),
+        if (l.vehicles.isNotEmpty) '(${l.vehicles.split('').map((v) => laneVehicleLabels[v] ?? v).join(', ')})',
+      ].where((s) => s.isNotEmpty).join(' '),
+  ];
+  return 'Chia làn ${lanes.length} làn: ${texts.map((s) => s.isEmpty ? '–' : s).join(' | ')}';
+}
 
 const _stoppingCodes = {'no_stopping', 'no_parking', 'allowed'};
 
@@ -107,6 +168,7 @@ class CustomSign {
       'measure' when v != null => '${t.label} $v ${t.unit}',
       'time' when v != null => '${t.label} $v',
       'limit' when v != null => '${t.label} (giới hạn $v km/h)',
+      'lanes' when v != null => lanesLabel(v),
       _ => t.label,
     };
   }

@@ -21,13 +21,24 @@ import '../widgets/quick_sign_bar.dart';
 import '../widgets/road_info_bar.dart';
 import '../widgets/sign_map_layer.dart';
 
-/// Hình biển cho một loại biển + giá trị (dùng giá trị mẫu khi chưa nhập).
+/// Hình biển cho một loại biển + giá trị (dùng giá trị mẫu khi chưa nhập). Luôn vừa ô [size] × [size]
+/// (biển chỉ dẫn làn đường rộng theo số làn thì thu nhỏ lại).
 Widget signPreview(String code, String? value, {double size = 40}) {
   final t = signType(code);
   return switch (code) {
     'max_speed' => TrafficSign.maxSpeed(int.tryParse(value ?? '') ?? 50, size: size),
     'min_speed' => TrafficSign.minSpeed(int.tryParse(value ?? '') ?? 30, size: size),
     'no_stopping' || 'no_parking' || 'allowed' => TrafficSign.stopping(code, size: size),
+    'lanes' => SizedBox(
+      width: size,
+      height: size,
+      child: FittedBox(
+        child: TrafficSign.fromRoadSign(
+          RoadSign(code: code, value: parseLanes(value).isEmpty ? null : value, label: t.label),
+          size: size,
+        ),
+      ),
+    ),
     _ =>
       TrafficSign.fromRoadSign(
             RoadSign(
@@ -215,10 +226,26 @@ class _SignEditorState extends State<_SignEditor> {
   late final double? _heading = widget.initial.heading;
   String? _error;
 
+  /// Các làn của biển chỉ dẫn làn đường (trái → phải).
+  late List<Lane> _lanes = parseLanes(widget.initial.code == 'lanes' ? widget.initial.value : null);
+
+  static const List<Lane> _defaultLanes = [
+    (turns: ['L'], vehicles: ''),
+    (turns: ['S'], vehicles: ''),
+    (turns: ['S', 'R'], vehicles: ''),
+  ];
+
   SignType get _type => signType(_s.code);
 
+  bool get _isLanes => _type.kind == 'lanes';
   bool get _needsValue => !_s.hides && (_type.kind == 'speed' || _type.kind == 'measure');
-  bool get _hasValue => !_s.hides && _type.kind != 'none';
+  bool get _hasValue => !_s.hides && _type.kind != 'none' && !_isLanes;
+
+  void _pickType(SignType t) {
+    if (t.code != _s.code) _value.clear();
+    if (t.kind == 'lanes' && _lanes.isEmpty) _lanes = [..._defaultLanes];
+    _set(_s.copyWith(code: t.code, clearValue: true));
+  }
 
   void _set(CustomSign s) => setState(() {
     _s = s;
@@ -237,6 +264,12 @@ class _SignEditorState extends State<_SignEditor> {
       }
     }
     if (_type.kind == 'limit' && value != null) value = int.tryParse(value)?.toString();
+    if (_isLanes && !_s.hides) {
+      if (_lanes.isEmpty || _lanes.any((l) => l.turns.isEmpty)) return setState(() => _error = 'Chọn hướng đi cho mọi làn');
+      value = formatLanes(_lanes);
+      // Máy chủ lưu tối đa 50 ký tự.
+      if (value.length > 50) return setState(() => _error = 'Quá nhiều hướng / loại xe — bớt làn hoặc hướng đi');
+    }
     final street = _street.text.trim();
     if (_s.scope == 'street' && street.isEmpty) return setState(() => _error = 'Nhập tên đường cho phạm vi "cả tuyến"');
     await CustomSigns.instance.upsert(
@@ -303,37 +336,49 @@ class _SignEditorState extends State<_SignEditor> {
             _s.hides ? 'Biển cần ẩn ở đoạn này' : 'Loại biển',
             style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final t in signTypes)
-                Tooltip(
-                  message: t.label,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      if (t.code != _s.code) _value.clear();
-                      _set(_s.copyWith(code: t.code, clearValue: true));
-                    },
-                    child: Container(
-                      width: 60,
-                      height: 60,
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: t.code == _s.code ? cs.primary.withValues(alpha: .14) : cs.surfaceContainerHighest.withValues(alpha: .5),
-                        border: Border.all(color: t.code == _s.code ? cs.primary : Colors.transparent, width: 2),
-                        borderRadius: BorderRadius.circular(12),
+          // Hiện cả hai loại: biển báo (1) và biển chỉ dẫn làn đường (2).
+          for (final MapEntry(key: type, value: name) in signTypeNames.entries) ...[
+            const SizedBox(height: 8),
+            Text(name, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final t in signTypesOf(type))
+                  Tooltip(
+                    message: t.label,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => _pickType(t),
+                      child: Container(
+                        width: 60,
+                        height: 60,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: t.code == _s.code ? cs.primary.withValues(alpha: .14) : cs.surfaceContainerHighest.withValues(alpha: .5),
+                          border: Border.all(color: t.code == _s.code ? cs.primary : Colors.transparent, width: 2),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: signPreview(t.code, null, size: 40),
                       ),
-                      child: signPreview(t.code, null, size: 40),
                     ),
                   ),
-                ),
-            ],
-          ),
+              ],
+            ),
+          ],
           const SizedBox(height: 6),
           Text(_type.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (_isLanes && !_s.hides) ...[
+            const SizedBox(height: 12),
+            _LaneEditor(
+              lanes: _lanes,
+              onChanged: (v) => setState(() {
+                _lanes = v;
+                _error = null;
+              }),
+            ),
+          ],
           if (_hasValue) ...[
             const SizedBox(height: 12),
             TextField(
@@ -448,6 +493,111 @@ class _SignEditorState extends State<_SignEditor> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Soạn biển chỉ dẫn làn đường: mỗi làn (trái → phải) chọn các hướng đi và loại xe dành riêng (nếu có).
+class _LaneEditor extends StatelessWidget {
+  const _LaneEditor({required this.lanes, required this.onChanged});
+
+  final List<Lane> lanes;
+  final ValueChanged<List<Lane>> onChanged;
+
+  static const _turnIcons = {
+    'L': Icons.turn_left_rounded,
+    'SL': Icons.turn_slight_left_rounded,
+    'S': Icons.straight_rounded,
+    'SR': Icons.turn_slight_right_rounded,
+    'R': Icons.turn_right_rounded,
+    'U': Icons.u_turn_left_rounded,
+  };
+
+  void _update(int i, Lane lane) => onChanged([...lanes]..[i] = lane);
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Xem trước cả biển.
+        Center(
+          child: SizedBox(
+            height: 72,
+            child: FittedBox(
+              child: TrafficSign.fromRoadSign(
+                RoadSign(code: 'lanes', value: lanes.isEmpty ? null : formatLanes(lanes), label: lanesLabel(formatLanes(lanes))),
+                size: 72,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (final (i, lane) in lanes.indexed)
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.fromLTRB(12, 6, 4, 8),
+            decoration: BoxDecoration(color: cs.surfaceContainerHighest.withValues(alpha: .5), borderRadius: BorderRadius.circular(12)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text('Làn ${i + 1}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const Spacer(),
+                    DropdownButton<String>(
+                      value: lane.vehicles.length == 1 ? lane.vehicles : '',
+                      underline: const SizedBox(),
+                      isDense: true,
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('Mọi loại xe')),
+                        for (final MapEntry(:key, :value) in laneVehicleLabels.entries)
+                          DropdownMenuItem(value: key, child: Text('Dành cho $value')),
+                      ],
+                      onChanged: (v) => _update(i, (turns: lane.turns, vehicles: v ?? '')),
+                    ),
+                    IconButton(
+                      tooltip: 'Bỏ làn này',
+                      icon: const Icon(Icons.remove_circle_outline_rounded, color: Color(0xFFFF3B30)),
+                      onPressed: lanes.length <= 1 ? null : () => onChanged([...lanes]..removeAt(i)),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final t in laneTurns)
+                      FilterChip(
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        tooltip: laneTurnLabels[t],
+                        label: Icon(_turnIcons[t], size: 22),
+                        selected: lane.turns.contains(t),
+                        onSelected: (on) => _update(i, (
+                          turns: [
+                            for (final x in laneTurns)
+                              if (x == t ? on : lane.turns.contains(x)) x,
+                          ],
+                          vehicles: lane.vehicles,
+                        )),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        if (lanes.length < maxLanes)
+          OutlinedButton.icon(
+            onPressed: () => onChanged([
+              ...lanes,
+              (turns: ['S'], vehicles: ''),
+            ]),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Thêm làn (bên phải)'),
+          ),
+      ],
     );
   }
 }
@@ -593,6 +743,7 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
   @override
   void initState() {
     super.initState();
+    RoadInfoBar.topRoadBar(1);
     RoadTracker.instance.addListener(_onPosition);
     SharedPreferences.getInstance().then((p) {
       if (mounted && (p.getBool(_prefPinned) ?? false)) setState(() => _pinned = true);
@@ -601,6 +752,7 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
 
   @override
   void dispose() {
+    RoadInfoBar.topRoadBar(-1);
     RoadTracker.instance.removeListener(_onPosition);
     _autoClose?.cancel();
     _anim.dispose();
@@ -729,7 +881,8 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
           icon: TrafficSign.fromRoadSign(s, size: 34) ?? const Icon(Icons.signpost_rounded),
           label: s.label,
           code: s.code,
-          value: _number(s.value),
+          // Biển chỉ dẫn làn đường giữ nguyên value (các làn), biển khác lấy số.
+          value: s.code == 'lanes' ? s.value : _number(s.value),
         ),
     ];
     final picked = await showModalBottomSheet<(String, String, String?)>(
@@ -749,7 +902,10 @@ class _SignsMapScreenState extends State<SignsMapScreen> with SingleTickerProvid
             for (final i in items)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: SizedBox(width: 40, child: Center(child: i.icon)),
+                leading: SizedBox(
+                  width: 40,
+                  child: Center(child: FittedBox(child: i.icon)),
+                ),
                 title: Text(i.label),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
