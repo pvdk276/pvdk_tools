@@ -255,6 +255,10 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
     if (mounted) context.read<AppState>().checkAi();
     if (!mounted || _chatOpen || _dragging || _holdPointer != null || !_visible) return;
     final s = context.read<AppState>();
+    if (!s.aiSuggest) {
+      if (_shown != null) _hide();
+      return;
+    }
     final screen = AiScreen.current;
     await _refreshStatus(s);
     if (!mounted || _chatOpen || !_visible || AiScreen.current != screen) return;
@@ -264,21 +268,16 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
       return;
     }
     // Vừa bấm ✕: im lặng hẳn tới hết thời gian tạm dừng (giữ _helpFirst để hết tạm dừng thì hiện hướng dẫn
-    // của màn hình đang ở trước).
+    // của màn hình đang ở trước). Chế độ đến khi bật lại đã thoát ở đầu hàm.
     if (_pausedUntil != null && DateTime.now().isBefore(_pausedUntil!)) return;
-    // Vào màn hình mới: hướng dẫn trước. Giới thiệu màn hình (chưa bấm "Đã hiểu") luôn hiện,
-    // kể cả khi tắt "Tự gợi ý"; đã xem giới thiệu thì hiện một mẹo của màn hình.
+    // Vào màn hình mới: hướng dẫn trước; sau đó mới tới các gợi ý khác.
     if (_helpFirst) {
       _helpFirst = false;
-      final help = introNudge(s, screen) ?? (s.aiSuggest ? _tipNext(screen) : null);
+      final help = introNudge(s, screen) ?? _tipNext(screen);
       if (help != null) {
         _show(help);
         return;
       }
-    }
-    if (!s.aiSuggest) {
-      if (_shown != null) _hide();
-      return;
     }
 
     // Xoay vòng 3 nguồn, mỗi lượt bắt đầu từ một nguồn khác; nguồn nào trống thì lấy nguồn kế tiếp.
@@ -588,8 +587,13 @@ class _AiOverlayState extends State<AiOverlay> with SingleTickerProviderStateMix
                     NudgeLimiter.done(context.read<AppState>(), _shown!);
                     // Bấm ✕ (cả giới thiệu màn hình): tắt mọi gợi ý, kể cả hướng dẫn khi chuyển màn hình,
                     // trong thời gian im lặng đặt ở Cài đặt (mặc định 5 phút).
-                    final minutes = context.read<AppState>().aiPauseMinutes;
-                    _pausedUntil = DateTime.now().add(Duration(minutes: minutes));
+                    final s = context.read<AppState>();
+                    final minutes = s.aiPauseMinutes;
+                    if (minutes == 0) {
+                      unawaited(s.setAiSuggest(false));
+                    } else {
+                      _pausedUntil = DateTime.now().add(Duration(minutes: minutes));
+                    }
                     _shown!.onDone?.call();
                     _hide();
                   },
@@ -1036,8 +1040,8 @@ class _AiChatSheetState extends State<AiChatSheet> {
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
     final asked = _messages.where((m) => m.role == 'user').map((m) => m.content).toSet();
-    final chips = widget.chips.where((c) => !asked.contains(c)).take(4).toList();
     final aiSuggest = context.select<AppState, bool>((s) => s.aiSuggest);
+    final chips = aiSuggest ? widget.chips.where((c) => !asked.contains(c)).take(4).toList() : const <String>[];
 
     return Padding(
       padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),

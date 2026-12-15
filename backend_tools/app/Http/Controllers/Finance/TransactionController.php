@@ -25,12 +25,12 @@ class TransactionController extends Controller
             'pair:id,kind,financial_account_id,credit_card_id,performed_by',
         ]);
 
-        // Lọc theo thành viên: do người đó nhập hoặc người đó thực hiện. Chỉ xem của mình → luôn là mình.
+        // Lọc theo thành viên thực hiện giao dịch. Chỉ xem của mình → luôn là mình.
         $member = EnsureFamilyMember::ownOnly($request) || $request->boolean('mine')
             ? $request->user()->id
             : ($request->integer('member_id') ?: null);
         if ($member) {
-            $q->where(fn ($q) => $q->where('user_id', $member)->orWhere('performed_by', $member));
+            $q->where('performed_by', $member);
         }
         // Chuyển tiền nằm trong mục Chi.
         if ($request->query('kind') === 'expense' && $request->boolean('include_transfer')) {

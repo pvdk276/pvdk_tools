@@ -1508,6 +1508,67 @@ class ReportService
             })->values()->all();
     }
 
+    /** Kế hoạch và thực tế theo loại danh mục Thu / Chi của tháng. */
+    public function categoryBreakdown(Family $family, int $year, int $month, ?int $memberId = null): array
+    {
+        [$start, $end] = $family->periodRange($year, $month);
+        $range = [$start->toDateString(), $end->toDateString()];
+        $period = RecurringExpense::periodKey($year, $month);
+        $recurring = app(RecurringExpenseService::class);
+        $result = [];
+
+        foreach (['expense', 'income'] as $type) {
+            $amounts = [];
+            if ($memberId === null) {
+                foreach ($this->budgetLines($family, $type, $year, $month) as $line) {
+                    $id = (int) $line['category_id'];
+                    $amounts[$id]['planned'] = (float) ($amounts[$id]['planned'] ?? 0) + (float) $line['planned_amount'];
+                }
+            } else {
+                foreach ($recurring->itemsFor($family, $year, $month, kind: $type)->where('assignee_id', $memberId) as $item) {
+                    if ($item['category_id'] !== null) {
+                        $id = (int) $item['category_id'];
+                        $amounts[$id]['planned'] = (float) ($amounts[$id]['planned'] ?? 0) + (float) $item['amount'];
+                    }
+                }
+            }
+
+            $plannedItems = $family->planItems()->where('kind', $type)->whereDate('period', $period)
+                ->whereNotNull('category_id')
+                ->when($memberId, fn ($q) => $q->where('assignee_id', $memberId))
+                ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->get();
+            foreach ($plannedItems as $item) {
+                $id = (int) $item->category_id;
+                $amounts[$id]['planned'] = (float) ($amounts[$id]['planned'] ?? 0) + (float) $item->total;
+            }
+
+            $actualItems = $family->transactions()->spent()->where('kind', $type)
+                ->when($memberId, fn ($q) => $q->where('performed_by', $memberId))
+                ->whereBetween('report_date', $range)
+                ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->get();
+            foreach ($actualItems as $item) {
+                if ($item->category_id !== null) {
+                    $id = (int) $item->category_id;
+                    $amounts[$id]['actual'] = (float) $item->total;
+                }
+            }
+
+            $categories = $family->categories()->where('type', $type)->get(['id', 'name'])->keyBy('id');
+            $result[$type] = collect($amounts)
+                ->map(fn ($amount, $id) => [
+                    'category_id' => (int) $id,
+                    'name' => $categories[$id]->name ?? 'Khác',
+                    'planned' => round((float) ($amount['planned'] ?? 0), 2),
+                    'actual' => round((float) ($amount['actual'] ?? 0), 2),
+                ])
+                ->filter(fn ($item) => $item['planned'] != 0 || $item['actual'] != 0)
+                ->sortByDesc(fn ($item) => max($item['planned'], $item['actual']))
+                ->values()->all();
+        }
+
+        return $result;
+    }
+
     public function cashFlow(Family $family, CarbonImmutable $start, CarbonImmutable $end): array
     {
         $rows = $family->accountEntries()->whereNull('voided_at')

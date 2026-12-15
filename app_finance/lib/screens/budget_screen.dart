@@ -2234,6 +2234,10 @@ class _OverviewTab extends StatelessWidget {
         final results = await Future.wait<dynamic>([
           s.api.get(s.api.f('remaining/plan'), query: {'year': year, 'month': s.monthNo, 'member_id': ?filter}),
           s.api.get(s.api.f('reports/timeline'), query: {'year': year, 'member_id': ?filter}),
+          s.api.get(
+            s.api.f('reports/category-breakdown'),
+            query: {'year': year, 'month': s.monthNo, 'member_id': ?filter},
+          ),
           // Mục tiêu có thể không xem được (thành viên bị giới hạn) → bỏ qua.
           loadYearGoal(s, year).then<Map?>((g) => g).catchError((_) => null),
         ]);
@@ -2243,7 +2247,8 @@ class _OverviewTab extends StatelessWidget {
         final plan = data[0] as Map;
         final months = List.from((data[1] as Map)['months'] ?? const []);
         final month = months.firstWhere((m) => m['month'] == s.monthNo, orElse: () => null) as Map?;
-        final goal = data[2] as Map?;
+        final categories = data[2] as Map?;
+        final goal = data[3] as Map?;
         final act = Map.from(plan['actual'] ?? {});
         final actual = toNum(act['actual']);
         final cs = Theme.of(context).colorScheme;
@@ -2411,20 +2416,25 @@ class _OverviewTab extends StatelessWidget {
                 ),
               ],
             ),
-            const _OverviewHeader('Thống kê theo loại', Icons.pie_chart_rounded),
-            _ShareSection(title: 'Kế hoạch', icon: Icons.flag_rounded, values: month?['planned'] as Map?),
-            _ShareSection(
+            const _OverviewHeader('Thống kê theo loại danh mục', Icons.pie_chart_rounded),
+            _CategoryShareSection(
+              title: 'Kế hoạch',
+              icon: Icons.flag_rounded,
+              values: categories,
+              amountKey: 'planned',
+            ),
+            _CategoryShareSection(
               title: 'Thực tế',
               icon: Icons.task_alt_rounded,
-              values: month?['actual'] as Map?,
+              values: categories,
+              amountKey: 'actual',
               empty: 'Tháng tương lai, chưa có số thực tế',
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
               child: Text(
-                'Tỷ lệ % trên Thu của tháng. Chi gộp giao dịch thường và giao dịch thẻ (tính theo ngày chi, '
-                'không theo ngày trả sao kê); Tích lũy = phần tăng tích lũy trong tháng; '
-                'Còn dư = Thu − Chi − Trả vay − Tích lũy.',
+                'Thống kê theo từng danh mục Chi và Thu; tỷ lệ tính trên tổng của từng loại. '
+                'Không gồm khoản vay, thanh toán thẻ và tích lũy.',
                 style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
               ),
             ),
@@ -2553,84 +2563,83 @@ class _MonthGoals extends StatelessWidget {
   }
 }
 
-/// Cơ cấu dòng tiền tháng theo loại, % trên Thu: [values] = planned / actual của một tháng trong timeline.
-class _ShareSection extends StatelessWidget {
-  const _ShareSection({required this.title, required this.icon, required this.values, this.empty});
+/// Kế hoạch / thực tế theo danh mục Thu và Chi của tháng.
+class _CategoryShareSection extends StatelessWidget {
+  const _CategoryShareSection({
+    required this.title,
+    required this.icon,
+    required this.values,
+    required this.amountKey,
+    this.empty,
+  });
 
   final String title;
   final IconData icon;
   final Map? values;
+  final String amountKey;
   final String? empty;
 
   @override
   Widget build(BuildContext context) {
-    final v = values;
-    final income = v == null ? 0.0 : toNum(v['income']).toDouble();
-    final rows = v == null
-        ? <(String, double, Color, IconData, String?)>[]
-        : () {
-            // Chi gộp giao dịch thường + giao dịch thẻ (chi bằng thẻ tính ngay khi chi);
-            // số cũ trong cache chưa có expense_all → dùng Chi theo thanh toán thẻ.
-            final expense = toNum(v['expense_all'] ?? v['expense']).toDouble();
-            final card = toNum(v['expense_card']).toDouble();
-            final loan = toNum(v['loan']).toDouble();
-            final saving = toNum(v['saving']).toDouble();
-            return [
-              (
-                'Chi (gồm thẻ)',
-                expense,
-                AppColors.expense,
-                Icons.north_east_rounded,
-                v['expense_all'] != null ? 'Thường ${moneyShort(expense - card)} · Thẻ ${moneyShort(card)}' : null,
+    final children = <Widget>[];
+    for (final (type, label, color, typeIcon) in [
+      ('expense', 'Chi', AppColors.expense, Icons.north_east_rounded),
+      ('income', 'Thu', AppColors.income, Icons.south_west_rounded),
+    ]) {
+      final categories = List<Map>.from(values?[type] ?? const []);
+      final total = categories.fold<double>(0, (sum, category) => sum + toNum(category[amountKey]));
+      if (categories.isEmpty) continue;
+      children.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+          child: Row(
+            children: [
+              Icon(typeIcon, size: 16, color: color),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(fontWeight: FontWeight.w700, color: color),
+                ),
               ),
-              ('Trả vay', loan, const Color(0xFF7C3AED), Icons.account_balance_rounded, null),
-              ('Tích lũy', saving, AppColors.warning, Icons.diamond_rounded, null),
-              ('Còn dư', income - expense - loan - saving, const Color(0xFF2563EB), Icons.savings_rounded, null),
-            ];
-          }();
-    return PlanSection(
-      title: title,
-      icon: icon,
-      empty: empty ?? 'Chưa có số liệu',
-      actions: [
-        if (v != null)
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  const TextSpan(text: 'Thu '),
-                  TextSpan(
-                    text: money(income, symbol: false),
-                    style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.income),
-                  ),
-                ],
+              Text(
+                money(total, symbol: false),
+                style: TextStyle(fontWeight: FontWeight.w700, color: color),
               ),
-              style: const TextStyle(fontSize: 13),
-            ),
+            ],
           ),
-      ],
-      children: [for (final r in rows) _ShareLine(r.$1, r.$2, income, r.$3, r.$4, detail: r.$5)],
-    );
+        ),
+      );
+      children.addAll(
+        categories.map((category) {
+          final name = category['name'].toString();
+          return _ShareLine(
+            name,
+            toNum(category[amountKey]).toDouble(),
+            total,
+            colorFor(name),
+            categoryIcon(name, type: type),
+          );
+        }),
+      );
+    }
+    return PlanSection(title: title, icon: icon, empty: empty ?? 'Chưa có số liệu theo danh mục', children: children);
   }
 }
 
 class _ShareLine extends StatelessWidget {
-  const _ShareLine(this.label, this.amount, this.income, this.color, this.icon, {this.detail});
+  const _ShareLine(this.label, this.amount, this.total, this.color, this.icon);
 
   final String label;
   final double amount;
-  final double income;
+  final double total;
   final Color color;
   final IconData icon;
-
-  /// Dòng phụ dưới thanh tỷ lệ (vd. tách Chi thường / Chi thẻ).
-  final String? detail;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final pct = income > 0 ? amount / income * 100 : null;
+    final pct = total > 0 ? amount / total * 100 : null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
       child: Row(
@@ -2684,10 +2693,6 @@ class _ShareLine extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (detail != null) ...[
-                  const SizedBox(height: 4),
-                  Text(detail!, style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
-                ],
               ],
             ),
           ),

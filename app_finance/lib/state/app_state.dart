@@ -213,7 +213,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Trợ lý AI tự hiện gợi ý theo màn hình (lưu trên máy).
+  /// Tự hiện hướng dẫn, lời nhắc và câu hỏi mẫu của trợ lý (lưu trên máy).
   bool get aiSuggest => _prefs.getBool('ai_suggest') ?? true;
 
   Future<void> setAiSuggest(bool v) async {
@@ -221,8 +221,16 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Bấm ✕ trên bong bóng trợ lý: im lặng bấy nhiêu phút (không hiện gợi ý nào, kể cả hướng dẫn màn hình).
-  static const aiPauseOptions = {1: '1 phút', 5: '5 phút', 15: '15 phút', 30: '30 phút', 60: '1 giờ', 240: '4 giờ'};
+  /// Chọn thời gian im lặng khi bấm ✕; 0 = tắt đến khi bật lại.
+  static const aiPauseOptions = {
+    0: 'Đến khi bật lại',
+    1: '1 phút',
+    5: '5 phút',
+    15: '15 phút',
+    30: '30 phút',
+    60: '1 giờ',
+    240: '4 giờ',
+  };
 
   int get aiPauseMinutes => _prefs.getInt('ai_pause_minutes') ?? 5;
 

@@ -140,6 +140,20 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: s.setAiEnabled,
               ),
               if (s.aiEnabled)
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                  secondary: const IconBubble(
+                    Icons.lightbulb_outline_rounded,
+                    color: Color(0xFFFF9500),
+                    size: 32,
+                    filled: true,
+                  ),
+                  title: const Text('Tự gợi ý'),
+                  subtitle: const Text('Hướng dẫn màn hình, lời nhắc và câu hỏi mẫu', style: TextStyle(fontSize: 12.5)),
+                  value: s.aiSuggest,
+                  onChanged: s.setAiSuggest,
+                ),
+              if (s.aiEnabled)
                 _tile(
                   Icons.notifications_paused_rounded,
                   const Color(0xFF5856D6),
@@ -217,7 +231,7 @@ class SettingsScreen extends StatelessWidget {
     ),
   );
 
-  /// Thời gian trợ lý im lặng sau khi bấm ✕ trên bong bóng gợi ý.
+  /// Thời gian im lặng sau khi bấm ✕ trên bong bóng gợi ý.
   Future<void> _pickAiPause(BuildContext context, AppState s) async {
     final v = await showDialog<int>(
       context: context,
@@ -230,7 +244,7 @@ class SettingsScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'Bấm ✕ trên bong bóng trợ lý thì không hiện gợi ý nào (kể cả hướng dẫn khi chuyển màn hình) trong:',
+              'Bấm ✕ trên bong bóng trợ lý thì không hiện gợi ý nào (kể cả hướng dẫn màn hình và câu hỏi mẫu) trong:',
               style: TextStyle(fontSize: 13.5),
             ),
             const SizedBox(height: 8),

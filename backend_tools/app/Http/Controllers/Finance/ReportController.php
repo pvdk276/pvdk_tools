@@ -71,6 +71,21 @@ class ReportController extends Controller
         return $this->reports->cachedTimeline($family, $data['year'], $request->boolean('refresh'), $member ? (int) $member : null);
     }
 
+    public function categoryBreakdown(Request $request, Family $family)
+    {
+        $data = $request->validate([
+            'year' => 'required|integer|min:2000|max:2100',
+            'month' => 'required|integer|min:1|max:12',
+            'member_id' => 'nullable|integer',
+        ]);
+        $member = EnsureFamilyMember::ownOnly($request) ? $request->user()->id : ($data['member_id'] ?? null);
+        if ($member) {
+            abort_unless($family->memberships()->where('member_id', $member)->exists(), 422, 'Thành viên không thuộc gia đình.');
+        }
+
+        return $this->reports->categoryBreakdown($family, $data['year'], $data['month'], $member ? (int) $member : null);
+    }
+
     public function netWorth(Family $family)
     {
         return $this->reports->netWorth($family);

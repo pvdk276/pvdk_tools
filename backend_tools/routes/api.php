@@ -100,6 +100,7 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::get('reports/period', [ReportController::class, 'period'])->middleware('family.cache');
         Route::get('reports/year', [ReportController::class, 'year'])->middleware('family.cache');
         Route::get('reports/timeline', [ReportController::class, 'timeline'])->middleware('family.cache');
+        Route::get('reports/category-breakdown', [ReportController::class, 'categoryBreakdown'])->middleware('family.cache');
         Route::get('reports/net-worth', [ReportController::class, 'netWorth'])->middleware('family.cache');
 
         Route::get('categories', [CategoryController::class, 'index']);
