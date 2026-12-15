@@ -18,9 +18,29 @@ object CustomSignsStore {
     private data class Sign(
         val code: String, val value: String?, val hide: Boolean, val label: String,
         val lat: Double, val lng: Double, val heading: Double?, val street: String?, val wholeStreet: Boolean, val radius: Float,
-    )
+        /** Khung giờ có hiệu lực (phút trong ngày, bắt đầu → kết thúc; qua nửa đêm được), null = cả ngày. */
+        val hours: Pair<Int, Int>?,
+    ) {
+        /** Như CustomSign.activeAtTime() bên Flutter: ngoài khung giờ biển không áp dụng. */
+        fun activeNow(): Boolean {
+            val (a, b) = hours ?: return true
+            val now = java.util.Calendar.getInstance()
+            val m = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+            return if (a < b) m in a until b else m >= a || m < b
+        }
+    }
 
-    private fun load(ctx: Context): List<Sign> {
+    /** "06:00-21:00" → (360, 1260); null nếu không có / sai dạng. */
+    private fun parseHours(h: String?): Pair<Int, Int>? {
+        val m = Regex("^(\\d{2}):(\\d{2})-(\\d{2}):(\\d{2})$").matchEntire(h ?: return null) ?: return null
+        val (h1, m1, h2, m2) = m.destructured
+        val a = h1.toInt() * 60 + m1.toInt()
+        val b = h2.toInt() * 60 + m2.toInt()
+        return if (a >= 24 * 60 || b > 24 * 60 || a == b) null else a to b
+    }
+
+    /** [onlyActive]: bỏ biển đang ngoài khung giờ (khi áp lên thông tin đường). */
+    private fun load(ctx: Context, onlyActive: Boolean = false): List<Sign> {
         val raw = ctx.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
             .getString("flutter.custom_signs", null) ?: return emptyList()
         return runCatching {
@@ -39,9 +59,10 @@ object CustomSignsStore {
                     street = o.str("street"),
                     wholeStreet = o.optString("scope") == "street",
                     radius = o.optDouble("radius", 300.0).toFloat(),
+                    hours = parseHours(o.str("hours")),
                 )
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).filter { !onlyActive || it.activeNow() }
     }
 
     /** Biển tự thêm trong bán kính [maxDistM] quanh [loc] (vẽ lên bản đồ trên xe). */
@@ -67,7 +88,7 @@ object CustomSignsStore {
      * Cùng quy tắc với CustomSigns.disablesOsm() bên Flutter. Biển vô hiệu không hiện trên xe.
      */
     fun osmDisabledFilter(ctx: Context): (Double, Double, Double?, String?, String, String?) -> Boolean {
-        val all = load(ctx)
+        val all = load(ctx, onlyActive = true)
         if (all.isEmpty()) return { _, _, _, _, _, _ -> false }
         val res = FloatArray(1)
         fun group(x: String) = if (x in stoppingCodes) "stopping" else x
@@ -92,7 +113,7 @@ object CustomSignsStore {
 
     /** Áp biển tự thêm lên thông tin đường của vị trí [loc]. */
     fun apply(ctx: Context, loc: Location, road: CarRoadInfo): CarRoadInfo {
-        val all = load(ctx)
+        val all = load(ctx, onlyActive = true)
         if (all.isEmpty()) return road
         val heading = if (loc.hasSpeed() && loc.speed > 2 && loc.hasBearing()) loc.bearing.toDouble() else null
         val name = road.street?.let(::unaccent)

@@ -67,7 +67,10 @@ class BudgetScreen extends StatelessWidget {
             IconButton(
               tooltip: 'Timeline theo năm',
               icon: const Icon(Icons.view_timeline_rounded),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PlanTimelineScreen())),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => PlanTimelineScreen(focus: context.read<AppState>().month)),
+              ),
             ),
           ],
           bottom: PreferredSize(

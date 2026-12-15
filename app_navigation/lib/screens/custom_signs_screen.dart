@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/custom_signs.dart';
 import '../core/location.dart';
 import '../core/models.dart';
+import '../core/road_area.dart';
 import '../core/road_tracker.dart';
 import '../core/sync.dart';
 import '../widgets/common.dart';
@@ -138,8 +139,9 @@ class CustomSignsScreen extends StatelessWidget {
   static String _describe(CustomSign s, Position? pos) {
     final where = s.scope == 'street' ? 'Cả tuyến ${s.street ?? ''}' : '${s.street ?? 'Đoạn đường'} · trong ${s.radius} m';
     final dir = s.scope == 'point' ? (s.heading == null ? ' · 2 chiều' : ' · 1 chiều') : '';
+    final hours = s.hoursText == null ? '' : ' · ${s.hoursText}${s.activeAtTime() ? '' : ' (ngoài giờ)'}';
     final dist = pos == null ? '' : ' · cách ${_km(Geolocator.distanceBetween(pos.latitude, pos.longitude, s.lat, s.lng))}';
-    return '$where$dir$dist';
+    return '$where$dir$hours$dist';
   }
 
   static String _km(double m) => m < 1000 ? '${m.round()} m' : '${(m / 1000).toStringAsFixed(m < 10000 ? 1 : 0)} km';
@@ -226,9 +228,49 @@ class _SignEditorState extends State<_SignEditor> {
   late final _value = TextEditingController(text: widget.initial.value ?? '');
   late final _street = TextEditingController(text: widget.initial.street ?? '');
 
-  /// Hướng lúc đặt (giữ lại khi tắt "chỉ chiều này" rồi bật lại).
-  late final double? _heading = widget.initial.heading;
+  /// Hướng "chiều đi" (độ, 0 = Bắc): hướng xe lúc đặt, hoặc hướng của đường tại điểm chọn trên bản đồ.
+  /// "Chiều về" = ngược lại. null = chưa biết hướng đường → chọn theo la bàn.
+  late double? _forward = widget.initial.heading;
+
+  /// Đang tra hướng đường tại điểm đặt.
+  bool _findingRoad = false;
   String? _error;
+
+  /// Khung giờ có hiệu lực (tắt = cả ngày). Biển cũ loại "khung giờ cấm" lưu giờ trong value: đọc sang đây.
+  late (int, int)? _hours = CustomSign.parseHours(widget.initial.hours) ?? _legacyHours(widget.initial);
+  late bool _hoursOn = _hours != null;
+
+  static (int, int)? _legacyHours(CustomSign s) =>
+      signType(s.code).kind == 'time' ? CustomSign.parseHours(s.value?.replaceAll('–', '-').replaceAll(' ', '')) : null;
+
+  static String _hhmm(int m) => '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
+
+  @override
+  void initState() {
+    super.initState();
+    if (_forward == null) _findRoad();
+  }
+
+  /// Hướng đường tại điểm đặt (dữ liệu đường đã tải) để chọn chiều đi / về; điền tên đường nếu còn trống.
+  Future<void> _findRoad() async {
+    setState(() => _findingRoad = true);
+    final road = await RoadArea.instance.roadAt(_s.lat, _s.lng);
+    if (!mounted) return;
+    setState(() {
+      _findingRoad = false;
+      _forward = road?.bearing;
+      if (_street.text.trim().isEmpty && road?.street != null) _street.text = road!.street!;
+    });
+  }
+
+  static double _angle(double a, double b) {
+    final d = ((a - b) % 360 + 360) % 360;
+    return math.min(d, 360 - d);
+  }
+
+  static const _compass = ['Bắc', 'Đông Bắc', 'Đông', 'Đông Nam', 'Nam', 'Tây Nam', 'Tây', 'Tây Bắc'];
+
+  static String _compassName(double deg) => _compass[((deg + 22.5) % 360 ~/ 45) % 8];
 
   /// Các làn của biển chỉ dẫn làn đường (trái → phải).
   late List<Lane> _lanes = parseLanes(widget.initial.code == 'lanes' ? widget.initial.value : null);
@@ -247,7 +289,8 @@ class _SignEditorState extends State<_SignEditor> {
   bool get _isLanes => _type.kind == 'lanes';
   bool get _isVehicle => _type.kind == 'vehicle';
   bool get _needsValue => !_s.hides && (_type.kind == 'speed' || _type.kind == 'measure');
-  bool get _hasValue => !_s.hides && _type.kind != 'none' && !_isLanes && !_isVehicle;
+  // Loại "time" (cấm rẽ, cấm xe theo giờ): giờ chọn ở mục Khung giờ, không nhập tay.
+  bool get _hasValue => !_s.hides && _type.kind != 'none' && _type.kind != 'time' && !_isLanes && !_isVehicle;
 
   void _pickType(SignType t) {
     if (t.code != _s.code) _value.clear();
@@ -281,6 +324,8 @@ class _SignEditorState extends State<_SignEditor> {
     if (_isVehicle && !_s.hides) value = _vehicle;
     final street = _street.text.trim();
     if (_s.scope == 'street' && street.isEmpty) return setState(() => _error = 'Nhập tên đường cho phạm vi "cả tuyến"');
+    final hours = _hoursOn ? _hours : null;
+    if (hours != null && hours.$1 == hours.$2) return setState(() => _error = 'Giờ bắt đầu và kết thúc phải khác nhau');
     await CustomSigns.instance.upsert(
       CustomSign(
         id: _s.id,
@@ -293,6 +338,7 @@ class _SignEditorState extends State<_SignEditor> {
         street: street.isEmpty ? null : street,
         scope: _s.scope,
         radius: _s.radius,
+        hours: hours == null ? null : '${_hhmm(hours.$1)}-${_hhmm(hours.$2)}',
         createdAt: _s.createdAt,
         updatedAt: syncNow(),
       ),
@@ -300,10 +346,135 @@ class _SignEditorState extends State<_SignEditor> {
     if (mounted) Navigator.pop(context);
   }
 
+  Future<void> _pickTime(bool start) async {
+    final h = _hours ?? (6 * 60, 21 * 60);
+    final m = start ? h.$1 : h.$2;
+    final t = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: m ~/ 60 % 24, minute: m % 60),
+      helpText: start ? 'Bắt đầu áp dụng' : 'Hết áp dụng',
+      builder: (ctx, child) => MediaQuery(data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true), child: child!),
+    );
+    if (t == null) return;
+    final v = t.hour * 60 + t.minute;
+    setState(() {
+      _hours = start ? (v, h.$2) : (h.$1, v);
+      _error = null;
+    });
+  }
+
+  /// Chiều áp dụng: cả hai chiều, chiều đi (theo [_forward]) hoặc chiều về (ngược lại).
+  Widget _direction(ColorScheme cs) {
+    final f = _forward;
+    final h = _s.heading;
+    Widget arrow(double deg) => Transform.rotate(angle: deg * math.pi / 180, child: const Icon(Icons.arrow_upward_rounded, size: 20));
+    if (_findingRoad) {
+      return const ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+        title: Text('Đang tìm hướng đường tại điểm này…'),
+      );
+    }
+    if (f == null) {
+      // Không có dữ liệu đường ở đây: chọn hướng xe chạy theo la bàn.
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Chiều áp dụng'),
+        subtitle: const Text('Chưa có dữ liệu đường ở điểm này: chọn hướng xe chạy'),
+        trailing: DropdownButton<int>(
+          value: h == null ? -1 : ((h + 22.5) % 360 ~/ 45) % 8,
+          underline: const SizedBox(),
+          items: [
+            const DropdownMenuItem(value: -1, child: Text('Cả hai chiều')),
+            for (final (i, name) in _compass.indexed)
+              DropdownMenuItem(
+                value: i,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [arrow(i * 45.0), const SizedBox(width: 6), Text('Về $name')]),
+              ),
+          ],
+          onChanged: (v) => _set(v == null || v < 0 ? _s.copyWith(clearHeading: true) : _s.copyWith(heading: v * 45.0)),
+        ),
+      );
+    }
+    final back = (f + 180) % 360;
+    final sel = h == null ? 'both' : (_angle(h, f) <= 90 ? 'fwd' : 'bwd');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        Text(
+          'Chiều áp dụng',
+          style: TextStyle(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        SegmentedButton<String>(
+          segments: [
+            const ButtonSegment(value: 'both', icon: Icon(Icons.swap_vert_rounded), label: Text('Hai chiều')),
+            ButtonSegment(value: 'fwd', icon: arrow(f), label: const Text('Chiều đi')),
+            ButtonSegment(value: 'bwd', icon: arrow(back), label: const Text('Chiều về')),
+          ],
+          selected: {sel},
+          onSelectionChanged: (v) => _set(switch (v.first) {
+            'fwd' => _s.copyWith(heading: f),
+            'bwd' => _s.copyWith(heading: back),
+            _ => _s.copyWith(clearHeading: true),
+          }),
+        ),
+        const SizedBox(height: 4),
+        Text(switch (sel) {
+          'fwd' => 'Chỉ xe chạy về hướng ${_compassName(f)}',
+          'bwd' => 'Chỉ xe chạy về hướng ${_compassName(back)}',
+          _ => 'Xe chạy cả hai chiều',
+        }, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+      ],
+    );
+  }
+
+  /// Khung giờ có hiệu lực: tắt = cả ngày.
+  Widget _hoursPicker(ColorScheme cs) {
+    final h = _hours ?? (6 * 60, 21 * 60);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Chỉ áp dụng trong khung giờ'),
+          subtitle: Text(_hoursOn ? 'Ngoài khung giờ biển không hiện, không áp dụng' : 'Đang áp dụng cả ngày'),
+          value: _hoursOn,
+          onChanged: (v) => setState(() {
+            _hoursOn = v;
+            _hours ??= h;
+            _error = null;
+          }),
+        ),
+        if (_hoursOn)
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _pickTime(true),
+                  icon: const Icon(Icons.schedule_rounded),
+                  label: Text('Từ ${_hhmm(h.$1)}'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _pickTime(false),
+                  icon: const Icon(Icons.schedule_rounded),
+                  label: Text('Đến ${_hhmm(h.$2)}${h.$2 <= h.$1 ? ' (hôm sau)' : ''}'),
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
   Future<void> _pickOnMap() async {
     final picked = await Navigator.push<LatLng>(context, MaterialPageRoute(builder: (_) => PointPickScreen(start: LatLng(_s.lat, _s.lng))));
     if (picked == null) return;
-    // Vị trí chọn tay: không biết chiều đi → áp cả hai chiều.
+    // Vị trí mới: mặc định cả hai chiều, tra lại hướng đường tại điểm đó để chọn chiều đi / về.
     _set(
       CustomSign(
         id: _s.id,
@@ -315,10 +486,12 @@ class _SignEditorState extends State<_SignEditor> {
         street: _s.street,
         scope: _s.scope,
         radius: _s.radius,
+        hours: _s.hours,
         createdAt: _s.createdAt,
         updatedAt: _s.updatedAt,
       ),
     );
+    _findRoad();
   }
 
   @override
@@ -462,15 +635,7 @@ class _SignEditorState extends State<_SignEditor> {
                 onChanged: (v) => v == null ? null : _set(_s.copyWith(radius: v)),
               ),
             ),
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Chỉ chiều đang đi'),
-              subtitle: Text(
-                _heading == null ? 'Không rõ chiều đi (xe đứng yên / chọn trên bản đồ): áp cả hai chiều' : 'Tắt để áp cả hai chiều',
-              ),
-              value: _s.heading != null,
-              onChanged: _heading == null ? null : (v) => _set(v ? _s.copyWith(heading: _heading) : _s.copyWith(clearHeading: true)),
-            ),
+            _direction(cs),
           ] else
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -479,6 +644,7 @@ class _SignEditorState extends State<_SignEditor> {
                 style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
               ),
             ),
+          if (!_s.hides) ...[const SizedBox(height: 4), _hoursPicker(cs)],
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.my_location_rounded),

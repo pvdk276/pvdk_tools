@@ -20,7 +20,10 @@ import 'year_report_screen.dart';
 ///  - dữ liệu tải lười theo năm khi năm đó sắp hiện ra, ô chờ giữ đúng chiều cao nên danh sách không bị giật;
 ///  - tiêu đề năm ghim trên cùng, thanh cuộn kéo được, chip chọn năm và nút "Tháng này" để nhảy nhanh.
 class PlanTimelineScreen extends StatefulWidget {
-  const PlanTimelineScreen({super.key, this.embedded = false});
+  const PlanTimelineScreen({super.key, this.embedded = false, this.focus});
+
+  /// Tháng cần cuộn tới khi mở (vd. tháng đang xem ở màn Kế hoạch); null = tháng hiện tại.
+  final DateTime? focus;
 
   /// Thành viên: timeline là nội dung tab Kế hoạch (không mở/đóng như màn con), nút góc phải mở Báo cáo năm.
   final bool embedded;
@@ -201,7 +204,8 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
     if (!_tab.indexIsChanging) setState(() {});
   }
 
-  /// Tải năm hiện tại để biết tháng hiện tại và năm có dữ liệu sớm nhất, rồi dựng danh sách tại tháng hiện tại.
+  /// Tải năm hiện tại để biết tháng hiện tại và năm có dữ liệu sớm nhất, rồi dựng danh sách
+  /// tại tháng [PlanTimelineScreen.focus] (nếu có) hoặc tháng hiện tại.
   Future<void> _init(AppState s) async {
     _error = null;
     final p = s.currentPeriod;
@@ -212,10 +216,15 @@ class _PlanTimelineScreenState extends State<PlanTimelineScreen> with SingleTick
       final cy = cur['year'] as int;
       final cm = cur['month'] as int;
       final firstYear = (d['first_year'] as int?) ?? cy;
-      final years = [for (var y = cy; y <= cy + _futureYears; y++) y];
+      final focus = widget.focus ?? DateTime(cy, cm);
+      // Danh sách năm luôn chứa năm của tháng cần cuộn tới (kể cả năm trước hoặc xa hơn 4 năm tới).
+      final from = focus.year < cy ? focus.year : cy;
+      final to = focus.year > cy + _futureYears ? focus.year : cy + _futureYears;
+      final years = [for (var y = from; y <= to; y++) y];
       _data[p.year] = d;
-      _visibleYear.value = cy;
-      _scroll = ScrollController(initialScrollOffset: _offsetOf(years, cy, cm))..addListener(_onScroll);
+      _visibleYear.value = focus.year;
+      _scroll = ScrollController(initialScrollOffset: _offsetOf(years, focus.year, focus.month))
+        ..addListener(_onScroll);
       setState(() {
         _current = DateTime(cy, cm);
         _years = years;

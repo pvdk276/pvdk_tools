@@ -58,6 +58,7 @@ class NavigationSyncService
                     'street' => isset($c['street']) ? mb_substr((string) $c['street'], 0, 255) : null,
                     'scope' => ($c['scope'] ?? 'point') === 'street' ? 'street' : 'point',
                     'radius' => (int) ($c['radius'] ?? 300),
+                    'hours' => isset($c['hours']) && $c['hours'] !== '' ? (string) $c['hours'] : null,
                     'signed_at' => self::time($c['created_at'] ?? $c['updated_at']),
                 ]);
             }

@@ -51,6 +51,7 @@ class RoadArea {
 
   /// Cùng kích thước ô với RoadInfoService::TILE trên máy chủ.
   static const _tile = 0.02;
+
   /// Đủ cho các ô phía trước (tới 20 km) + vài ô vừa đi qua.
   static const _maxMemory = 32;
   static const _maxDisk = 300;
@@ -279,6 +280,34 @@ class RoadArea {
       'signs': [...(dir['signs'] as List? ?? const []), ..._cameraAhead(tile, lat, lng, heading)],
       'source': 'offline',
     });
+  }
+
+  /// Đường chính gần điểm (lat, lng) nhất (≤ 35 m): tên + hướng vẽ đường (độ, 0 = Bắc) tại đó — để chọn chiều đi / về
+  /// khi đặt biển trên bản đồ. Tải ô nếu chưa có (chờ tối đa vài giây); null nếu không có đường / không tải được.
+  Future<({String? street, double bearing})?> roadAt(double lat, double lng) async {
+    final id = _id(lat, lng);
+    if (!_tiles.containsKey(id)) {
+      _ensure(lat, lng);
+      for (var i = 0; i < 40 && !_tiles.containsKey(id) && _loading.contains(id); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+    final tile = _tiles[id];
+    if (tile == null) return null;
+    _Way? best;
+    var bestDist = double.infinity, bestBearing = 0.0;
+    for (final w in tile.ways) {
+      for (var i = 0; i < w.g.length - 1; i++) {
+        final (d, bearing) = _segment(lat, lng, w.g[i], w.g[i + 1]);
+        if (d < bestDist) {
+          bestDist = d;
+          best = w;
+          bestBearing = bearing;
+        }
+      }
+    }
+    if (best == null || bestDist > 35) return null;
+    return (street: best.street, bearing: bestBearing);
   }
 
   /// Camera tốc độ phía trước (±40°, ≤ 600 m) — cùng quy tắc với máy chủ.

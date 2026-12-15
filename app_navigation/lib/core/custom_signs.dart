@@ -154,9 +154,19 @@ class CustomSign {
     this.street,
     this.scope = 'point',
     this.radius = 300,
+    this.hours,
     required this.createdAt,
     required this.updatedAt,
   });
+
+  /// "06:00-21:00" → (360, 1260) phút trong ngày; null nếu sai dạng.
+  static (int, int)? parseHours(String? h) {
+    final m = RegExp(r'^(\d{2}):(\d{2})-(\d{2}):(\d{2})$').firstMatch(h ?? '');
+    if (m == null) return null;
+    final a = int.parse(m[1]!) * 60 + int.parse(m[2]!), b = int.parse(m[3]!) * 60 + int.parse(m[4]!);
+    if (a >= 24 * 60 || b > 24 * 60 || a == b) return null;
+    return (a, b);
+  }
 
   factory CustomSign.fromJson(Map<String, dynamic> j) => CustomSign(
     id: '${j['uid'] ?? j['id']}',
@@ -169,6 +179,7 @@ class CustomSign {
     street: j['street'] as String?,
     scope: j['scope'] == 'street' ? 'street' : 'point',
     radius: (j['radius'] as num?)?.toInt() ?? 300,
+    hours: parseHours(j['hours'] as String?) == null ? null : j['hours'] as String,
     createdAt: DateTime.tryParse('${j['created_at']}')?.toLocal() ?? DateTime.now(),
     updatedAt: DateTime.tryParse('${j['updated_at']}')?.toUtc() ?? DateTime.now().toUtc(),
   );
@@ -185,10 +196,27 @@ class CustomSign {
   final String? street;
   final String scope;
   final int radius;
+
+  /// Khung giờ biển có hiệu lực, "06:00-21:00" (qua nửa đêm được: "22:00-05:00"); null = cả ngày.
+  /// Ngoài khung giờ biển không áp dụng (như không có).
+  final String? hours;
   final DateTime createdAt;
   final DateTime updatedAt;
 
   bool get hides => action == 'hide';
+
+  /// "06:00–21:00" để hiển thị.
+  String? get hoursText => hours?.replaceAll('-', '–');
+
+  /// Biển đang trong khung giờ có hiệu lực (không đặt khung giờ = luôn có hiệu lực).
+  bool activeAtTime([DateTime? t]) {
+    final h = parseHours(hours);
+    if (h == null) return true;
+    final now = t ?? DateTime.now();
+    final m = now.hour * 60 + now.minute;
+    final (a, b) = h;
+    return a < b ? m >= a && m < b : m >= a || m < b;
+  }
 
   /// Giá trị hiển thị kèm đơn vị: "3,5 t"; tốc độ giữ số trơn như dữ liệu máy chủ.
   String? get displayValue {
@@ -198,6 +226,12 @@ class CustomSign {
   }
 
   String get label {
+    final base = _baseLabel;
+    final h = hoursText;
+    return h == null || base.contains(h) ? base : '$base $h';
+  }
+
+  String get _baseLabel {
     final t = signType(code);
     final v = value;
     return switch (t.kind) {
@@ -221,6 +255,8 @@ class CustomSign {
     String? street,
     String? scope,
     int? radius,
+    String? hours,
+    bool clearHours = false,
   }) => CustomSign(
     id: id,
     code: code ?? this.code,
@@ -232,6 +268,7 @@ class CustomSign {
     street: street ?? this.street,
     scope: scope ?? this.scope,
     radius: radius ?? this.radius,
+    hours: clearHours ? null : (hours ?? this.hours),
     createdAt: createdAt,
     updatedAt: syncNow(),
   );
@@ -249,6 +286,8 @@ class CustomSign {
     'street': street,
     'scope': scope,
     'radius': radius,
+    // Android Auto (CustomSignsStore.kt) cũng chỉ áp biển trong khung giờ này.
+    'hours': hours,
     'created_at': createdAt.toUtc().toIso8601String(),
     'updated_at': updatedAt.toUtc().toIso8601String(),
   };
@@ -300,7 +339,10 @@ class CustomSigns extends SyncedList<CustomSign> {
   List<CustomSign> activeNear(double lat, double lng, double? heading, String? street) {
     final out = <CustomSign>[];
     final name = street == null ? null : unaccent(street).trim();
+    final now = DateTime.now();
     for (final s in entries) {
+      // Ngoài khung giờ: biển không áp dụng.
+      if (!s.activeAtTime(now)) continue;
       final d = Geolocator.distanceBetween(lat, lng, s.lat, s.lng);
       if (s.scope == 'street') {
         if (name == null || s.street == null || d > streetRange || unaccent(s.street!).trim() != name) continue;

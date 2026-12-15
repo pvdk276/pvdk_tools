@@ -230,6 +230,7 @@ class NavigationController extends Controller
             'signs.*.street' => 'nullable|string|max:255',
             'signs.*.scope' => 'nullable|in:point,street',
             'signs.*.radius' => 'nullable|integer|between:20,5000',
+            'signs.*.hours' => ['nullable', 'string', 'regex:/^\d{2}:\d{2}-\d{2}:\d{2}$/'],
             'signs.*.created_at' => 'nullable|date',
         ]);
 

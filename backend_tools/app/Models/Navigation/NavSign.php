@@ -42,6 +42,7 @@ class NavSign extends Model
             'street' => $this->street,
             'scope' => $this->scope,
             'radius' => $this->radius,
+            'hours' => $this->hours,
             'created_at' => ($this->signed_at ?? $this->created_at)?->toIso8601ZuluString(),
             'updated_at' => $this->client_updated_at->toIso8601ZuluString('millisecond'),
             'deleted' => $this->trashed(),
