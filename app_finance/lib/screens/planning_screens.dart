@@ -1621,7 +1621,8 @@ Future<void> editRemainingActual(BuildContext context, dynamic d, {int? memberId
             if (toNum(d['card']) > 0) KV('− Thanh toán thẻ', m(d['card']), color: AppColors.expense),
             if (toNum(d['loan']) > 0) KV('− Trả vay', m(d['loan']), color: AppColors.expense),
             if (toNum(d['saving']) != 0) KV('− Gửi tích lũy', m(d['saving']), color: AppColors.expense),
-            KV('= Tự tính', m(computed), bold: true, icon: Icons.calculate_rounded),
+            if (toNum(d['other']) != 0) KV('± Khác', m(d['other'])),
+            KV('= Tổng số dư ví', m(computed), bold: true, icon: Icons.account_balance_wallet_rounded),
             const SizedBox(height: 8),
             MoneyField(
               controller: ctrl,
@@ -1629,7 +1630,7 @@ Future<void> editRemainingActual(BuildContext context, dynamic d, {int? memberId
               required: false,
               allowZero: true,
               icon: Icons.savings_rounded,
-              helper: member ? 'Tạo giao dịch "Chênh lệch" để khớp' : 'Để trống = tự tính',
+              helper: 'Khác số dư ví → tạo giao dịch "Chênh lệch" qua ví để khớp',
             ),
           ],
         ),
@@ -1642,44 +1643,35 @@ Future<void> editRemainingActual(BuildContext context, dynamic d, {int? memberId
   );
   if (ok != true || !context.mounted) return;
   final value = parseMoney(ctrl.text);
-  var adjust = false;
   final diff = value == null ? 0.0 : value - computed;
-  if (value != null && diff.abs() >= 1) {
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (c) => AppDialog(
-        icon: const Icon(Icons.compare_arrows_rounded),
-        title: Text('Chênh lệch ${diff > 0 ? '+' : '−'}${money(diff.abs())}'),
-        content: Text(
-          member
-              ? 'Số nhập ${diff > 0 ? 'cao' : 'thấp'} hơn số tự tính. Tạo giao dịch ${diff > 0 ? 'thu' : 'chi'} '
-                    '${money(diff.abs())} mục "Chênh lệch" (của bạn, qua ví đầu tiên của bạn) để khớp?'
-              : 'Số nhập ${diff > 0 ? 'cao' : 'thấp'} hơn số tự tính. Tạo giao dịch ${diff > 0 ? 'thu' : 'chi'} '
-                    '${money(diff.abs())} mục "Chênh lệch" để khớp, hay chỉ ghi nhận số mới (không tạo giao dịch)?',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Hủy')),
-          if (!member) TextButton(onPressed: () => Navigator.pop(c, 'set'), child: const Text('Chỉ ghi nhận số mới')),
-          FilledButton(onPressed: () => Navigator.pop(c, 'adjust'), child: const Text('Tạo giao dịch chênh lệch')),
-        ],
+  // Còn lại thực tế = tổng số dư ví: chỉ đổi được bằng giao dịch "Chênh lệch" qua ví.
+  if (value == null || diff.abs() < 1) return;
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (c) => AppDialog(
+      icon: const Icon(Icons.compare_arrows_rounded),
+      title: Text('Chênh lệch ${diff > 0 ? '+' : '−'}${money(diff.abs())}'),
+      content: Text(
+        'Số nhập ${diff > 0 ? 'cao' : 'thấp'} hơn tổng số dư ví. Tạo giao dịch ${diff > 0 ? 'thu' : 'chi'} '
+        '${money(diff.abs())} mục "Chênh lệch" (qua ví đầu tiên${member ? ' của thành viên' : ''}) để khớp?',
       ),
-    );
-    if (choice == null || !context.mounted) return;
-    adjust = choice == 'adjust';
-  }
-  // Thành viên: không có nhập tay → chỉ gửi khi cần tạo chênh lệch.
-  if (member && !adjust) return;
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Tạo giao dịch chênh lệch')),
+      ],
+    ),
+  );
+  if (go != true || !context.mounted) return;
   await runAction(
     context,
     () => s.api.put(s.api.f('remaining/actual'), {
       'year': s.year,
       'month': s.monthNo,
-      // Bằng số tự tính → bỏ nhập tay.
-      'amount': value == null || diff.abs() < 1 ? null : value,
-      'adjust': adjust,
+      'amount': value,
+      'adjust': true,
       'member_id': ?memberId,
     }),
-    success: adjust ? 'Đã tạo giao dịch chênh lệch' : 'Đã cập nhật Còn lại thực tế',
+    success: 'Đã tạo giao dịch chênh lệch',
   );
 }
 

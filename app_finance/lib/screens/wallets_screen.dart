@@ -203,9 +203,8 @@ class _AccountsTab extends StatelessWidget {
             (_) => AccountDetailScreen(id: list.first['id']),
           );
         }
-        final ledger = list
-            .where((a) => a['status'] == 'active')
-            .fold<double>(0, (t, a) => t + toNum(a['current_balance']));
+        // Cùng tập ví với Còn lại thực tế: mọi tài khoản chưa xóa, kể cả ngừng dùng.
+        final ledger = list.fold<double>(0, (t, a) => t + toNum(a['current_balance']));
         return ListView(
           padding: const EdgeInsets.only(bottom: 120),
           children: [

@@ -2381,7 +2381,7 @@ class _OverviewTab extends StatelessWidget {
                     ],
             ),
             PlanSection(
-              title: act['actual_input'] != null ? 'Thực tế (nhập tay)' : 'Thực tế (tự tính)',
+              title: 'Thực tế (theo số dư ví)',
               icon: Icons.savings_rounded,
               actions: [
                 // Lọc thành viên: chính người đó hoặc chủ hộ sửa được Còn lại thực tế của thành viên.
@@ -2409,7 +2409,7 @@ class _OverviewTab extends StatelessWidget {
                   '− Chi',
                   m(act['expense']),
                   color: AppColors.expense,
-                  hint: 'Đã thanh toán, không gồm chi bằng thẻ',
+                  hint: 'Đã trừ ví, không gồm chi bằng thẻ',
                   onTap: scoped ? null : () => showRemainingDetail(context, 'expense'),
                 ),
                 if (toNum(act['card']) > 0)
@@ -2423,13 +2423,9 @@ class _OverviewTab extends StatelessWidget {
                     color: AppColors.expense,
                     onTap: scoped ? null : () => showRemainingDetail(context, 'saving'),
                   ),
-                PlanLine(
-                  '= Còn lại thực tế',
-                  m(actual),
-                  bold: true,
-                  color: cs.primary,
-                  hint: act['actual_input'] != null ? 'Nhập tay (tự tính ${moneyShort(act['computed'])})' : null,
-                ),
+                if (toNum(act['other']) != 0)
+                  PlanLine('± Khác', m(act['other']), hint: 'Số dư đầu ví mới, giải ngân vay, chuyển ví…'),
+                PlanLine('= Còn lại thực tế', m(actual), bold: true, color: cs.primary, hint: 'Tổng số dư ví'),
               ],
             ),
             const _OverviewHeader('Thống kê theo loại danh mục', Icons.pie_chart_rounded),

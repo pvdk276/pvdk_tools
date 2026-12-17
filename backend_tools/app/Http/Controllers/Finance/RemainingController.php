@@ -74,10 +74,9 @@ class RemainingController extends Controller
     }
 
     /**
-     * Nhập tay Còn lại thực tế cuối tháng tài chính.
-     *  - adjust = true: tạo giao dịch "Chênh lệch" (+ thu / − chi) = số nhập − số tự tính, không lưu số nhập tay
-     *    (Còn lại tự tính sẽ khớp số mới).
-     *  - adjust = false: chỉ ghi nhận số mới (ghi đè số tự tính); amount = null → bỏ nhập tay.
+     * Nhập tay Còn lại thực tế cuối tháng tài chính: tạo giao dịch "Chênh lệch" (+ thu / − chi) = số nhập − số hiện tại
+     * qua ví đầu tiên, để Còn lại thực tế và tổng số dư ví cùng khớp số mới. amount = null → không đổi gì
+     * (chỉ xóa số nhập tay kiểu cũ nếu còn). Tham số adjust được bỏ qua.
      */
     public function updateActual(Request $request, Family $family, ReportService $reports)
     {
@@ -99,18 +98,19 @@ class RemainingController extends Controller
         $period = $family->period($year, $month);
 
         DB::transaction(function () use ($family, $period, $data, $year, $month, $reports) {
-            if (! ($data['adjust'] ?? false) || $data['amount'] === null) {
-                $period->update(['remaining_actual' => $data['amount'] ?? null]);
-
+            // Số nhập tay cũ (không còn dùng): Còn lại thực tế luôn = tổng số dư ví.
+            $period->update(['remaining_actual' => null]);
+            if ($data['amount'] === null) {
                 return;
             }
-            $period->update(['remaining_actual' => null]);
-            $diff = round((float) $data['amount'] - $reports->remainingActual($family, $year, $month)['computed'], 2);
+            $diff = round((float) $data['amount'] - $reports->remainingActual($family, $year, $month)['actual'], 2);
             if (abs($diff) < 0.005) {
                 return;
             }
-            // Ghi qua ví hoạt động đầu tiên để số dư ví luôn khớp Còn lại thực tế.
-            $this->createAdjustment($family, $year, $month, $diff, $family->accounts()->where('status', 'active')->orderBy('id')->first());
+            // Ghi qua ví hoạt động đầu tiên để số dư ví và Còn lại thực tế cùng đổi.
+            $account = $family->accounts()->where('status', 'active')->orderBy('id')->first();
+            abort_unless($account, 422, 'Chưa có tài khoản tiền để ghi chênh lệch.');
+            $this->createAdjustment($family, $year, $month, $diff, $account);
         });
 
         // Phiên bản mới (không dùng cache của lần tính trước khi tạo giao dịch chênh lệch).
@@ -132,6 +132,7 @@ class RemainingController extends Controller
         $diff = round((float) $amount - app(ReportService::class)->memberRemainingActual($family, $year, $month, $member)['actual'], 2);
         if (abs($diff) >= 0.005) {
             $account = $family->accounts()->where('status', 'active')->where('user_id', $member)->orderBy('id')->first();
+            abort_unless($account, 422, 'Thành viên chưa có tài khoản tiền để ghi chênh lệch.');
             DB::transaction(fn () => $this->createAdjustment($family, $year, $month, $diff, $account, $member));
         }
         $actual = app(ReportService::class)->memberRemainingActual($family, $year, $month, $member);
