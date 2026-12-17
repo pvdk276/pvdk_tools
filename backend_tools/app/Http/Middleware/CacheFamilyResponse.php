@@ -21,7 +21,7 @@ class CacheFamilyResponse
     private const TTL_HOURS = 12;
 
     /** Tăng khi đổi cấu trúc / cách tính của response → bỏ cache cũ ngay khi deploy. */
-    private const SCHEMA = 2;
+    private const SCHEMA = 3;
 
     public function handle(Request $request, Closure $next)
     {

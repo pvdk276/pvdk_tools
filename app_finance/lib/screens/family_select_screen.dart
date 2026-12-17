@@ -38,7 +38,16 @@ class FamilySelectScreen extends StatelessWidget {
                           if (i > 0) const Divider(indent: 72),
                           ListTile(
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                            leading: IconBubble(Icons.home_rounded, size: 44, filled: true, color: cs.primary),
+                            // Màu icon hộ = màu giao diện đã chọn cho hộ đó.
+                            leading: IconBubble(
+                              Icons.home_rounded,
+                              size: 44,
+                              filled: true,
+                              color: switch (list[i]['appearance']?['theme_color']) {
+                                final num c => Color(c.toInt()),
+                                _ => cs.primary,
+                              },
+                            ),
                             title: Text(list[i]['name'], style: const TextStyle(fontWeight: FontWeight.w600)),
                             subtitle: Row(
                               children: [
@@ -81,7 +90,7 @@ class FamilySelectScreen extends StatelessWidget {
           );
           if (name == null || name.isEmpty || !context.mounted) return;
           final f = await runAction(context, () => s.api.post('finance/families', {'name': name}));
-          if (f != null) await s.selectFamily(Map<String, dynamic>.from(f));
+          if (f != null) await s.selectFamily(Map<String, dynamic>.from(f), requirePasscode: false);
         },
       ),
     );

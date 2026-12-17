@@ -171,7 +171,7 @@ class TransactionService
 
         if ($tx->status === 'confirmed' && ! $unpaidExpense) {
             // Giao dịch đã thực chi/thu chỉ cho sửa thông tin mô tả; thay đổi tiền/tài khoản phải hủy và tạo lại.
-            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'details', 'reference_no', 'expense_group_id', 'performed_by', 'plan_item_id']));
+            $allowed = array_intersect_key($data, array_flip(['category_id', 'description', 'note', 'details', 'reference_no', 'expense_group_id', 'expense_group_item', 'performed_by', 'plan_item_id']));
             if (isset($allowed['category_id'])) {
                 $this->assertCategory($tx->family, $tx->kind, $allowed['category_id']);
             }
@@ -179,7 +179,14 @@ class TransactionService
                 $allowed['performed_by'] = $this->assertMember($tx->family, $allowed['performed_by']) ?? $tx->performed_by;
             }
             if (array_key_exists('expense_group_id', $allowed)) {
-                $allowed['expense_group_id'] = $tx->kind === 'expense' ? $this->assertGroup($tx->family, $allowed['expense_group_id']) : null;
+                $allowed['expense_group_id'] = in_array($tx->kind, ['expense', 'income'], true)
+                    ? $this->assertGroup($tx->family, $allowed['expense_group_id'], $tx->kind) : null;
+            }
+            if (array_key_exists('expense_group_id', $allowed) || array_key_exists('expense_group_item', $allowed)) {
+                $allowed['expense_group_item'] = $this->assertGroupItem(
+                    $allowed['expense_group_id'] ?? (array_key_exists('expense_group_id', $allowed) ? null : $tx->expense_group_id),
+                    $allowed['expense_group_item'] ?? (array_key_exists('expense_group_item', $allowed) ? null : $tx->expense_group_item),
+                );
             }
             if (array_key_exists('plan_item_id', $allowed)) {
                 $allowed['plan_item_id'] = $this->assertPlanItem($tx->family, $tx->kind, $allowed['plan_item_id']);
@@ -201,7 +208,7 @@ class TransactionService
         $merged = array_merge($tx->only([
             'kind', 'expense_nature', 'category_id', 'transaction_date', 'description', 'amount', 'currency',
             'payment_method', 'financial_account_id', 'to_account_id', 'credit_card_id', 'reference_no', 'note',
-            'details', 'expense_group_id', 'recurring_expense_id', 'plan_item_id',
+            'details', 'expense_group_id', 'expense_group_item', 'recurring_expense_id', 'plan_item_id',
         ]), ['recurring_period' => $tx->recurring_period?->toDateString()], $data, ['status' => $tx->status]);
         if ((array_key_exists('transaction_date', $data) || $tx->next_period) && ! array_key_exists('recurring_period', $data)) {
             // Đổi ngày, hoặc trước đây tính vào tháng sau (thẻ) → tháng của khoản cha tính lại theo ngày/kỳ sao kê mới.
@@ -434,8 +441,9 @@ class TransactionService
             }
         }
 
-        if ($kind !== 'expense') {
+        if ($kind === 'transfer') {
             $data['expense_group_id'] = null;
+            $data['expense_group_item'] = null;
         }
         // Khoản kế hoạch chi/thu phát sinh thêm (cùng loại thu/chi).
         $data['plan_item_id'] = $this->assertPlanItem($family, $kind, $data['plan_item_id'] ?? null);
@@ -459,6 +467,10 @@ class TransactionService
         $this->assertCategory($family, $kind, $data['category_id'] ?? null);
         $data['to_account_id'] = null;
 
+        // Khoản chi / khoản thu có chi tiết (cùng loại với giao dịch) và hạng mục của nó.
+        $data['expense_group_id'] = $this->assertGroup($family, $data['expense_group_id'] ?? null, $kind);
+        $data['expense_group_item'] = $this->assertGroupItem($data['expense_group_id'], $data['expense_group_item'] ?? null);
+
         if ($kind === 'income') {
             $data['payment_method'] = 'bank';
             $data['credit_card_id'] = null;
@@ -470,7 +482,6 @@ class TransactionService
 
         // expense
         $data['expense_nature'] ??= 'consumption';
-        $data['expense_group_id'] = $this->assertGroup($family, $data['expense_group_id'] ?? null);
         if (($data['payment_method'] ?? null) === 'credit_card') {
             $data['financial_account_id'] = null;
             if (empty($data['credit_card_id']) || ! CreditCard::where('family_id', $family->id)->whereKey($data['credit_card_id'])->exists()) {
@@ -548,14 +559,28 @@ class TransactionService
         return (int) $id;
     }
 
-    /** Khoản chi có chi tiết phải thuộc cùng gia đình. */
-    private function assertGroup(Family $family, $id): ?int
+    /** Hạng mục phải thuộc khoản chi đang gắn; không có khoản chi → bỏ hạng mục. */
+    private function assertGroupItem(?int $groupId, $key): ?string
+    {
+        if (! $groupId || $key === null || $key === '') {
+            return null;
+        }
+        if (! in_array((string) $key, ExpenseGroup::findOrFail($groupId)->itemKeys(), true)) {
+            throw ValidationException::withMessages(['expense_group_item' => 'Hạng mục không thuộc khoản chi đã chọn.']);
+        }
+
+        return (string) $key;
+    }
+
+    /** Khoản chi / thu có chi tiết phải thuộc cùng gia đình và cùng loại với giao dịch. */
+    private function assertGroup(Family $family, $id, string $kind = 'expense'): ?int
     {
         if (empty($id)) {
             return null;
         }
-        if (! ExpenseGroup::where('family_id', $family->id)->whereKey($id)->exists()) {
-            throw ValidationException::withMessages(['expense_group_id' => 'Khoản chi không hợp lệ.']);
+        if (! ExpenseGroup::where('family_id', $family->id)->where('kind', $kind)->whereKey($id)->exists()) {
+            throw ValidationException::withMessages(['expense_group_id' => $kind === 'income'
+                ? 'Khoản thu có chi tiết không hợp lệ.' : 'Khoản chi không hợp lệ.']);
         }
 
         return (int) $id;

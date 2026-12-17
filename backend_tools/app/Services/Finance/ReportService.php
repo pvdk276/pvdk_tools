@@ -155,9 +155,9 @@ class ReportService
                     ->orWhere(fn ($q) => $q->whereNull('assignee_id')
                         ->whereIn('asset_id', $this->memberAssetIds($family, $memberId)))))
                 ->whereDate('period', RecurringExpense::periodKey($year, $month))->get(['amount']);
-            // Khoản chi có chi tiết giao cho thành viên: tính vào chi phát sinh.
-            $groups = $kind === 'expense'
-                ? $family->expenseGroups()->inPeriod($year, $month)->where('assignee_id', $memberId)->get(['planned_amount'])
+            // Khoản chi / thu có chi tiết giao cho thành viên: tính vào phát sinh thêm.
+            $groups = in_array($kind, ['expense', 'income'], true)
+                ? $family->expenseGroups()->ofKind($kind)->inPeriod($year, $month)->where('assignee_id', $memberId)->get(['planned_amount'])
                 : collect();
             if ($fixed->isEmpty() && $items->isEmpty() && $groups->isEmpty()) {
                 return null;
@@ -673,7 +673,7 @@ class ReportService
         $txs = $family->transactions()->where('status', 'confirmed')->where('kind', 'expense') // gồm cả chưa thanh toán
             ->whereNotNull('expense_group_id')
             ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
-            ->with(['group:id,name,planned_amount', 'category:id,name', 'performer:id,name'])
+            ->with(['group:id,name,planned_amount,details', 'category:id,name', 'performer:id,name'])
             ->orderBy('transaction_date')->orderBy('id')->get();
 
         return $txs->groupBy('expense_group_id')->map(function ($items) {
@@ -936,9 +936,9 @@ class ReportService
         foreach (['income', 'expense', 'saving'] as $kind) {
             $fixed = $fixedOf($kind);
             $items = $itemsOf($kind);
-            // Khoản chi có chi tiết giao cho thành viên (không trả bằng thẻ).
-            $groups = $kind === 'expense'
-                ? $family->expenseGroups()->inPeriod($year, $month)->where('assignee_id', $memberId)->get(['planned_amount'])
+            // Khoản chi / thu có chi tiết giao cho thành viên (chi: không trả bằng thẻ).
+            $groups = $kind !== 'saving'
+                ? $family->expenseGroups()->ofKind($kind)->inPeriod($year, $month)->where('assignee_id', $memberId)->get(['planned_amount'])
                 : collect();
             $has = $has || $fixed->isNotEmpty() || $items->isNotEmpty() || $groups->isNotEmpty();
             $totals[$kind] = round((float) $fixed->sum('amount') + (float) $items->sum('amount')
@@ -1049,10 +1049,8 @@ class ReportService
             foreach ($planItems as $pi) {
                 $sum += $pi['paid'] ? 0 : max((float) $pi['amount'] - (float) $pi['actual_amount'], (float) $pi['pending_amount'], 0);
             }
-            if ($kind === 'expense') {
-                foreach ($family->expenseGroups()->inPeriod($y, $m)->where('assignee_id', $memberId)->get() as $g) {
-                    $sum += $g->plannedLeft();
-                }
+            foreach ($family->expenseGroups()->ofKind($kind)->inPeriod($y, $m)->where('assignee_id', $memberId)->get() as $g) {
+                $sum += $g->plannedLeft();
             }
 
             return $sum;
@@ -1331,21 +1329,21 @@ class ReportService
                     (float) $done->where('recurring_expense_id', $i['id'])->sum('amount'), 'Ngày '.$i['day_of_month']);
             }
             $loose = $done->reject(fn ($t) => $t->recurring_expense_id && in_array($t->recurring_expense_id, $fixedIds));
-            if ($kind === 'expense') {
-                // Khoản chi có chi tiết của tháng: KH = dự kiến, TT = chi tiết (chưa tích: gồm cả chi tiết chưa thanh toán).
-                $groups = $family->expenseGroups()->inPeriod($year, $month)->orderBy('id')->get();
-                $recorded = $family->transactions()->where('kind', 'expense')->where('status', 'confirmed')
-                    ->where('payment_method', '!=', 'credit_card')->whereNull('recurring_expense_id')
-                    ->whereIn('expense_group_id', $groups->pluck('id'))->whereBetween('report_date', $range)
-                    ->selectRaw('expense_group_id, SUM(amount) as total')->groupBy('expense_group_id')->pluck('total', 'expense_group_id');
-                foreach ($groups as $g) {
-                    $spent = (float) $loose->where('expense_group_id', $g->id)->sum('amount');
-                    $paid = $g->paid_at !== null;
-                    $rows[] = $row($g->name, null, (float) $g->planned_amount,
-                        $paid ? $spent : max($spent, (float) ($recorded[$g->id] ?? 0)), 'group', 'Có chi tiết', $paid);
-                }
-                $loose = $loose->reject(fn ($t) => $t->expense_group_id && $groups->contains('id', $t->expense_group_id));
+            // Khoản chi / thu có chi tiết của tháng: KH = tổng hạng mục (hoặc dự kiến), TT = giao dịch của khoản
+            // (chưa tích: gồm cả giao dịch đã ghi nhận chưa thanh toán / chưa nhận).
+            $groups = $family->expenseGroups()->ofKind($kind)->inPeriod($year, $month)->orderBy('id')->get();
+            $recorded = $family->transactions()->where('kind', $kind)->whereIn('status', ['confirmed', 'draft'])
+                ->when($kind === 'expense', fn ($q) => $q->where('status', 'confirmed')->where('payment_method', '!=', 'credit_card'))
+                ->whereNull('recurring_expense_id')
+                ->whereIn('expense_group_id', $groups->pluck('id'))->whereBetween('report_date', $range)
+                ->selectRaw('expense_group_id, SUM(amount) as total')->groupBy('expense_group_id')->pluck('total', 'expense_group_id');
+            foreach ($groups as $g) {
+                $spent = (float) $loose->where('expense_group_id', $g->id)->sum('amount');
+                $paid = $g->paid_at !== null;
+                $rows[] = $row($g->name, null, (float) $g->planned_amount,
+                    $paid ? $spent : max($spent, (float) ($recorded[$g->id] ?? 0)), 'group', 'Có chi tiết', $paid);
             }
+            $loose = $loose->reject(fn ($t) => $t->expense_group_id && $groups->contains('id', $t->expense_group_id));
             // Kế hoạch phát sinh thêm theo từng khoản: TT = giao dịch gắn vào khoản.
             // Còn lại = phần KH chưa chi, nhưng không ít hơn số đã ghi nhận mà chưa thanh toán.
             $planItems = PlanItem::where('family_id', $family->id)->where('kind', $kind)
@@ -1415,17 +1413,19 @@ class ReportService
         $transferIn = (float) $items->where('kind', 'expense')->where('is_transfer', true)->sum('amount');
         $recurring['income'] = ($recurring['income'] ?? 0) + $transferIn;
         $obligations = app(PlanObligationService::class);
-        // Khoản chi có chi tiết áp dụng cho tháng: kế hoạch chi của tháng (không trả bằng thẻ).
-        $groups = round((float) $family->expenseGroups()->inPeriod($year, $month)->sum('planned_amount'), 2);
+        // Khoản chi / thu có chi tiết áp dụng cho tháng: kế hoạch chi (không trả bằng thẻ) / kế hoạch thu của tháng.
+        $groups = round((float) $family->expenseGroups()->ofKind('expense')->inPeriod($year, $month)->sum('planned_amount'), 2);
+        $incomeGroups = round((float) $family->expenseGroups()->ofKind('income')->inPeriod($year, $month)->sum('planned_amount'), 2);
 
         // Kế hoạch thu/chi phát sinh thêm theo từng khoản.
         $incomeItems = PlanItem::totalFor($family->id, 'income', $year, $month);
         $expenseItems = PlanItem::totalFor($family->id, 'expense', $year, $month);
 
         return [
-            'income' => round((float) ($rows['income'] ?? 0) + ($recurring['income'] ?? 0) + $incomeItems, 2),
+            'income' => round((float) ($rows['income'] ?? 0) + ($recurring['income'] ?? 0) + $incomeGroups + $incomeItems, 2),
             'expense' => round((float) ($rows['expense'] ?? 0) + ($recurring['expense'] ?? 0) + $groups + $expenseItems, 2),
             'expense_groups' => $groups,
+            'income_groups' => $incomeGroups,
             // Tách: cố định (thu/chi cố định hàng tháng) và phát sinh thêm (nhập theo danh mục).
             'income_fixed' => round($recurring['income'] ?? 0, 2),
             'expense_fixed' => round($recurring['expense'] ?? 0, 2),
@@ -1468,13 +1468,11 @@ class ReportService
         $recurringActual = $family->transactions()->spent()->where('kind', $type)->whereNotNull('recurring_expense_id')
             ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
             ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id');
-        // Thực tế thuộc khoản chi có chi tiết của tháng (hiện ở mục riêng) → không tính vào phát sinh thêm.
-        $groupActual = $type === 'expense'
-            ? $family->transactions()->spent()->where('kind', 'expense')->whereNull('recurring_expense_id')
-                ->whereIn('expense_group_id', $family->expenseGroups()->inPeriod($year, $month)->select('id'))
-                ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
-                ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id')
-            : collect();
+        // Thực tế thuộc khoản chi / thu có chi tiết của tháng (hiện ở mục riêng) → không tính vào phát sinh thêm.
+        $groupActual = $family->transactions()->spent()->where('kind', $type)->whereNull('recurring_expense_id')
+            ->whereIn('expense_group_id', $family->expenseGroups()->ofKind($type)->inPeriod($year, $month)->select('id'))
+            ->whereBetween('report_date', [$start->toDateString(), $end->toDateString()])
+            ->selectRaw('category_id, SUM(amount) as total')->groupBy('category_id')->pluck('total', 'category_id');
 
         // Thực tế gắn vào khoản kế hoạch phát sinh thêm (hiện theo từng khoản) → không tính lại theo danh mục.
         $itemActual = $family->transactions()->spent()->where('kind', $type)->whereNull('recurring_expense_id')
@@ -1679,7 +1677,7 @@ class ReportService
     public function cachedTimeline(Family $family, int $year, bool $refresh = false, ?int $memberId = null): array
     {
         $version = Cache::get(EnsureFamilyMember::versionKey($family->id), '0');
-        $key = "finance:timeline:v6:{$family->id}:{$year}:{$version}".($memberId ? ":m{$memberId}" : '');
+        $key = "finance:timeline:v7:{$family->id}:{$year}:{$version}".($memberId ? ":m{$memberId}" : '');
         if ($refresh) {
             Cache::forget($key);
         }

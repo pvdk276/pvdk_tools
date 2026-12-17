@@ -13,6 +13,7 @@ class AppState extends ChangeNotifier {
           api ?? ApiClient(baseUrl: _prefs.getString('base_url') ?? defaultBaseUrl, token: _prefs.getString('token')) {
     this.api.familyId ??= _prefs.getInt('family_id');
     this.api.onUnauthorized = () => logout();
+    _loadLookLocal();
     // Mở app khi đã bật mã khóa → khóa ngay.
     locked = passcodeOn && loggedIn;
   }
@@ -96,22 +97,93 @@ class AppState extends ChangeNotifier {
   final SharedPreferences _prefs;
   final ApiClient api;
 
-  /// Màu theme (màu gốc ARGB) và chế độ sáng/tối — lưu trên máy.
-  int? get themeColor => _prefs.getInt('theme_color');
-  String get themeMode => _prefs.getString('theme_mode') ?? 'system';
+  // ───────── Giao diện theo từng hộ (đồng bộ server: family_members.appearance) ─────────
+  //  Lưu bản sao trên máy (look_<familyId>, look_img_<familyId>) để mở app có ngay; vào hộ → tải từ server.
+  //  Chưa có trên máy → lấy cài đặt chung cũ (trước khi tách theo hộ) làm mặc định.
+
+  Map<String, dynamic> _look = {};
+  String? _lookImage;
+
+  String get _lookKey => 'look_${api.familyId ?? 0}';
+  String get _lookImageKey => 'look_img_${api.familyId ?? 0}';
+
+  void _loadLookLocal() {
+    final raw = _prefs.getString(_lookKey);
+    if (raw != null) {
+      try {
+        _look = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      } catch (_) {
+        _look = {};
+      }
+      _lookImage = _prefs.getString(_lookImageKey);
+      return;
+    }
+    // Cài đặt chung cũ.
+    _look = {
+      'theme_color': ?_prefs.getInt('theme_color'),
+      'theme_mode': ?_prefs.getString('theme_mode'),
+      'hero_style': ?_prefs.getString('hero_style'),
+      'hero_overlay': ?_prefs.getDouble('hero_overlay'),
+      'hero_align_x': ?_prefs.getDouble('hero_align_x'),
+      'hero_align_y': ?_prefs.getDouble('hero_align_y'),
+      'hero_zoom': ?_prefs.getDouble('hero_zoom'),
+    };
+    _lookImage = _prefs.getString('hero_image');
+  }
+
+  Future<void> _saveLookLocal() async {
+    await _prefs.setString(_lookKey, jsonEncode(_look));
+    _lookImage == null ? await _prefs.remove(_lookImageKey) : await _prefs.setString(_lookImageKey, _lookImage!);
+  }
+
+  /// Gửi thay đổi giao diện lên server (không chặn giao diện; lỗi mạng → lần vào hộ sau tự đồng bộ lại).
+  void _pushLook(Map<String, dynamic> appearance, {bool image = false}) {
+    if (api.familyId == null || !loggedIn) return;
+    api
+        .put(api.f('appearance'), {
+          if (appearance.isNotEmpty) 'appearance': appearance,
+          if (image) 'hero_image': _lookImage,
+        })
+        .then((_) => _prefs.remove('${_lookKey}_dirty'), onError: (_) => _prefs.setBool('${_lookKey}_dirty', true));
+  }
+
+  /// Vào hộ: lấy giao diện từ server. Server chưa có (lần đầu) hoặc máy còn thay đổi chưa gửi → gửi bản trên máy lên.
+  Future<void> _syncLook() async {
+    if (api.familyId == null) return;
+    final key = _lookKey;
+    try {
+      final r = Map<String, dynamic>.from(await api.get(api.f('appearance')) as Map);
+      if (key != _lookKey) return; // đã đổi hộ
+      final server = r['appearance'] is Map ? Map<String, dynamic>.from(r['appearance']) : null;
+      if (server == null || server.isEmpty || (_prefs.getBool('${key}_dirty') ?? false)) {
+        if (_look.isNotEmpty || _lookImage != null) _pushLook(_look, image: true);
+        return;
+      }
+      _look = server;
+      _lookImage = r['hero_image'] as String?;
+      await _saveLookLocal();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Màu theme (màu gốc ARGB) và chế độ sáng/tối của hộ hiện tại.
+  int? get themeColor => (_look['theme_color'] as num?)?.toInt();
+  String get themeMode => _look['theme_mode'] as String? ?? 'system';
 
   Future<void> setTheme({int? color, String? mode}) async {
-    if (color != null) await _prefs.setInt('theme_color', color);
-    if (mode != null) await _prefs.setString('theme_mode', mode);
+    final change = {'theme_color': ?color, 'theme_mode': ?mode};
+    _look.addAll(change);
     notifyListeners();
+    await _saveLookLocal();
+    _pushLook(change);
   }
 
   /// Nền thẻ "Còn lại" ở Tổng quan: 'gradient' (mặc định), tên hoa văn (stripes, dots… — xem markPatterns) hoặc 'image'.
-  String get heroStyle => _prefs.getString('hero_style') ?? 'gradient';
+  String get heroStyle => _look['hero_style'] as String? ?? 'gradient';
 
-  /// Ảnh nền thẻ "Còn lại" (JPG đã thu nhỏ, lưu base64 trên máy). Giải mã một lần rồi nhớ.
+  /// Ảnh nền thẻ "Còn lại" (JPG đã thu nhỏ, base64). Giải mã một lần rồi nhớ.
   Uint8List? get heroImage {
-    final raw = _prefs.getString('hero_image');
+    final raw = _lookImage;
     if (raw == null) return null;
     if (_heroImageRaw != raw) {
       _heroImageRaw = raw;
@@ -127,13 +199,15 @@ class AppState extends ChangeNotifier {
   String? _heroImageRaw;
   Uint8List? _heroImage;
 
+  double _lookNum(String k, double d) => (_look[k] as num?)?.toDouble() ?? d;
+
   /// Độ đậm lớp phủ trên ảnh nền (0.2–0.85) để chữ trắng luôn đọc rõ.
-  double get heroOverlay => _prefs.getDouble('hero_overlay') ?? .5;
+  double get heroOverlay => _lookNum('hero_overlay', .5);
 
   /// Vị trí ảnh trong thẻ (điểm neo -1…1 theo mỗi chiều) và mức phóng to (1 = vừa khít thẻ).
-  double get heroAlignX => _prefs.getDouble('hero_align_x') ?? 0;
-  double get heroAlignY => _prefs.getDouble('hero_align_y') ?? 0;
-  double get heroZoom => _prefs.getDouble('hero_zoom') ?? 1;
+  double get heroAlignX => _lookNum('hero_align_x', 0);
+  double get heroAlignY => _lookNum('hero_align_y', 0);
+  double get heroZoom => _lookNum('hero_zoom', 1);
 
   /// Đổi nền thẻ "Còn lại". [image] chỉ dùng khi chọn ảnh mới.
   Future<void> setHero({
@@ -144,20 +218,28 @@ class AppState extends ChangeNotifier {
     double? alignY,
     double? zoom,
   }) async {
-    if (image != null) await _prefs.setString('hero_image', base64Encode(image));
-    if (style != null) await _prefs.setString('hero_style', style);
-    if (overlay != null) await _prefs.setDouble('hero_overlay', overlay.clamp(.2, .85));
-    if (alignX != null) await _prefs.setDouble('hero_align_x', alignX.clamp(-1, 1));
-    if (alignY != null) await _prefs.setDouble('hero_align_y', alignY.clamp(-1, 1));
-    if (zoom != null) await _prefs.setDouble('hero_zoom', zoom.clamp(1, 4));
+    if (image != null) _lookImage = base64Encode(image);
+    final change = <String, dynamic>{
+      'hero_style': ?style,
+      'hero_overlay': ?overlay?.clamp(.2, .85),
+      'hero_align_x': ?alignX?.clamp(-1, 1),
+      'hero_align_y': ?alignY?.clamp(-1, 1),
+      'hero_zoom': ?zoom?.clamp(1, 4),
+    };
+    _look.addAll(change);
     notifyListeners();
+    await _saveLookLocal();
+    _pushLook(change, image: image != null);
   }
 
   /// Bỏ ảnh nền (về nền mặc định).
   Future<void> clearHeroImage() async {
-    await _prefs.remove('hero_image');
-    if (heroStyle == 'image') await _prefs.setString('hero_style', 'gradient');
+    _lookImage = null;
+    final change = <String, dynamic>{if (heroStyle == 'image') 'hero_style': 'gradient'};
+    _look.addAll(change);
     notifyListeners();
+    await _saveLookLocal();
+    _pushLook(change, image: true);
   }
 
   /// Bật / tắt trợ lý AI (lưu trên máy). Tắt: ẩn icon + bong bóng trợ lý, nhấn giữ để hỏi, quét hóa đơn.
@@ -442,17 +524,26 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> selectFamily(Map<String, dynamic> f) async {
+  /// Chọn / đổi hộ. Máy có mã khóa → khóa lại, phải nhập mã mới xem được dữ liệu hộ
+  /// ([requirePasscode] = false khi vào hộ vừa tạo — chưa có dữ liệu).
+  Future<void> selectFamily(Map<String, dynamic> f, {bool requirePasscode = true}) async {
+    if (requirePasscode && passcodeOn && loggedIn) locked = true;
     family = f;
     api.familyId = f['id'] as int;
     await _prefs.setInt('family_id', api.familyId!);
     month = currentPeriod;
     notes = {};
     _memberFilterSet = false;
+    // Giao diện của hộ: bản trên máy (hoặc màu trong danh sách hộ) ngay, rồi đồng bộ server.
+    _loadLookLocal();
+    if (f['appearance'] is Map && (f['appearance'] as Map).isNotEmpty) {
+      _look = Map<String, dynamic>.from(f['appearance']);
+    }
     revision++;
     notifyListeners();
     loadNotes();
     _loadMembers();
+    _syncLook();
   }
 
   /// Danh sách gia đình không kèm thành viên → tải thêm để dùng cho bộ lọc / gán kế hoạch.
@@ -474,6 +565,7 @@ class AppState extends ChangeNotifier {
       revision++;
       notifyListeners();
       loadNotes();
+      _syncLook();
     } catch (_) {}
   }
 
@@ -491,6 +583,7 @@ class AppState extends ChangeNotifier {
     notes = {};
     api.familyId = null;
     await _prefs.remove('family_id');
+    _loadLookLocal();
     notifyListeners();
   }
 

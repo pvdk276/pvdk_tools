@@ -293,7 +293,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               s.api.get(s.api.f('budgets'), query: {...period, 'type': k}),
               s.api.get(s.api.f('plan-items'), query: {...period, 'kind': k}),
             ],
-            s.api.get(s.api.f('expense-groups'), query: period),
+            s.api.get(s.api.f('expense-groups'), query: {...period, 'kind': 'all'}),
           ]);
         },
         builder: (context, data, reload) {
@@ -607,8 +607,8 @@ class _MonthPlan extends StatelessWidget {
         actual += toNum(i['actual']);
         rows.add(_ParentRow(i, kind: k));
       }
-      if (k == 'expense' && member == null) {
-        for (final g in groups) {
+      if (member == null) {
+        for (final g in groups.where((g) => (g['kind'] ?? 'expense') == k)) {
           planned += toNum(g['planned_amount']);
           actual += toNum(g['actual_amount']);
           rows.add(_groupRow(context, g));

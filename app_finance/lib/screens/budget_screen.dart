@@ -214,8 +214,8 @@ class _BudgetTab extends StatelessWidget {
         return [
           await s.api.get(s.api.f('budgets'), query: {...q, 'type': type}),
           await s.api.get(s.api.f('recurring-expenses'), query: {...q, 'kind': type}),
-          // Khoản chi có chi tiết áp dụng cho tháng này.
-          _expense ? await s.api.get(s.api.f('expense-groups'), query: q) : const [],
+          // Khoản chi / thu có chi tiết áp dụng cho tháng này.
+          await s.api.get(s.api.f('expense-groups'), query: {...q, 'kind': type}),
           // Kế hoạch phát sinh thêm theo từng khoản.
           await s.api.get(s.api.f('plan-items'), query: {...q, 'kind': type}),
         ];
@@ -269,11 +269,11 @@ class _BudgetTab extends StatelessWidget {
               hint: _expense
                   ? 'Kế hoạch chi = chi cố định + khoản chi có chi tiết + chi phát sinh thêm. '
                         'Thực tế gồm cả khoản đã nhập chưa thanh toán.'
-                  : 'Kế hoạch thu = thu cố định + thu phát sinh thêm.',
+                  : 'Kế hoạch thu = thu cố định + khoản thu có chi tiết + thu phát sinh thêm.',
             ),
             // Phía trên: cố định hàng tháng. Phía dưới: phát sinh thêm theo danh mục.
             RecurringChecklist(recurring),
-            if (_expense) _GroupSection(groups, planned: groupPlanned),
+            _GroupSection(groups, planned: groupPlanned, kind: type),
             PlanSection(
               title: '${_expense ? 'Chi' : 'Thu'} phát sinh thêm',
               icon: Icons.category_rounded,
@@ -745,27 +745,29 @@ Future<void> togglePlanItem(BuildContext context, dynamic i, String type) async 
   );
 }
 
-/// Khoản chi có chi tiết của tháng: KH = dự kiến, TT = các chi tiết; tích "Đã thanh toán" như khoản cố định.
+/// Khoản chi / thu có chi tiết của tháng: KH = tổng hạng mục (hoặc dự kiến), TT = các giao dịch;
+/// tích "Đã thanh toán" / "Đã nhận" như khoản cố định.
 class _GroupSection extends StatelessWidget {
-  const _GroupSection(this.groups, {required this.planned});
+  const _GroupSection(this.groups, {required this.planned, required this.kind});
 
   final List groups;
   final double planned;
+  final String kind;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return PlanSection(
-      title: 'Khoản chi có chi tiết',
+      title: 'Khoản ${groupWord(kind)} có chi tiết',
       icon: Icons.folder_open_rounded,
-      color: groupColor,
+      color: kind == 'income' ? AppColors.income : groupColor,
       planned: planned,
       actual: groups.fold<double>(0, (a, g) => a + toNum(g['actual_amount'])),
-      empty: 'Chưa có khoản chi có chi tiết trong tháng.',
+      empty: 'Chưa có khoản ${groupWord(kind)} có chi tiết trong tháng.',
       footer: TextButton.icon(
         icon: const Icon(Icons.add_rounded, size: 18),
-        label: const Text('Thêm khoản chi có chi tiết'),
-        onPressed: () => showGroupForm(context),
+        label: Text('Thêm khoản ${groupWord(kind)} có chi tiết'),
+        onPressed: () => showGroupForm(context, kind: kind),
       ),
       children: [
         for (final g in groups)
@@ -788,9 +790,14 @@ class _GroupSection extends StatelessWidget {
                           style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                         ),
                         planMeta(context, [
-                          ('${g['items_count']} chi tiết', null),
+                          if (List.from(g['details'] ?? []).isNotEmpty)
+                            ('${List.from(g['details']).length} hạng mục', null),
+                          ('${g['items_count']} giao dịch', null),
                           if (toNum(g['pending_amount']) > 0)
-                            ('Chưa thanh toán ${moneyShort(g['pending_amount'])}', AppColors.warning),
+                            (
+                              '${kind == 'income' ? 'Chưa nhận' : 'Chưa thanh toán'} ${moneyShort(g['pending_amount'])}',
+                              AppColors.warning,
+                            ),
                         ]),
                       ],
                     ),

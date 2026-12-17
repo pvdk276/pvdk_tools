@@ -26,6 +26,7 @@ class TransactionFormScreen extends StatefulWidget {
     this.existing,
     this.initialKind = 'expense',
     this.initialGroupId,
+    this.initialGroupItem,
     this.initialParent,
     this.initialDate,
     this.initialCategoryId,
@@ -56,6 +57,9 @@ class TransactionFormScreen extends StatefulWidget {
 
   /// Mở từ màn "Khoản chi có chi tiết": chi tiết mới tự thuộc khoản chi này.
   final int? initialGroupId;
+
+  /// Hạng mục (key) của khoản chi có chi tiết: ghi chi cho hạng mục này.
+  final String? initialGroupItem;
 
   @override
   State<TransactionFormScreen> createState() => _TransactionFormScreenState();
@@ -100,6 +104,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   /// Còn lại thực tế của tháng tài chính mà giao dịch được tính vào (null = chưa tải / không xem được).
   double? _remainingActual;
   int? _groupId;
+  String? _groupItem;
   List _groups = [];
 
   /// Khoản cố định (cha) của tháng: số tiền giao dịch tính vào thực tế của khoản đó.
@@ -178,6 +183,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       _note.text = e['note'] ?? '';
       _hasReceipt = e['has_receipt'] == true;
       _groupId = e['expense_group_id'];
+      _groupItem = e['expense_group_item'];
       _performerId = e['performed_by'];
       _parentId = e['recurring_expense_id'];
       _planItemId = e['plan_item_id'];
@@ -225,7 +231,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         api.get(api.f('categories')),
         api.get(api.f('accounts')),
         api.get(api.f('credit-cards')),
-        api.get(api.f('expense-groups'), query: {'status': 'open'}),
+        api.get(api.f('expense-groups'), query: {'status': 'open', 'kind': 'all'}),
         api.get(api.f('')),
       ]);
       setState(() {
@@ -236,7 +242,10 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         final fam = r[4] as Map;
         _members = List.from(fam['members'] ?? []);
         _performerId ??= fam['me'] as int?;
-        _groupId ??= widget.initialGroupId;
+        if (_groupId == null && widget.initialGroupId != null) {
+          _groupId = widget.initialGroupId;
+          _groupItem = widget.initialGroupItem;
+        }
         // Khoản chi đã đóng nhưng giao dịch đang thuộc về nó vẫn phải hiển thị được.
         if (_groupId != null && !_groups.any((g) => g['id'] == _groupId)) {
           _groups = [
@@ -440,7 +449,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       if (card) 'credit_card_id': _cardId,
       if (!_isEdit) 'status': 'confirmed',
       if (_showPaid) 'paid': _paid,
-      if (_kind == 'expense') 'expense_group_id': _groupId,
+      if (_kind != 'transfer') 'expense_group_id': _groupId,
+      if (_kind != 'transfer') 'expense_group_item': _groupId == null ? null : _groupItem,
       if (_performerId != null) 'performed_by': _performerId,
       if (!_isEdit && (_kind == 'expense' || _kind == 'income') && _recurring) 'make_recurring': true,
       if (_kind != 'transfer' && !_recurring) 'recurring_expense_id': _parentId,
@@ -729,6 +739,8 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                               _kind = v.first;
                               _categoryId = null;
                               _parentId = null;
+                              _groupId = null; // khoản có chi tiết theo loại thu/chi
+                              _groupItem = null;
                               _catsExpanded = false;
                             });
                             _periodChanged();
@@ -800,6 +812,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
       // Chi: một ô chọn chung cho khoản chi cố định và khoản chi có chi tiết.
       if (!_recurring && (_kind == 'expense' || parents.isNotEmpty || planItems.isNotEmpty))
         _linkDropdown(parents, planItems),
+        if (_kind != 'transfer') _groupItemDropdown(),
       if (canRecurring)
         SwitchListTile(
           dense: true,
@@ -1038,27 +1051,63 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     _periodChanged();
   }
 
+  /// Hạng mục của khoản chi có chi tiết đang chọn (chỉ hiện khi khoản chi có hạng mục).
+  Widget _groupItemDropdown() {
+    final g = _groups.cast<dynamic>().firstWhere((g) => g['id'] == _groupId, orElse: () => null);
+    final items = List.from(g?['details'] ?? const []);
+    if (_groupId == null || items.isEmpty) return const SizedBox.shrink();
+    final value = items.any((i) => i['key'] == _groupItem) ? _groupItem : null;
+    return DropdownButtonFormField<String?>(
+      key: ValueKey('group-item-$_groupId-${items.length}'),
+      initialValue: value,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Hạng mục',
+        prefixIcon: Icon(Icons.list_alt_rounded, color: groupColor),
+      ),
+      items: [
+        const DropdownMenuItem<String?>(value: null, child: Text('— Chưa phân hạng mục —')),
+        for (final i in items)
+          DropdownMenuItem<String?>(
+            value: i['key'],
+            child: Text(
+              [i['name'] ?? '', if (i['planned'] != null) 'KH ${moneyShort(i['planned'])}'].join(' · '),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      onChanged: (v) => setState(() {
+        _groupItem = v;
+        // Mô tả trống → lấy tên hạng mục.
+        final i = items.firstWhere((x) => x['key'] == v, orElse: () => null);
+        if (i != null && _desc.text.trim().isEmpty) _desc.text = i['name'] ?? '';
+      }),
+    );
+  }
+
   /// "Thuộc khoản chi": khoản chi cố định (r:id) hoặc khoản chi có chi tiết (g:id) của tháng — chọn một.
   Widget _linkDropdown(List parents, List planItems) {
     final cs = Theme.of(context).colorScheme;
     final period = _reportPeriod;
     final expense = _kind == 'expense';
     // Khoản chi có chi tiết: của tháng tính giao dịch hoặc không gắn tháng (và khoản đang chọn).
-    final groups = !expense
+    // Khoản chi / thu có chi tiết cùng loại với giao dịch.
+    final groups = _kind == 'transfer'
         ? const []
         : _groups
               .where(
                 (g) =>
-                    g['id'] == _groupId ||
-                    g['year'] == null ||
-                    (g['year'] == period.year && g['month'] == period.month),
+                    (g['kind'] ?? 'expense') == _kind &&
+                    (g['id'] == _groupId ||
+                        g['year'] == null ||
+                        (g['year'] == period.year && g['month'] == period.month)),
               )
               .toList();
     final value = _parentId != null && parents.any((i) => i['id'] == _parentId)
         ? 'r:$_parentId'
         : _planItemId != null && planItems.any((i) => i['id'] == _planItemId)
         ? 'p:$_planItemId'
-        : (expense && _groupId != null ? 'g:$_groupId' : null);
+        : (_groupId != null && groups.any((g) => g['id'] == _groupId) ? 'g:$_groupId' : null);
     String mm(DateTime d) => '${d.month.toString().padLeft(2, '0')}/${d.year}';
     return DropdownButtonFormField<String>(
       key: ValueKey('link-$_kind-$_parentsPeriod-${groups.length}-${planItems.length}'),
@@ -1135,26 +1184,27 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
               ],
             ),
           ),
-        if (expense)
-          const DropdownMenuItem<String>(
+        if (_kind != 'transfer')
+          DropdownMenuItem<String>(
             value: 'new',
             child: Row(
               children: [
-                Icon(Icons.create_new_folder_rounded, size: 18, color: groupColor),
-                SizedBox(width: 8),
-                Text('Tạo khoản chi có chi tiết…'),
+                const Icon(Icons.create_new_folder_rounded, size: 18, color: groupColor),
+                const SizedBox(width: 8),
+                Text('Tạo khoản ${expense ? 'chi' : 'thu'} có chi tiết…'),
               ],
             ),
           ),
       ],
       onChanged: (v) async {
         if (v == 'new') {
-          final g = await showGroupForm(context);
+          final g = await showGroupForm(context, kind: _kind);
           if (!mounted) return;
           setState(() {
             if (g != null) {
               _groups = [..._groups, g];
               _groupId = g['id'];
+              _groupItem = null;
               _parentId = null;
               _planItemId = null;
               _recurring = false;
@@ -1165,6 +1215,7 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         setState(() {
           final id = v == null ? null : int.parse(v.substring(2));
           if (v != null && v.startsWith('g:')) {
+            if (_groupId != id) _groupItem = null;
             _groupId = id;
             _parentId = null;
             _planItemId = null;

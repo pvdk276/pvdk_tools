@@ -16,7 +16,12 @@ class FamilyController extends Controller
         return Family::whereHas('memberships', fn ($q) => $q->where('member_id', $request->user()->id))
             ->withCount('memberships')
             ->get()
-            ->map(fn ($f) => $f->toArray() + ['role' => $f->roleOf($request->user()), 'me' => $request->user()->id]);
+            ->map(fn ($f) => $f->toArray() + [
+                'role' => $f->roleOf($request->user()),
+                'me' => $request->user()->id,
+                // Giao diện của mình ở hộ này (màu icon hộ theo màu đã chọn).
+                'appearance' => $this->membership($f, $request)?->appearance,
+            ]);
     }
 
     public function store(Request $request, FamilyService $service)
@@ -36,7 +41,54 @@ class FamilyController extends Controller
             'role' => $request->attributes->get('family_role'),
             'me' => $request->user()->id,
             'can_view_family' => $request->attributes->get('family_view_all', true),
+            'appearance' => $this->membership($family, $request)?->appearance,
         ];
+    }
+
+    /** Giao diện của người dùng ở hộ này (kèm ảnh nền). */
+    public function appearance(Request $request, Family $family)
+    {
+        $m = $this->membership($family, $request);
+
+        return ['appearance' => $m?->appearance, 'hero_image' => $m?->hero_image];
+    }
+
+    /**
+     * Lưu giao diện của người dùng ở hộ này. Chỉ đổi khóa được gửi; hero_image = null → bỏ ảnh, không gửi → giữ.
+     */
+    public function updateAppearance(Request $request, Family $family)
+    {
+        $data = $request->validate([
+            'appearance' => 'sometimes|array',
+            'appearance.theme_color' => 'nullable|integer|min:0|max:4294967295',
+            'appearance.theme_mode' => 'nullable|in:system,light,dark',
+            'appearance.hero_style' => 'nullable|string|max:20',
+            'appearance.hero_overlay' => 'nullable|numeric|min:0|max:1',
+            'appearance.hero_align_x' => 'nullable|numeric|min:-1|max:1',
+            'appearance.hero_align_y' => 'nullable|numeric|min:-1|max:1',
+            'appearance.hero_zoom' => 'nullable|numeric|min:1|max:4',
+            // JPG base64 đã thu nhỏ trên máy (≤ ~1.5 MB).
+            'hero_image' => 'sometimes|nullable|string|max:2000000',
+        ]);
+        $m = $this->membership($family, $request);
+        abort_unless($m, 403);
+        $values = [];
+        if (array_key_exists('appearance', $data)) {
+            $keys = ['theme_color', 'theme_mode', 'hero_style', 'hero_overlay', 'hero_align_x', 'hero_align_y', 'hero_zoom'];
+            $values['appearance'] = array_merge($m->appearance ?? [], array_intersect_key($data['appearance'], array_flip($keys)));
+        }
+        if (array_key_exists('hero_image', $data)) {
+            abort_if($data['hero_image'] !== null && base64_decode($data['hero_image'], true) === false, 422, 'Ảnh không hợp lệ.');
+            $values['hero_image'] = $data['hero_image'];
+        }
+        $m->update($values);
+
+        return ['appearance' => $m->appearance];
+    }
+
+    private function membership(Family $family, Request $request): ?\App\Models\Finance\FamilyMember
+    {
+        return $family->memberships()->where('member_id', $request->user()->id)->first();
     }
 
     public function update(Request $request, Family $family)

@@ -293,6 +293,7 @@ class TransactionController extends Controller
             'details.*.name' => 'nullable|string|max:255',
             'details.*.amount' => 'nullable|numeric|min:-9999999999999999|max:9999999999999999',
             'expense_group_id' => 'nullable|integer',
+            'expense_group_item' => 'nullable|string|max:36', // hạng mục của khoản chi có chi tiết
             'plan_item_id' => 'nullable|integer',
             'make_recurring' => 'nullable|boolean',
             'recurring_expense_id' => 'nullable|integer',

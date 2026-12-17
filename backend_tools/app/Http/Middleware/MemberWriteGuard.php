@@ -34,6 +34,7 @@ class MemberWriteGuard
         'credit-cards/{creditCard}/*' => 'creditCard',
         'plan/goal' => null, // mục tiêu + ghi chú năm của chính mình (kiểm tra trong controller)
         'remaining/actual' => null, // Còn lại thực tế của chính mình (controller ép member_id = mình)
+        'appearance' => null, // giao diện của chính mình
         'ai/*' => null, // trợ lý AI chỉ đọc; controller tự giới hạn số liệu khi thành viên chỉ xem của mình
     ];
 

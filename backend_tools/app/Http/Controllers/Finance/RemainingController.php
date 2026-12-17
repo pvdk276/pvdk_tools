@@ -107,8 +107,10 @@ class RemainingController extends Controller
             if (abs($diff) < 0.005) {
                 return;
             }
-            // Ghi qua ví hoạt động đầu tiên để số dư ví và Còn lại thực tế cùng đổi.
-            $account = $family->accounts()->where('status', 'active')->orderBy('id')->first();
+            // Ghi qua ví hoạt động của chính người sửa (không có thì ví đầu tiên của gia đình)
+            // để số dư ví và Còn lại thực tế cùng đổi.
+            $account = $family->accounts()->where('status', 'active')
+                ->orderByRaw('CASE WHEN user_id = ? THEN 0 ELSE 1 END', [auth()->id()])->orderBy('id')->first();
             abort_unless($account, 422, 'Chưa có tài khoản tiền để ghi chênh lệch.');
             $this->createAdjustment($family, $year, $month, $diff, $account);
         });

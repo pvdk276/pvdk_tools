@@ -77,6 +77,9 @@ Route::prefix('finance')->middleware(['auth:sanctum', 'app:finance'])->group(fun
         Route::get('/', [FamilyController::class, 'show']);
         Route::put('/', [FamilyController::class, 'update'])->middleware('family.member:admin');
         Route::delete('/', [FamilyController::class, 'destroy'])->middleware('family.member:owner');
+        // Giao diện (màu, nền thẻ Còn lại…) của chính người dùng ở hộ này.
+        Route::get('appearance', [FamilyController::class, 'appearance']);
+        Route::put('appearance', [FamilyController::class, 'updateAppearance']);
         Route::get('period-notes', [FamilyController::class, 'notes']);
         Route::put('period-notes', [FamilyController::class, 'updateNote']);
         Route::post('members', [FamilyController::class, 'addMember'])->middleware('family.member:admin');
