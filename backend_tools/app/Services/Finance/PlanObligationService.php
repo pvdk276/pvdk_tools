@@ -17,6 +17,7 @@ use Illuminate\Validation\ValidationException;
  * Kế hoạch Thẻ và Vay của tháng, tự tính (không nhập tay):
  *  - Thẻ: chi tiêu thực tế của kỳ sao kê có hạn thanh toán rơi vào tháng (chi tháng này, trả tháng sau theo ngày thanh toán thẻ).
  *    Đã có sao kê → số sao kê; chưa có → tổng giao dịch thẻ trong kỳ (tạm tính).
+ *    Kế hoạch = chi tiêu đó + khoản chi cố định trả bằng thẻ chưa chi + kế hoạch thẻ cố định (VD trả góp).
  *  - Vay: gốc + lãi (+ phí) của các kỳ trong lịch trả nợ có ngày đến hạn trong tháng.
  * Tích "Đã thanh toán" ghi giao dịch thật (thanh toán thẻ / trả kỳ vay), gắn recurring_period = tháng;
  * khi đó mới trừ vào Còn lại thực tế.
@@ -31,21 +32,16 @@ class PlanObligationService
         [$start, $end] = $family->periodRange($year, $month);
         $key = RecurringExpense::periodKey($year, $month);
         $items = [];
-        // Kế hoạch thẻ cố định của tháng (theo thẻ): có thì thay cho số tự tính từ sao kê.
+        // Kế hoạch thẻ cố định của tháng (theo thẻ, VD trả góp): cộng thêm vào chi tiêu của thẻ.
         $fixed = app(RecurringExpenseService::class)->itemsFor($family, $year, $month, kind: 'card')
             ->where('is_skipped', false)->groupBy('credit_card_id');
-        // Khoản chi cố định trả bằng thẻ (VD trả góp qua thẻ) của tháng: cũng là kế hoạch của thẻ.
-        $cardExpenses = collect(app(RecurringExpenseService::class)->forPeriod($family, $year, $month, 'expense')['items'])
-            ->where('is_skipped', false)->where('payment_method', 'credit_card')->whereNotNull('credit_card_id')
-            ->groupBy(fn ($i) => (int) $i['credit_card_id']);
         $cardList = $family->creditCards()->when($memberId, fn ($q) => $q->where('user_id', $memberId))->get();
         foreach ($cardList as $card) {
             $plan = $fixed->get($card->id);
-            $expensePlan = $cardExpenses->get($card->id);
-            $fixedInfo = collect([...($plan ?? []), ...($expensePlan ?? [])])
+            $fixedInfo = collect($plan ?? [])
                 ->map(fn ($i) => ['id' => $i['id'], 'name' => $i['name'], 'amount' => $i['amount'], 'kind' => $i['kind'] ?? null])
                 ->values()->all();
-            // Kế hoạch thẻ = khoản cố định loại thẻ + khoản chi cố định trả bằng thẻ này.
+            // Khoản chi cố định trả bằng thẻ đã nằm trong chi tiêu (đã chi) hoặc planned_pending (chưa chi), không cộng lại ở đây.
             $fixedAmount = $fixedInfo ? round(array_sum(array_map(fn ($i) => (float) $i['amount'], $fixedInfo)), 2) : null;
             $first = true;
             foreach ($this->cyclesDueIn($card, $start, $end) as $close) {
@@ -65,9 +61,10 @@ class PlanObligationService
                 if ($spent + $pendingTotal <= 0 && ! $payment && $fixedAmount === null) {
                     continue;
                 }
-                // Kế hoạch: khoản cố định loại thẻ + chi cố định trả bằng thẻ (gán cho kỳ đầu của thẻ trong tháng),
-                // không có thì = chi tiêu + kế hoạch chưa chi.
-                $planned = $fixedAmount !== null ? ($first ? $fixedAmount : 0.0) : round($spent + $pendingTotal, 2);
+                // Kế hoạch = chi tiêu + khoản chi cố định trả bằng thẻ chưa chi
+                // + kế hoạch thẻ cố định (VD trả góp; gán cho kỳ đầu của thẻ trong tháng).
+                $fixedPart = $first ? (float) ($fixedAmount ?? 0) : 0.0;
+                $planned = round($spent + $pendingTotal + $fixedPart, 2);
                 $first = false;
                 $items[] = [
                     'credit_card_id' => $card->id,
@@ -75,7 +72,8 @@ class PlanObligationService
                     'period_start' => $prevClose->addDay()->toDateString(),
                     'statement_date' => $close->toDateString(),
                     'due_date' => $card->dueDateFor($close)->toDateString(),
-                    'amount' => round($spent + $pendingTotal, 2), // số cần thanh toán thẻ (mặc định khi tích)
+                    'amount' => $planned, // số cần thanh toán thẻ (mặc định khi tích)
+                    'fixed_amount' => round($fixedPart, 2),
                     'planned' => $planned,
                     'actual' => $spent, // thực tế = số sao kê (chi tiêu đã quẹt trong kỳ)
                     'fixed_plan' => $fixedInfo,
@@ -92,12 +90,13 @@ class PlanObligationService
             }
             // Có kế hoạch cố định nhưng tháng này không có kỳ thanh toán thẻ.
             if ($first && $fixedAmount !== null) {
-                $day = (int) (($plan ?? $expensePlan)->first()['day_of_month'] ?? 1);
+                $day = (int) ($plan->first()['day_of_month'] ?? 1);
                 $items[] = [
                     'credit_card_id' => $card->id,
                     'name' => $card->card_name,
                     'due_date' => $start->setDay(min($day, $start->daysInMonth))->max($start)->min($end)->toDateString(),
                     'amount' => 0.0,
+                    'fixed_amount' => $fixedAmount,
                     'planned' => $fixedAmount,
                     'actual' => 0.0,
                     'fixed_plan' => $fixedInfo,

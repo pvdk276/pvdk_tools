@@ -44,7 +44,7 @@ class RecurringExpenseService
 
     /**
      * Loại gắn với đối tượng, không theo danh mục thu chi:
-     *  - card: kế hoạch thẻ hàng tháng — thay cho số tự tính từ sao kê; số sao kê là thực tế (PlanObligationService::cards).
+     *  - card: kế hoạch thẻ hàng tháng (VD trả góp) — cộng thêm vào chi tiêu của kỳ sao kê; số sao kê là thực tế (PlanObligationService::cards).
      *    Tích "Đã thanh toán" ở tab Thẻ (thanh toán theo sao kê), không tích ở khoản cố định.
      *  - saving: gửi tiền vào tài sản tích lũy.
      * Vay không có khoản cố định: kế hoạch theo lịch trả nợ.

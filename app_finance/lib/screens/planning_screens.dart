@@ -1538,7 +1538,7 @@ class _RecurringFormState extends State<_RecurringForm> {
                     InfoNote(switch (widget.kind) {
                       'income' => 'Số tiền được cộng vào Kế hoạch thu mỗi tháng. Mỗi tháng tích ✓ khi đã nhận để ghi nhận Thực tế.',
                       'card' =>
-                        'Kế hoạch thẻ mỗi tháng: thay cho số tự tính từ sao kê. Thực tế = số sao kê (chi tiêu đã quẹt). '
+                        'Kế hoạch thẻ mỗi tháng (VD trả góp): cộng thêm vào chi tiêu của kỳ sao kê. Thực tế = số sao kê (chi tiêu đã quẹt). '
                             'Tích "Đã thanh toán" ở tab Thẻ khi trả thẻ.',
                       'saving' =>
                         'Kế hoạch gửi tích lũy mỗi tháng. Tích ✓ sẽ chuyển tiền từ tài khoản vào tài sản tích lũy.',

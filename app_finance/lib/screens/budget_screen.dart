@@ -869,8 +869,8 @@ class _ObligationTab extends StatelessWidget {
               color: color,
               mode: 'pay',
               hint: _card
-                  ? 'Kế hoạch = kế hoạch thẻ cố định (nút +); thẻ chưa có kế hoạch thì tự tính = chi tiêu của kỳ sao kê '
-                        'đến hạn trong tháng + khoản chi cố định trả bằng thẻ chưa chi. Thực tế = số sao kê (chi tiêu đã quẹt). '
+                  ? 'Kế hoạch = chi tiêu của kỳ sao kê đến hạn trong tháng + khoản chi cố định trả bằng thẻ chưa chi '
+                        '+ kế hoạch thẻ cố định (nút +, VD trả góp). Thực tế = số sao kê (chi tiêu đã quẹt). '
                         'Chi bằng thẻ không trừ Còn lại lúc chi; tích "Đã thanh toán" thẻ mới trừ Còn lại và tài khoản.'
                   : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ + kế hoạch trả vay thêm. '
                         'Tích "Đã thanh toán" ghi trả kỳ vay (lãi, phí tính vào Chi); kế hoạch trả vay thêm ghi một khoản Chi. '
@@ -1106,21 +1106,22 @@ class _ObligationTab extends StatelessWidget {
                         overdue ? 'Quá hạn ${dateVn(i['due_date'])}' : 'Hạn ${dateVn(i['due_date'])}',
                         overdue ? AppColors.expense : null,
                       ),
-                    if (_card && fixed.isNotEmpty)
-                      (
-                        'KH: ${fixed.map((f) => '${f['name']} ${moneyShort(f['amount'])}').join(', ')}',
-                        Theme.of(context).colorScheme.primary,
-                      ),
                     if (_card && !noCycle)
                       (
                         'Kỳ ${dateVn(i['period_start']).substring(0, 5)}–${dateVn(i['statement_date']).substring(0, 5)}'
                             '${i['estimated'] == true ? ' (tạm tính)' : ''}',
                         null,
                       ),
-                    if (_card && fixed.isEmpty && toNum(i['planned_pending']) > 0) ...[
+                    if (_card && !noCycle && (toNum(i['fixed_amount']) > 0 || toNum(i['planned_pending']) > 0))
                       ('Đã quẹt ${moneyShort(i['spent'])}', null),
+                    if (_card && fixed.isNotEmpty && toNum(i['fixed_amount']) > 0)
                       (
-                        'KH chưa chi ${moneyShort(i['planned_pending'])}'
+                        '+ KH: ${fixed.map((f) => '${f['name']} ${moneyShort(f['amount'])}').join(', ')}',
+                        Theme.of(context).colorScheme.primary,
+                      ),
+                    if (_card && toNum(i['planned_pending']) > 0) ...[
+                      (
+                        '+ KH chưa chi ${moneyShort(i['planned_pending'])}'
                             ' (${List.from(i['planned_items'] ?? []).map((p) => p['name']).join(', ')})',
                         AppColors.warning,
                       ),
