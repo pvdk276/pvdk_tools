@@ -869,8 +869,8 @@ class _ObligationTab extends StatelessWidget {
               color: color,
               mode: 'pay',
               hint: _card
-                  ? 'Kế hoạch = chi tiêu của kỳ sao kê đến hạn trong tháng + khoản chi cố định trả bằng thẻ chưa chi '
-                        '+ kế hoạch thẻ cố định (nút +, VD trả góp). Thực tế = số sao kê (chi tiêu đã quẹt). '
+                  ? 'Kế hoạch = chi tiêu của kỳ sao kê đến hạn trong tháng + khoản chi cố định trả bằng thẻ của tháng (VD trả góp) '
+                        '+ kế hoạch thẻ cố định (nút +). Thực tế = số sao kê (chi tiêu đã quẹt). '
                         'Chi bằng thẻ không trừ Còn lại lúc chi; tích "Đã thanh toán" thẻ mới trừ Còn lại và tài khoản.'
                   : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ + kế hoạch trả vay thêm. '
                         'Tích "Đã thanh toán" ghi trả kỳ vay (lãi, phí tính vào Chi); kế hoạch trả vay thêm ghi một khoản Chi. '
@@ -1072,13 +1072,75 @@ class _ObligationTab extends StatelessWidget {
     return t.replaceAll('.', ',');
   }
 
+  /// Một mục con của kế hoạch thẻ: tên (+ trạng thái, chi tiết ghi chú) và số tiền.
+  Widget _planLine(BuildContext context, dynamic l) {
+    final cs = Theme.of(context).colorScheme;
+    final type = l['type'];
+    final details = List.from(l['details'] ?? []);
+    final (icon, tag, tagColor) = switch (type) {
+      'expense' => (
+        Icons.event_repeat_rounded,
+        l['entered'] == true ? 'đã chi' : 'chưa chi',
+        l['entered'] == true ? AppColors.income : AppColors.warning,
+      ),
+      'card' => (Icons.credit_card_rounded, 'KH thẻ', cs.primary),
+      _ => (Icons.shopping_bag_outlined, null, null),
+    };
+    final sub = TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(icon, size: 14, color: cs.onSurfaceVariant),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: l['name'] ?? ''),
+                      if (tag != null)
+                        TextSpan(
+                          text: ' · $tag',
+                          style: TextStyle(color: tagColor, fontWeight: FontWeight.w600),
+                        ),
+                    ],
+                  ),
+                  style: const TextStyle(fontSize: 12.5),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (details.isNotEmpty)
+                  Text(
+                    details.map((d) => '${d['name']} ${moneyShort(d['amount'])}').join(' · '),
+                    style: sub,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(money(l['amount'], symbol: false), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+
   Widget _item(BuildContext context, dynamic i) {
     final cs = Theme.of(context).colorScheme;
     final paid = i['paid'] == true;
     final noCycle = i['no_cycle'] == true; // thẻ có kế hoạch nhưng tháng này không có kỳ thanh toán
     final outside = i['paid_outside'] == true || noCycle;
     final overdue = !paid && !noCycle && DateTime.parse(i['due_date']).isBefore(DateUtils.dateOnly(DateTime.now()));
-    final fixed = List.from(i['fixed_plan'] ?? []);
+    // Thẻ: mục con của kế hoạch (chi tiêu kỳ, chi cố định trả bằng thẻ như trả góp, kế hoạch thẻ cố định).
+    final lines = _card ? List.from(i['plan_lines'] ?? []) : const [];
     return InkWell(
       onTap: outside ? null : () => _toggle(context, i),
       child: Padding(
@@ -1112,20 +1174,6 @@ class _ObligationTab extends StatelessWidget {
                             '${i['estimated'] == true ? ' (tạm tính)' : ''}',
                         null,
                       ),
-                    if (_card && !noCycle && (toNum(i['fixed_amount']) > 0 || toNum(i['planned_pending']) > 0))
-                      ('Đã quẹt ${moneyShort(i['spent'])}', null),
-                    if (_card && fixed.isNotEmpty && toNum(i['fixed_amount']) > 0)
-                      (
-                        '+ KH: ${fixed.map((f) => '${f['name']} ${moneyShort(f['amount'])}').join(', ')}',
-                        Theme.of(context).colorScheme.primary,
-                      ),
-                    if (_card && toNum(i['planned_pending']) > 0) ...[
-                      (
-                        '+ KH chưa chi ${moneyShort(i['planned_pending'])}'
-                            ' (${List.from(i['planned_items'] ?? []).map((p) => p['name']).join(', ')})',
-                        AppColors.warning,
-                      ),
-                    ],
                     if (!_card)
                       (
                         'Gốc ${moneyShort(toNum(i['principal']) - toNum(i['prepay_principal']))}'
@@ -1143,6 +1191,11 @@ class _ObligationTab extends StatelessWidget {
                     if (_card && paid && i['payment'] != null)
                       ('Đã trả ${moneyShort(i['payment']['amount'])}', AppColors.income),
                   ]),
+                  if (lines.any((l) => l['type'] != 'spent'))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Column(children: [for (final l in lines) _planLine(context, l)]),
+                    ),
                 ],
               ),
             ),

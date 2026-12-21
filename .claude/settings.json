@@ -6,7 +6,9 @@
       "Bash(flutter analyze *)",
       "Bash(flutter build *)",
       "Bash(python3 -)",
-      "Bash(dart format *)"
+      "Bash(dart format *)",
+      "Bash(sed -i 's/#261860/#5E35B1/; s/#E5484D/#EC407A/' pubspec.yaml)",
+      "Bash(dart run *)"
     ]
   }
 }

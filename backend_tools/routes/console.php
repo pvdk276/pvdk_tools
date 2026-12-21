@@ -4,6 +4,7 @@ use App\Models\Finance\Family;
 use App\Services\Finance\AiHabitService;
 use App\Services\Finance\ReceiptImageService;
 use App\Services\Navigation\RoadRegionService;
+use App\Services\Vietlott\JackpotService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -48,3 +49,19 @@ Artisan::command('nav:road-regions {--budget=50 : Số giây tối đa cho một
 })->purpose('Tải dữ liệu đường (OpenStreetMap) cho các vùng bản đồ đã chọn lưu');
 
 Schedule::command('nav:road-regions')->everyMinute()->withoutOverlapping(15)->runInBackground();
+
+// Vietlott: theo dõi giá trị Jackpot (đọc trang kết quả vietlott.vn). --backfill=N nạp N kỳ gần nhất (chạy một lần).
+Artisan::command('vietlott:jackpots {--backfill=0 : Số kỳ cũ cần nạp cho mỗi loại hình}', function (JackpotService $jackpots) {
+    foreach (array_keys(JackpotService::PAGES) as $game) {
+        $n = (int) $this->option('backfill');
+        if ($n > 0) {
+            $this->info("$game: nạp thêm ".$jackpots->backfill($game, $n, fn (string $m) => $this->line($m)).' kỳ.');
+        } else {
+            $j = $jackpots->fetchAndStore($game);
+            $this->info($j ? "$game #{$j->draw_id}: ".number_format($j->jackpot).'đ' : "$game: không tải được.");
+        }
+    }
+})->purpose('Cập nhật giá trị Jackpot Vietlott từ trang kết quả');
+
+// Sau các giờ quay (13h, 18h, 21h) kết quả mới lên trang; chạy mỗi giờ là đủ.
+Schedule::command('vietlott:jackpots')->hourlyAt(40)->withoutOverlapping();

@@ -18,6 +18,7 @@ use App\Http\Controllers\Finance\ReportController;
 use App\Http\Controllers\Finance\StockPortfolioController;
 use App\Http\Controllers\Finance\TransactionController;
 use App\Http\Controllers\Navigation\NavigationController;
+use App\Http\Controllers\Vietlott\VietlottController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -64,6 +65,27 @@ Route::prefix('navigation')->middleware('app:navigation')->group(function () {
         Route::get('road/regions/{id}/stats', [NavigationController::class, 'regionStats'])->whereNumber('id');
     });
     Route::post('ai/chat', [NavigationController::class, 'chat'])->middleware('throttle:20,1,nav-ai');
+});
+
+/*
+| Tool: Vietlott (app_vietlot). Kết quả xổ số app tự tải từ kho dữ liệu mở; máy chủ chỉ lưu hồ sơ tử vi
+| và gọi Ollama (xem bói, lập lịch mua vé) — cần đăng nhập bằng tài khoản dùng chung /auth.
+*/
+// Giá trị Jackpot là dữ liệu công khai: không cần đăng nhập.
+Route::prefix('vietlott')->middleware(['app:vietlott', 'throttle:60,1,vietlott-public'])->group(function () {
+    Route::get('jackpots', [VietlottController::class, 'jackpots']);
+});
+Route::prefix('vietlott')->middleware(['auth:sanctum', 'app:vietlott'])->group(function () {
+    Route::post('sync', [VietlottController::class, 'sync'])->middleware('throttle:30,1,vietlott-sync');
+    Route::middleware('throttle:60,1,vietlott')->group(function () {
+        Route::get('profile', [VietlottController::class, 'profile']);
+        Route::put('profile', [VietlottController::class, 'updateProfile']);
+        Route::put('fortune', [VietlottController::class, 'saveFortune']);
+    });
+    Route::middleware('throttle:10,1,vietlott-ai')->group(function () {
+        Route::post('fortune', [VietlottController::class, 'generateFortune']);
+        Route::post('schedule', [VietlottController::class, 'generateSchedule']);
+    });
 });
 
 /*
