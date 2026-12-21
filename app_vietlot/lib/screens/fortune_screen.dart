@@ -6,6 +6,7 @@ import '../core/theme.dart';
 import '../data/games.dart';
 import '../state/account_state.dart';
 import '../widgets/account_forms.dart';
+import '../widgets/buy_plan_sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/lunar_calendar.dart';
 
@@ -295,6 +296,17 @@ class _FortuneCard extends StatelessWidget {
               ),
             ],
           ),
+          if (text != null && text.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                icon: const Icon(Icons.edit_calendar_rounded, size: 18),
+                label: const Text('Cài đặt lịch mua'),
+                onPressed: busy ? null : () => showBuyPlanSheet(context, p),
+              ),
+            ),
+          ],
         ],
       ),
     );

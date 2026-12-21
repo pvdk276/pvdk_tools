@@ -40,8 +40,10 @@ class FortuneProfile {
   String get genderLabel => const {'male': 'Nam', 'female': 'Nữ'}[gender] ?? 'Khác';
 }
 
-/// Một lần mua vé trong lịch AI lập.
+/// Một lần mua vé trong lịch AI lập (hoặc lịch lập trên máy từ ngày tốt xấu).
 class ScheduleItem {
+  ScheduleItem({required this.date, required this.time, required this.game, required this.drawTime, this.reason = ''});
+
   ScheduleItem.fromJson(Map<String, dynamic> j)
     : date = DateTime.parse('${j['date']}'),
       time = '${j['time']}',
