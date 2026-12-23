@@ -37,6 +37,10 @@ class _CheckScreenState extends State<CheckScreen> {
         final full = picked.length == g.mainCount;
         final canSave = full && (!g.playerPicksSpecial || special != null);
         return [
+          if (a.history.isNotEmpty) ...[
+            const SectionHeader('Kết quả gần nhất'),
+            _LatestDraw(draw: a.history.last, picked: picked, special: special),
+          ],
           SectionHeader(
             'Chọn ${g.mainCount} số (${picked.length}/${g.mainCount})',
             trailing: picked.isEmpty
@@ -149,6 +153,53 @@ class _CheckScreenState extends State<CheckScreen> {
           const Disclaimer(),
         ];
       },
+    );
+  }
+}
+
+/// Kỳ quay mới nhất; khi đã chọn số thì tô đậm các số trùng và đếm số trùng.
+class _LatestDraw extends StatelessWidget {
+  const _LatestDraw({required this.draw, required this.picked, required this.special});
+  final Draw draw;
+  final Set<int> picked;
+  final int? special;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final hits = draw.main.where(picked.contains).length;
+    final specialHit = special != null && draw.special == special;
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(fmtDrawId(draw.id), style: const TextStyle(fontWeight: FontWeight.w700)),
+              const Spacer(),
+              Text(fmtDateW(draw.date), style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          BallRow(
+            numbers: draw.main,
+            special: draw.special,
+            size: 34,
+            highlight: picked.isEmpty ? null : picked,
+          ),
+          if (picked.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Trùng $hits/${draw.main.length} số${specialHit ? ' + số đặc biệt' : ''}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: hits >= 3 || specialHit ? AppColors.good : cs.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
