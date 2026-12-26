@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/native.dart';
+import '../remote/tv_controller.dart';
 import '../widgets/glass.dart';
 import 'chat_service.dart';
 
@@ -48,6 +49,31 @@ class ChatBanner extends StatelessWidget {
     final m = chat.banner.value!;
     final cs = Theme.of(context).colorScheme;
     final t = chat.thread(m.thread);
+    // Đang xem phim: chỉ một dòng nhỏ, không hiện nội dung tin.
+    if (Native.isTv && TvController.instance.cinema) {
+      return DecoratedBox(
+        decoration: BoxDecoration(color: const Color(0xB31C1C1E), borderRadius: BorderRadius.circular(18)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [
+              const Icon(Icons.chat_bubble_rounded, size: 16, color: Colors.white),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220),
+                child: Text(
+                  m.userName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 14, decoration: TextDecoration.none),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final from = t != null && t.group ? '${m.userName} · ${t.name}' : m.userName;
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: Native.isTv ? 360 : 460),

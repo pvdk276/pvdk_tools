@@ -22,6 +22,10 @@ Trình duyệt cho **Android TV, điện thoại Android và iOS** — một mã
 - **Chế độ riêng tư** (điện thoại Android): hỏi mã khóa mỗi lần vào, cookie tách khỏi tab thường, không lưu lịch sử,
   chặn chụp màn hình. Tệp tải về nằm trong bộ nhớ riêng của app (mục Tệp riêng tư). Yêu thích riêng tư đồng bộ qua
   `browser/private-bookmarks`, TV không tải. iOS chưa có vì plugin WebView không cho tách kho dữ liệu.
+- **Xem phim trên TV**: phim bắt đầu phát thì tự phóng toàn màn hình; điện thoại có thanh tua, tốc độ, phụ đề. Chạy được
+  cả với trình phát nhúng từ trang khác (`lib/remote/tv_media_script.dart`). YouTube mở được bằng app riêng để xem 4K.
+- **Chặn quảng cáo** 4 mức (tắt, nhẹ, vừa, mạnh), Android; TV mặc định Vừa, điện thoại mặc định Tắt. Danh sách máy chủ
+  nằm trong `TvWeb.kt`.
 - Lịch sử truy cập: điện thoại lưu trên máy, TV lưu ở backend_tools.
 - Mã khóa 4 số riêng cho từng máy; mở khóa / đặt mã TV được từ điện thoại.
 

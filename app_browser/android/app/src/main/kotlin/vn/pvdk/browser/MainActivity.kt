@@ -51,6 +51,8 @@ class MainActivity : FlutterActivity() {
     /** Đang xem web trên TV: phím remote chuyển hết cho Dart (di chuyển con trỏ) thay vì cho WebView. */
     private var captureKeys = false
 
+    private val tvWeb = TvWeb { channel.invokeMethod("media", it) }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         initialUrl = webUrl(intent)
@@ -112,6 +114,11 @@ class MainActivity : FlutterActivity() {
             }
             "openPrivateFile" ->
                 openFile(FileProvider.getUriForFile(this, "$packageName.files", File(call.arguments as String)).toString())
+            "attachMedia" -> web()?.let { tvWeb.attach(it, call.argument<String>("script")!!) }
+            "mediaSend" -> tvWeb.send(call.argument<String>("frame"), call.argument<String>("data")!!)
+            "configurePages" -> tvWeb.configure(call.argument<Int>("level")!!, call.argument<String>("config")!!)
+            "webActive" -> web()?.let { if (call.argument<Boolean>("on")!!) it.onResume() else it.onPause() }
+            "openInApp" -> openInApp(call.argument<String>("url")!!, call.argument<List<String>>("packages")!!)
             "captureKeys" -> {
                 captureKeys = call.arguments as Boolean
                 // Trả focus cho giao diện Flutter để remote chọn được nút.
@@ -164,7 +171,9 @@ class MainActivity : FlutterActivity() {
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MENU,
         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
-        KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> true
+        KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_STOP,
+        // Remote Sony Bravia có nút phụ đề và chuyển đoạn riêng.
+        KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CAPTIONS -> true
         else -> false
     }
 
@@ -332,6 +341,15 @@ class MainActivity : FlutterActivity() {
         }
         source.delete()
         return uri.toString()
+    }
+
+    private fun openInApp(url: String, packages: List<String>): Boolean = packages.any {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (e: android.content.ActivityNotFoundException) {
+            false
+        }
     }
 
     private fun openFile(uri: String): Boolean = try {

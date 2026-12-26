@@ -51,9 +51,12 @@ Future<void> main() async {
     for (final k in ['bookmarks', 'bookmarks_deleted', 'history']) {
       unawaited(prefs.remove(k));
     }
+    // TV ít RAM: nhường bộ nhớ cho trang web và video.
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20;
     TvController.instance.start();
   } else {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    if (prefs.getInt('ad_level') case final level?) unawaited(Settings.instance.applyAdLevel(level));
     Tabs.instance.load();
     Native.onPrivateDownload = PrivateFiles.instance.onDownload;
     unawaited(PrivateFiles.instance.cleanPartial());

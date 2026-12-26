@@ -8,6 +8,7 @@ import '../share/share_service.dart' show SharedFile;
 class Keys {
   static const back = 4, up = 19, down = 20, left = 21, right = 22, center = 23;
   static const enter = 66, del = 67, menu = 82, playPause = 85, rewind = 89, forward = 90;
+  static const stop = 86, next = 87, previous = 88, captions = 175;
   static const numpadEnter = 160, play = 126, pause = 127;
 }
 
@@ -23,6 +24,9 @@ class Native {
 
   static void Function(int code, bool down, int repeat)? onKey;
   static void Function(String url)? onOpenUrl;
+
+  /// TV: tin từ trình phát trong trang (JSON), xem remote/tv_media_script.dart.
+  static void Function(String json)? onMedia;
 
   /// Tên tệp bắt đầu tải; null = không tải được.
   static void Function(String? name)? onDownload;
@@ -40,6 +44,8 @@ class Native {
         case 'key':
           final a = call.arguments as Map;
           onKey?.call(a['code'] as int, a['down'] as bool, a['repeat'] as int);
+        case 'media':
+          onMedia?.call(call.arguments as String);
         case 'openUrl':
           onOpenUrl?.call(call.arguments as String);
         case 'download':
@@ -78,6 +84,21 @@ class Native {
   /// Chặn chụp màn hình và ảnh xem trước trong trình chuyển app.
   static Future<void> secure(bool on) => _call('secure', on);
   static Future<bool> openPrivateFile(String path) => _ask('openPrivateFile', path);
+
+  /// Gắn mã chạy trong trang và bộ chặn quảng cáo; gọi trước khi tải trang đầu tiên.
+  static Future<void> attachMedia(int id, String script) => _call('attachMedia', {'id': id, 'script': script});
+  static Future<void> mediaSend(String? frame, String json) => _call('mediaSend', {'frame': frame, 'data': json});
+
+  /// [level]: mức chặn quảng cáo 0–3. [config]: gửi cho mọi khung của trang, cả khung mở sau này.
+  static Future<void> configurePages(int level, String config) =>
+      _call('configurePages', {'level': level, 'config': config});
+
+  /// Cho trang nghỉ khi không nhìn thấy (đỡ tốn CPU / RAM của TV).
+  static Future<void> webActive(int id, bool on) => _call('webActive', {'id': id, 'on': on});
+
+  /// Mở bằng app đã cài của chính trang đó (YouTube). false: chưa cài.
+  static Future<bool> openInApp(String url, List<String> packages) =>
+      _ask('openInApp', {'url': url, 'packages': packages});
   static Future<void> captureKeys(bool on) => _call('captureKeys', on);
   static Future<void> suppressIme(bool on) => _call('suppressIme', on);
 

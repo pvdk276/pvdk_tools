@@ -72,6 +72,9 @@
             android:value="2" />
     </application>
     <queries>
+        <!-- TV: mở YouTube bằng app để xem 4K. -->
+        <package android:name="com.google.android.youtube.tv"/>
+        <package android:name="com.google.android.youtube"/>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

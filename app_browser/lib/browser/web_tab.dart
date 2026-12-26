@@ -10,6 +10,7 @@ import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 import '../core/files.dart';
 import '../core/native.dart';
 import '../core/urls.dart';
+import '../remote/tv_media_script.dart';
 import '../widgets/common.dart';
 import 'bookmarks.dart';
 import 'private_mode.dart';
@@ -51,6 +52,11 @@ class WebTab extends ChangeNotifier {
   /// TV: ô nhập đang được chọn trên trang (JSON), null khi rời ô.
   void Function(String json)? onInput;
   VoidCallback? onLoaded;
+  VoidCallback? onStarted;
+
+  /// TV: có cho trang tự chuyển sang địa chỉ này không.
+  Future<bool> Function(String url)? guard;
+  DateTime _asked = DateTime(2000);
 
   String? _pendingUrl;
   WebViewController? _controller;
@@ -99,6 +105,7 @@ class WebTab extends ChangeNotifier {
           error = null;
           reading = false;
           _lastY = 0;
+          onStarted?.call();
           _setUrl(u);
         },
         onProgress: (p) {
@@ -163,6 +170,9 @@ class WebTab extends ChangeNotifier {
     } else if (p is WebKitWebViewController) {
       await p.setAllowsBackForwardNavigationGestures(true);
     }
+    if (p is AndroidWebViewController) {
+      await Native.attachMedia(p.webViewIdentifier, tvMediaScript);
+    }
     await _applyUserAgent(c);
     final first = _pendingUrl;
     _pendingUrl = null;
@@ -196,6 +206,9 @@ class WebTab extends ChangeNotifier {
     final uri = Uri.tryParse(r.url);
     if (uri == null) return NavigationDecision.prevent;
     if (const {'http', 'https', 'about', 'data', 'blob'}.contains(uri.scheme)) {
+      // Người dùng vừa mở địa chỉ này: để yên cho các bước chuyển hướng của nó.
+      final check = guard != null && r.isMainFrame && DateTime.now().difference(_asked) > const Duration(seconds: 10);
+      if (check && isWeb(r.url) && !await guard!(r.url)) return NavigationDecision.prevent;
       return NavigationDecision.navigate;
     }
     if (const {'javascript', 'file', 'content'}.contains(uri.scheme) || Native.isTv) {
@@ -258,6 +271,7 @@ class WebTab extends ChangeNotifier {
 
   Future<void> load(String u) async {
     if (!isWeb(u)) return;
+    _asked = DateTime.now();
     home = false;
     url = u;
     title = '';

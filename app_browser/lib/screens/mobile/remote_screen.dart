@@ -13,10 +13,12 @@ import '../../remote/remote_client.dart';
 import '../../remote/tv_device.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/ad_level_tile.dart';
 import '../../widgets/passcode.dart';
 import 'crop_screen.dart';
 import 'family_screen.dart';
 import 'login_screen.dart';
+import 'media_panel.dart';
 import 'search_screen.dart';
 import 'share_screen.dart';
 
@@ -44,6 +46,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
   bool _password = false;
   bool _hadInput = false;
   bool _twoFingers = false;
+  int? _blocked;
 
   /// Giữ nguyên ô gõ (và bàn phím) khi xoay máy lúc đang nhập.
   final _fieldKey = GlobalKey();
@@ -85,6 +88,13 @@ class _RemoteScreenState extends State<RemoteScreen> {
       _tv.open(_open!);
       _open = null;
     }
+    final b = _tv.state?['blocked'] as Map<String, dynamic>?;
+    if (_tv.connected) {
+      final n = (b?['n'] as num?)?.toInt() ?? 0;
+      // Lần đầu nối chỉ ghi nhận, không báo lại chuyện cũ.
+      if (_blocked != null && n > _blocked!) _showBlocked('${b!['url']}');
+      _blocked = n;
+    }
     // Chọn ô nhập trên TV → bật bàn phím điện thoại với nội dung sẵn có; rời ô → cất bàn phím.
     final input = _tv.input;
     if ((input != null) != _hadInput) {
@@ -92,6 +102,22 @@ class _RemoteScreenState extends State<RemoteScreen> {
       _hadInput ? _startTyping(input) : _stopTyping();
     }
     setState(() {});
+  }
+
+  void _showBlocked(String url) => messengerKey.currentState
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text('TV đã chặn ${hostOf(url)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+        action: SnackBarAction(label: 'Vẫn mở', onPressed: () => _tv.open(url)),
+        duration: const Duration(seconds: 4),
+        persist: false,
+      ),
+    );
+
+  Future<void> _openYouTube() async {
+    final error = await _tv.ask('app', const {});
+    if (error != null) toast(error);
   }
 
   void _startTyping([Map<String, dynamic>? input]) {
@@ -198,7 +224,14 @@ class _RemoteScreenState extends State<RemoteScreen> {
       const SizedBox(height: 12),
       Expanded(child: _pad),
       const SizedBox(height: 12),
-      if (_typing) _keyboardField() else ...[_mainButtons(54), const SizedBox(height: 12), _mediaButtons()],
+      if (_typing)
+        _keyboardField()
+      else ...[
+        if (_tv.media != null) ...[MediaPanel(onSend: _send), const SizedBox(height: 12)],
+        _mainButtons(54),
+        const SizedBox(height: 12),
+        _mediaButtons(),
+      ],
     ],
   );
 
@@ -225,6 +258,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
                 children: [
                   _address(),
                   const SizedBox(height: 14),
+                  if (_tv.media != null) ...[MediaPanel(onSend: _send), const SizedBox(height: 14)],
                   _mainButtons(46),
                   const SizedBox(height: 14),
                   _mediaButtons(),
@@ -305,7 +339,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
         button(Icons.home_rounded, 'Trang bắt đầu', () => _send('home')),
         GlassIconButton(
           size: size + 10,
-          icon: Icons.play_arrow_rounded,
+          icon: _tv.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
           tooltip: 'Phát / dừng',
           tint: cs.primary,
           onPressed: () => _send('media'),
@@ -461,6 +495,33 @@ class _RemoteScreenState extends State<RemoteScreen> {
                       },
                     ),
                   ],
+                  if (RegExp(r'(^|\.)(youtube\.com|youtu\.be)$').hasMatch(Uri.tryParse(url)?.host ?? ''))
+                    ListTile(
+                      leading: const Icon(Icons.smart_display_rounded),
+                      title: const Text('Mở bằng app YouTube'),
+                      subtitle: const Text('Xem được 4K; điều khiển bằng remote TV'),
+                      onTap: () {
+                        Navigator.pop(c);
+                        unawaited(_openYouTube());
+                      },
+                    ),
+                  if (_tv.state?['ad_level'] is int)
+                    AdLevelTile(
+                      value: _tv.state!['ad_level'] as int,
+                      onChanged: (v) => _send('option', {'k': 'ad_level', 'v': v}),
+                    ),
+                  for (final (key, icon, title, note) in const [
+                    ('auto_fullscreen', Icons.fullscreen_rounded, 'Tự phóng to phim', 'Khi phim bắt đầu phát'),
+                    ('direct_video', Icons.hd_rounded, 'Hiển thị video trực tiếp', 'Thử nghiệm: bật nếu phim bị giật'),
+                  ])
+                    if (_tv.state?[key] is bool)
+                      SwitchListTile(
+                        secondary: Icon(icon),
+                        title: Text(title),
+                        subtitle: Text(note),
+                        value: _tv.state![key] as bool,
+                        onChanged: (v) => _send('option', {'k': key, 'v': v}),
+                      ),
                   if (_tv.device?.owner ?? false) ...[
                     ListTile(
                       leading: const Icon(Icons.send_rounded),

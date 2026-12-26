@@ -35,6 +35,22 @@ class RemoteClient extends ChangeNotifier with WidgetsBindingObserver {
   bool get hasPasscode => state?['passcode'] == true;
   String get url => state?['url'] as String? ?? '';
   String get title => state?['title'] as String? ?? '';
+
+  /// Phim đang mở trên TV; null khi trang không có video.
+  Map<String, dynamic>? get media => state?['media'] as Map<String, dynamic>?;
+  bool get cinema => state?['fullscreen'] == true || media?['cin'] == true;
+  bool get playing => media?['play'] == true;
+  DateTime _stateAt = DateTime(2000);
+
+  /// Giây, tự tính tiếp giữa hai lần TV báo.
+  double get mediaPosition {
+    final m = media;
+    if (m == null) return 0;
+    final pos = (m['pos'] as num?)?.toDouble() ?? 0;
+    if (m['play'] != true) return pos;
+    return pos + DateTime.now().difference(_stateAt).inMilliseconds / 1000 * ((m['rate'] as num?)?.toDouble() ?? 1);
+  }
+
   Map<String, dynamic>? get input => state?['input'] as Map<String, dynamic>?;
 
   void start() {
@@ -183,6 +199,7 @@ class RemoteClient extends ChangeNotifier with WidgetsBindingObserver {
       case 'state':
         if (state == null && device != null) unawaited(_remember(device!));
         state = m;
+        _stateAt = DateTime.now();
         notifyListeners();
       case 'result':
         _waiting.remove(m['id'])?.complete(m['error'] as String?);

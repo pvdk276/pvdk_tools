@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../browser/bookmarks.dart';
 import '../../browser/browsing_data.dart';
@@ -17,6 +18,7 @@ import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/home_backdrop.dart';
 import '../../widgets/passcode.dart';
+import 'tv_osd.dart';
 import 'tv_pair_screen.dart';
 
 /// Giao diện TV: khi xem web chỉ có trang web và con trỏ, không thanh công cụ.
@@ -81,7 +83,15 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
             fit: StackFit.expand,
             children: [
               if (tab.error == null)
-                ExcludeFocus(child: WebViewWidget(controller: tab.controller))
+                ExcludeFocus(
+                  child: WebViewWidget.fromPlatformCreationParams(
+                    key: ValueKey(_tv.media.direct),
+                    params: AndroidWebViewWidgetCreationParams(
+                      controller: tab.controller.platform,
+                      displayWithHybridComposition: _tv.media.direct,
+                    ),
+                  ),
+                )
               else
                 _TvError(tab.url),
               // Đè lên trang web, không thay thế: gỡ WebView ra sẽ làm video dừng.
@@ -99,6 +109,7 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
                 ),
               // IgnorePointer: lệnh chạm đi xuyên qua con trỏ vào trang web.
               const Positioned.fill(child: IgnorePointer(child: _Cursor())),
+              const Positioned(left: 64, right: 64, bottom: 40, child: IgnorePointer(child: TvOsd())),
             ],
           ),
         );

@@ -25,6 +25,11 @@ class SettingController extends Controller
         $data = $request->validate([
             'zoom' => 'sometimes|numeric|between:0.5,2.5',
             'lock_after' => 'sometimes|integer|in:0,60,300,900',
+            // Chặn quảng cáo: 0 tắt, 1 nhẹ, 2 vừa, 3 mạnh.
+            'ad_level' => 'sometimes|integer|between:0,3',
+            // TV, khi xem phim: tự phóng toàn màn hình, vẽ video trực tiếp.
+            'auto_fullscreen' => 'sometimes|boolean:strict',
+            'direct_video' => 'sometimes|boolean:strict',
         ]);
 
         return DB::transaction(function () use ($request, $scope, $data) {

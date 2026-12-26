@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../core/native.dart';
+
 /// Kính lỏng (Liquid Glass) kiểu Apple: làm mờ + tăng bão hòa nội dung phía sau,
 /// phủ lớp màu trong suốt, viền sáng mảnh phản chiếu ánh sáng và bóng đổ mềm.
 class Glass extends StatelessWidget {
@@ -40,7 +42,7 @@ class Glass extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final circle = shape == BoxShape.circle;
     final base = tint ?? (dark ? const Color(0xFF2C2C2E) : Colors.white);
-    final a = tint != null ? .82 : (dark ? .62 : .66);
+    final a = tint != null ? .82 : (dark ? (Native.isTv ? .74 : .62) : .66);
     final decoration = BoxDecoration(
       shape: shape,
       borderRadius: circle ? null : borderRadius,
@@ -60,19 +62,23 @@ class Glass extends StatelessWidget {
         width: dark ? .6 : 1,
       ),
     );
-    Widget glass = BackdropFilter(
-      // iOS: trang web là platform view, chỉ làm mờ được bằng blur thuần (filter ghép bị bỏ qua).
-      filter: Platform.isIOS
-          ? ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur)
-          : ui.ImageFilter.compose(
-              outer: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-              inner: const ui.ColorFilter.matrix(_saturate),
-            ),
-      child: DecoratedBox(
-        decoration: decoration,
-        child: padding == null ? child : Padding(padding: padding!, child: child),
-      ),
+    final body = DecoratedBox(
+      decoration: decoration,
+      child: padding == null ? child : Padding(padding: padding!, child: child),
     );
+    // TV: GPU yếu, làm mờ nền nhiều ô cùng lúc gây giật; thay bằng lớp màu trong đậm hơn.
+    Widget glass = Native.isTv
+        ? body
+        : BackdropFilter(
+            // iOS: trang web là platform view, chỉ làm mờ được bằng blur thuần (filter ghép bị bỏ qua).
+            filter: Platform.isIOS
+                ? ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur)
+                : ui.ImageFilter.compose(
+                    outer: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                    inner: const ui.ColorFilter.matrix(_saturate),
+                  ),
+            child: body,
+          );
     glass = circle ? ClipOval(child: glass) : ClipRRect(borderRadius: borderRadius, child: glass);
     if (!shadow) return glass;
     return DecoratedBox(

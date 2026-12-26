@@ -57,3 +57,10 @@ String formatSize(int bytes) {
   }
   return '${v.toStringAsFixed(i < 2 || v >= 100 ? 0 : 1)} ${units[i]}';
 }
+
+/// Giây → 1:02:03 hoặc 2:03.
+String formatTime(double seconds) {
+  final s = seconds.floor();
+  String two(int v) => v.toString().padLeft(2, '0');
+  return s >= 3600 ? '${s ~/ 3600}:${two(s ~/ 60 % 60)}:${two(s % 60)}' : '${s ~/ 60}:${two(s % 60)}';
+}

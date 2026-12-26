@@ -17,6 +17,7 @@ import '../core/store.dart';
 import '../core/urls.dart';
 import '../widgets/common.dart';
 import 'link.dart';
+import 'tv_media.dart';
 
 /// Phía TV: một trang web toàn màn hình + con trỏ, nhận lệnh từ remote và từ điện thoại (Pusher).
 class TvController extends ChangeNotifier with WidgetsBindingObserver {
@@ -28,7 +29,15 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
   late final WebTab tab = WebTab(desktop: true)
     ..onInput = _onInput
     ..onLoaded = _onLoaded
+    ..onStarted = media.reset
+    ..guard = media.allow
     ..addListener(_changed);
+
+  /// Trình phát trên trang đang mở.
+  late final media = TvMedia(onPhone: _pushState, currentUrl: () => tab.url);
+
+  /// Đang xem phim kín màn hình.
+  bool get cinema => !tab.home && (tab.fullscreen != null || media.cinema);
 
   RemoteLink? _link;
   Timer? _heartbeat;
@@ -56,6 +65,9 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
     HomeBackground.instance.addListener(_pushState);
     dialogOpen.addListener(_updateCapture);
     Native.onKey = _onKey;
+    Native.onMedia = media.onMessage;
+    media.addListener(_onMediaChanged);
+    media.configure();
     Native.onOpenUrl = tab.load;
     final first = Native.initialUrl;
     if (first != null) unawaited(tab.load(first));
@@ -66,7 +78,7 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       _closeLink();
-      unawaited(tab.pauseMedia());
+      _pauseAll();
     } else if (state == AppLifecycleState.resumed) {
       _sync();
     }
@@ -175,6 +187,15 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _loadSettings() async {
     await Settings.instance.sync();
+    final sw = Settings.instance.switches;
+    final direct = media.direct;
+    media.configure(
+      autoFullscreen: sw['auto_fullscreen'] ?? true,
+      adLevel: Settings.instance.adLevel ?? 2,
+      direct: sw['direct_video'] ?? false,
+    );
+    if (media.direct != direct) notifyListeners();
+    _pushState();
     final saved = Settings.instance.zoom;
     if (_zoomLoaded || saved == null || !Account.instance.loggedIn) return;
     _zoomLoaded = true;
@@ -237,7 +258,8 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
   void _onPasscode() {
     if (Passcode.instance.locked) {
       tab.exitFullscreen();
-      unawaited(tab.pauseMedia());
+      media.leaveCinema();
+      _pauseAll();
       _held.clear();
     }
     _changed();
@@ -269,6 +291,11 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
         'zoom': zoom,
         'input': _input,
         'background': HomeBackground.instance.image != null,
+        'auto_fullscreen': media.autoFullscreen,
+        'ad_level': media.adLevel,
+        'direct_video': media.direct,
+        if (!tab.home) 'media': ?media.video?.toJson(),
+        if (media.blockedCount > 0) 'blocked': {'n': media.blockedCount, 'url': media.blocked},
       },
     };
   }
@@ -319,6 +346,22 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
         await tab.goHome();
       case 'media':
         await _media(n('seek'));
+      case 'seek':
+        media.command('to', n('v'));
+      case 'rate':
+        media.command('rate', n('v'));
+      case 'cc':
+        media.command('cc', n('v').toInt());
+      case 'cinema':
+        cinema ? _leaveCinema() : media.command('enter');
+      case 'option':
+        await _setOption('${m['k']}', m['v']);
+      case 'app':
+        final ok = await Native.openInApp(tab.url, const [
+          'com.google.android.youtube.tv',
+          'com.google.android.youtube',
+        ]);
+        _link?.send({'t': 'result', 'id': m['id'], 'error': ok ? null : 'TV chưa cài app YouTube'});
       case 'volume':
         await Native.volume(n('d').toInt().sign);
       case 'zoom':
@@ -338,6 +381,30 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
         await Bookmarks.instance.sync();
       case 'signout':
         await data.signOut();
+    }
+  }
+
+  Future<void> _setOption(String key, Object? value) async {
+    final on = value == true;
+    switch (key) {
+      case 'auto_fullscreen':
+        media.configure(autoFullscreen: on);
+      case 'ad_level':
+        if (value is! int || value < 0 || value > 3) return;
+        media.configure(adLevel: value);
+      case 'direct_video':
+        media.configure(direct: on);
+        // Dựng lại khung hiển thị trang.
+        notifyListeners();
+      default:
+        return;
+    }
+    _pushState();
+    if (!Account.instance.loggedIn) return;
+    try {
+      await Settings.instance.save({key: value});
+    } on ApiException catch (e) {
+      debugPrint('TvController: chưa lưu được $key: $e');
     }
   }
 
@@ -431,7 +498,15 @@ e.dispatchEvent(new w.Event('input',{bubbles:true}))}return true})''';
   // ---- Remote của TV ----
 
   /// Đang xem web: phím remote điều khiển con trỏ; còn lại để giao diện Flutter dùng.
+  bool _wasHome = true;
+
   void _updateCapture() {
+    if (tab.home != _wasHome) {
+      _wasHome = tab.home;
+      final id = tab.nativeId;
+      if (tab.home) _pauseAll();
+      if (id != null) unawaited(Native.webActive(id, !tab.home));
+    }
     final capture = !tab.home && !Passcode.instance.locked && !dialogOpen.value;
     if (capture == _capturing) return;
     _capturing = capture;
@@ -447,7 +522,7 @@ e.dispatchEvent(new w.Event('input',{bubbles:true}))}return true})''';
   void _onKey(int code, bool down, int repeat) {
     const arrows = {Keys.up, Keys.down, Keys.left, Keys.right};
     if (arrows.contains(code)) {
-      if (tab.fullscreen != null && (code == Keys.left || code == Keys.right)) {
+      if (cinema && (code == Keys.left || code == Keys.right)) {
         if (down) unawaited(_media(code == Keys.left ? -10 : 10));
         return;
       }
@@ -463,7 +538,7 @@ e.dispatchEvent(new w.Event('input',{bubbles:true}))}return true})''';
     if (!down || repeat > 0) return;
     switch (code) {
       case Keys.center || Keys.enter || Keys.numpadEnter:
-        unawaited(tab.fullscreen != null ? _media(0) : tapAtCursor());
+        unawaited(cinema ? _media(0) : tapAtCursor());
       case Keys.back:
         unawaited(_back());
       case Keys.menu:
@@ -474,12 +549,27 @@ e.dispatchEvent(new w.Event('input',{bubbles:true}))}return true})''';
         unawaited(_media(-10));
       case Keys.forward:
         unawaited(_media(10));
+      case Keys.previous:
+        unawaited(_media(-60));
+      case Keys.next:
+        unawaited(_media(60));
+      case Keys.stop:
+        _pauseAll();
+        if (cinema) _leaveCinema();
+      case Keys.captions:
+        // Lần lượt: tắt → từng phụ đề → tắt.
+        final v = media.video;
+        if (v != null && v.captions.isNotEmpty) {
+          media.command('cc', v.caption + 1 < v.captions.length ? v.caption + 1 : -1);
+        }
     }
   }
 
   Future<void> _back() async {
     if (dialogOpen.value) {
       navigatorKey.currentState?.pop(false);
+    } else if (cinema) {
+      _leaveCinema();
     } else {
       await tab.back();
     }
@@ -488,12 +578,34 @@ e.dispatchEvent(new w.Event('input',{bubbles:true}))}return true})''';
   /// seek = 0: phát / dừng; khác 0: tua số giây đó. Không tìm thấy video trên trang thì chạm tại con trỏ.
   Future<void> _media(double seek) async {
     if (tab.home) return;
+    if (seek == 0 ? media.command('toggle') : media.command('seek', seek)) return;
     final ok = await tab.askJs('''
 (function(s){var a=[].slice.call(document.querySelectorAll('video,audio'));
 if(!a.length)return false;
 var m=a.filter(function(x){return !x.paused})[0]||a.sort(function(x,y){return y.clientWidth*y.clientHeight-x.clientWidth*x.clientHeight})[0];
 if(s)m.currentTime=Math.max(0,m.currentTime+s);else if(m.paused)m.play();else m.pause();return true})($seek)''');
     if (!ok && seek == 0) await tapAtCursor();
+  }
+
+  void _leaveCinema() {
+    media.leaveCinema();
+    tab.exitFullscreen();
+  }
+
+  void _pauseAll() {
+    media.pauseAll();
+    unawaited(tab.pauseMedia());
+  }
+
+  bool _wasCinema = false;
+
+  void _onMediaChanged() {
+    if (cinema == _wasCinema) return;
+    _wasCinema = cinema;
+    if (cinema) {
+      _hide?.cancel();
+      cursorVisible.value = false;
+    }
   }
 
   // ---- Con trỏ ----
@@ -525,7 +637,7 @@ if(s)m.currentTime=Math.max(0,m.currentTime+s);else if(m.paused)m.play();else m.
   void _showCursor() {
     cursorVisible.value = true;
     _hide?.cancel();
-    _hide = Timer(const Duration(seconds: 5), () => cursorVisible.value = false);
+    _hide = Timer(Duration(seconds: cinema ? 2 : 5), () => cursorVisible.value = false);
   }
 
   void tick(double dt) {

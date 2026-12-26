@@ -1,10 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../browser/browsing_data.dart';
 import '../../core/account.dart';
 import '../../core/api.dart';
 import '../../core/passcode.dart';
+import '../../core/settings.dart';
 import '../../widgets/common.dart';
+import '../../widgets/ad_level_tile.dart';
 import '../../widgets/passcode.dart';
 import 'family_screen.dart';
 import 'login_screen.dart';
@@ -130,6 +134,23 @@ class SettingsScreen extends StatelessWidget {
             Section(
               title: 'Quyền riêng tư',
               children: [
+                if (Platform.isAndroid)
+                  StatefulBuilder(
+                    builder: (context, setState) => AdLevelTile(
+                      value: Settings.instance.adLevel ?? 0,
+                      onChanged: (v) async {
+                        try {
+                          if (Account.instance.loggedIn) await Settings.instance.save({'ad_level': v});
+                        } on ApiException catch (e) {
+                          toast(e.message);
+                          return;
+                        }
+                        await Settings.instance.applyAdLevel(v);
+                        if (context.mounted) setState(() {});
+                        toast('Tải lại trang đang mở để áp dụng hết');
+                      },
+                    ),
+                  ),
                 ListTile(
                   leading: const Icon(Icons.cleaning_services_rounded),
                   title: const Text('Xóa dữ liệu duyệt web'),

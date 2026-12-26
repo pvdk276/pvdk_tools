@@ -7,11 +7,11 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/account.dart';
 import '../core/api.dart';
 import '../core/files.dart';
+import '../core/keep_awake.dart';
 import '../core/native.dart';
 import '../core/passcode.dart';
 import '../core/urls.dart';
@@ -626,7 +626,7 @@ class ShareService extends ChangeNotifier {
 
   /// Giữ màn hình sáng khi đang truyền: tắt màn hình thì hệ điều hành cắt kết nối.
   void _update() {
-    unawaited(WakelockPlus.toggle(enable: transfers.any((t) => t.running)));
+    KeepAwake.set('share', on: transfers.any((t) => t.running));
     notifyListeners();
   }
 }
