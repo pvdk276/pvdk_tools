@@ -38,9 +38,9 @@ class RemoteLink {
         'uid': uid,
         'client_id': isTv ? tvMember : _session,
       }),
-      onEvent: (event, data) {
+      onEvent: (event, data, from) {
         if (event == (isTv ? 'client-cmd' : 'client-tv')) {
-          _rx = _rx.then((_) => _receive(data));
+          _rx = _rx.then((_) => _receive(data, from));
         }
       },
       onChanged: onChanged,
@@ -54,7 +54,9 @@ class RemoteLink {
 
   final String uid;
   final bool isTv;
-  final void Function(Map<String, dynamic> message) onMessage;
+
+  /// `owner`: lệnh từ chủ TV, không phải người khác trong gia đình (máy chủ gắn tiền tố `family:` cho họ).
+  final void Function(Map<String, dynamic> message, bool owner) onMessage;
   final VoidCallback onChanged;
   final void Function(String message)? onError;
 
@@ -114,7 +116,7 @@ class RemoteLink {
   /// Gắn kênh + chiều gửi vào dữ liệu xác thực: không thể lấy gói của TV gửi ngược lại làm lệnh.
   List<int> _aad(bool fromTv) => utf8.encode('$uid|${fromTv ? 'tv' : 'cmd'}');
 
-  Future<void> _receive(String data) async {
+  Future<void> _receive(String data, String? from) async {
     if (_closed) return;
     try {
       final box = SecretBox.fromConcatenation(base64Decode(data), nonceLength: 12, macLength: 16);
@@ -130,7 +132,7 @@ class RemoteLink {
         final cmd = c as Map<String, dynamic>;
         // Điện thoại chưa biết phiên của TV: chỉ được chào để TV gửi trạng thái (kèm phiên) về.
         if (stale && cmd['t'] != 'hello') continue;
-        if (!_closed) onMessage(cmd);
+        if (!_closed) onMessage(cmd, from != null && !from.startsWith('family:'));
       }
     } catch (e) {
       debugPrint('RemoteLink: bỏ qua gói không hợp lệ ($e)');

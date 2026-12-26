@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Browser;
 use App\Http\Controllers\Controller;
 use App\Models\Browser\BrowserBookmark;
 use App\Models\Browser\BrowserDevice;
+use App\Models\Finance\Family;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -74,13 +76,22 @@ class BrowserController extends Controller
 
     public function devices(Request $request)
     {
-        return [
-            'devices' => BrowserDevice::where('user_id', $request->user()->id)->orderByDesc('last_seen_at')
-                ->get()->map->toApi()->values(),
-        ];
+        $me = $request->user()->id;
+        $devices = BrowserDevice::controllableBy($me)->with(['user:id,name', 'family'])->orderByDesc('last_seen_at')->get();
+        // Ghi lại ai đã nhận khóa của TV được chia sẻ, để đổi khóa khi người đó mất quyền.
+        foreach ($devices as $d) {
+            if ($d->user_id !== $me && ! in_array($me, $d->shared_with ?? [], true)) {
+                DB::transaction(function () use ($d, $me) {
+                    $row = BrowserDevice::lockForUpdate()->find($d->id);
+                    $row?->forceFill(['shared_with' => array_values(array_unique([...($row->shared_with ?? []), $me]))])->save();
+                });
+            }
+        }
+
+        return ['devices' => $devices->map(fn (BrowserDevice $d) => $d->toApi($me))->values()];
     }
 
-    /** TV: đăng ký / báo còn hoạt động (khi mở app và định kỳ). */
+    /** TV: đăng ký / báo còn hoạt động (khi mở app và định kỳ). `rotate`: TV phải tạo khóa mới rồi gọi lại. */
     public function saveDevice(Request $request, string $uid)
     {
         $data = $request->validate([
@@ -88,13 +99,30 @@ class BrowserController extends Controller
             'secret' => 'required|string|size:44',
         ]);
         $d = BrowserDevice::firstOrNew(['uid' => $uid, 'user_id' => $request->user()->id]);
+        if ($d->secret !== $data['secret']) {
+            $d->shared_with = null;
+        }
         $d->fill($data);
         $d->user_id = $request->user()->id;
         $d->token_id = $request->user()->currentAccessToken()?->id;
         $d->last_seen_at = now();
         $d->save();
 
-        return response()->noContent();
+        return ['rotate' => $d->needsNewSecret()];
+    }
+
+    /** Chủ TV chọn gia đình được điều khiển TV; null = chỉ mình. */
+    public function shareDevice(Request $request, string $uid)
+    {
+        $data = $request->validate(['family_id' => 'present|nullable|integer']);
+        $me = $request->user();
+        $d = BrowserDevice::where('user_id', $me->id)->where('uid', $uid)->firstOrFail();
+        if ($data['family_id'] !== null) {
+            abort_unless(Family::find($data['family_id'])?->roleOf($me), 403, 'Bạn không phải thành viên của gia đình này.');
+        }
+        $d->forceFill(['family_id' => $data['family_id']])->save();
+
+        return ['device' => $d->fresh()->toApi($me->id)];
     }
 
     /** Gỡ TV khỏi tài khoản: TV bị đăng xuất ở lần báo hoạt động kế tiếp. */
@@ -118,7 +146,10 @@ class BrowserController extends Controller
         return ['key' => $c['key'], 'host' => $c['host'] ?: "ws-{$c['cluster']}.pusher.com", 'port' => (int) $c['port'], 'tls' => $c['scheme'] === 'https'];
     }
 
-    /** Ký quyền vào kênh `presence-browser.{uid}`: chỉ chủ tài khoản của TV đó. */
+    /**
+     * Ký quyền vào kênh `presence-browser.{uid}`: chủ TV và gia đình được chia sẻ. Mã của người trong gia đình có
+     * tiền tố `family:` (client_id không chứa được dấu ":") để TV phân biệt với chủ.
+     */
     public function realtimeAuth(Request $request)
     {
         $data = $request->validate([
@@ -126,12 +157,16 @@ class BrowserController extends Controller
             'uid' => 'required|uuid',
             'client_id' => 'required|string|alpha_dash|max:64',
         ]);
+        $me = $request->user()->id;
+        $owner = BrowserDevice::where('user_id', $me)->where('uid', $data['uid'])->exists();
         abort_unless(
-            BrowserDevice::where('user_id', $request->user()->id)->where('uid', $data['uid'])->exists(),
-            403, 'TV không thuộc tài khoản này.',
+            $owner || ($data['client_id'] !== 'tv' && BrowserDevice::controllableBy($me)->where('uid', $data['uid'])->exists()),
+            403, 'Bạn không có quyền điều khiển TV này.',
         );
 
-        return $this->sign("presence-browser.{$data['uid']}", $data['socket_id'], ['user_id' => $data['client_id']]);
+        return $this->sign("presence-browser.{$data['uid']}", $data['socket_id'], [
+            'user_id' => $owner ? $data['client_id'] : "family:{$data['client_id']}",
+        ]);
     }
 
     /**

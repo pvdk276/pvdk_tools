@@ -6,6 +6,7 @@ import '../../core/api.dart';
 import '../../core/passcode.dart';
 import '../../widgets/common.dart';
 import '../../widgets/passcode.dart';
+import 'family_screen.dart';
 import 'login_screen.dart';
 import 'remote_screen.dart';
 
@@ -40,6 +41,13 @@ class SettingsScreen extends StatelessWidget {
                     title: const Text('TV của tôi'),
                     trailing: chevron,
                     onTap: () => push(const DevicesScreen()),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.family_restroom_rounded),
+                    title: const Text('Gia đình'),
+                    subtitle: const Text('Người cùng điều khiển TV'),
+                    trailing: chevron,
+                    onTap: () => push(const FamilyScreen()),
                   ),
                   ListTile(
                     leading: Icon(Icons.logout_rounded, color: Theme.of(context).colorScheme.error),

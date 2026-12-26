@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 
@@ -8,7 +9,7 @@ import '../core/store.dart';
 import 'link.dart';
 import 'tv_device.dart';
 
-/// Phía điện thoại: chọn TV cùng tài khoản và gửi lệnh điều khiển.
+/// Phía điện thoại: chọn TV (của mình hoặc của gia đình) và gửi lệnh điều khiển.
 class RemoteClient extends ChangeNotifier with WidgetsBindingObserver {
   RemoteClient._();
 
@@ -22,6 +23,10 @@ class RemoteClient extends ChangeNotifier with WidgetsBindingObserver {
   String? error;
   RemoteLink? _link;
   bool _wasOnline = false;
+  Timer? _stale;
+
+  /// Nhớ TV đang dùng để lần sau nối ngay; mỗi lần nối được thì tính lại từ đầu.
+  static const _keep = Duration(days: 30);
   int _nextId = 0;
   final _waiting = <int, Completer<String?>>{};
 
@@ -37,6 +42,7 @@ class RemoteClient extends ChangeNotifier with WidgetsBindingObserver {
     Account.instance.addListener(() {
       if (!Account.instance.loggedIn) {
         devices = [];
+        unawaited(_forget());
         unawaited(disconnect());
       }
     });
@@ -58,22 +64,70 @@ class RemoteClient extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /// Nối lại TV dùng gần nhất (hoặc TV duy nhất). false: cần người dùng chọn / thêm TV.
+  /// Nối lại TV đã dùng trong 30 ngày qua, hoặc TV duy nhất nếu chưa dùng TV nào.
+  /// false: cần người dùng chọn / thêm TV.
   Future<bool> ensure() async {
     if (_link != null) return true;
+    final raw = prefs.getString('tv_saved');
+    if (raw != null) {
+      final saved = jsonDecode(raw) as Map<String, dynamic>;
+      final age = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(saved['at'] as int));
+      if (age < _keep) {
+        connect(TvDevice.fromJson(saved['tv'] as Map<String, dynamic>));
+        unawaited(_verify());
+        return true;
+      }
+      await _forget();
+      await refresh();
+      return false;
+    }
     await refresh();
-    final last = prefs.getString('tv_last');
-    final d = devices.where((d) => d.uid == last).firstOrNull ?? (devices.length == 1 ? devices.first : null);
-    if (d == null) return false;
-    connect(d);
+    if (devices.length != 1) return false;
+    connect(devices.first);
     return true;
+  }
+
+  Future<void> _remember(TvDevice d) =>
+      prefs.setString('tv_saved', jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'tv': d}));
+
+  Future<void> _forget() => prefs.remove('tv_saved');
+
+  /// Đối chiếu TV đang chọn với máy chủ: TV đổi khóa thì nối lại bằng khóa mới, mất quyền thì ngắt.
+  Future<void> _verify() async {
+    try {
+      await refresh();
+    } catch (_) {
+      return;
+    }
+    final d = device;
+    if (d == null) return;
+    final fresh = devices.where((x) => x.uid == d.uid).firstOrNull;
+    if (fresh == null) {
+      await _forget();
+      await disconnect();
+      error = '${d.name} đã đăng xuất hoặc không còn chia sẻ với bạn';
+      notifyListeners();
+    } else if (fresh.secret != d.secret) {
+      connect(fresh);
+    } else {
+      device = fresh;
+      notifyListeners();
+    }
+  }
+
+  /// Chủ TV cho gia đình [familyId] điều khiển; null = chỉ mình.
+  Future<void> share(TvDevice d, int? familyId) async {
+    await Api.instance.put('browser/devices/${d.uid}/family', {'family_id': familyId});
+    // TV đang nối đổi khóa ngay nếu có người mất quyền; TV khác tự đổi trong vòng 5 phút.
+    if (device?.uid == d.uid) send('settings');
+    await refresh();
   }
 
   void connect(TvDevice d) {
     _close();
     device = d;
     error = null;
-    unawaited(prefs.setString('tv_last', d.uid));
+    unawaited(_remember(d));
     _link = RemoteLink(
       uid: d.uid,
       secret: d.secret,
@@ -83,6 +137,7 @@ class RemoteClient extends ChangeNotifier with WidgetsBindingObserver {
       onError: (m) {
         error = m;
         notifyListeners();
+        unawaited(_verify());
       },
     );
     notifyListeners();
@@ -95,6 +150,7 @@ class RemoteClient extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _close() {
+    _stale?.cancel();
     unawaited(_link?.close());
     _link = null;
     _wasOnline = false;
@@ -109,15 +165,23 @@ class RemoteClient extends ChangeNotifier with WidgetsBindingObserver {
   void _onChanged() {
     final online = _link?.peerOnline ?? false;
     if (_link?.joined ?? false) error = null;
-    if (online && !_wasOnline) _link?.send({'t': 'hello'});
+    if (online && !_wasOnline) {
+      _link?.send({'t': 'hello'});
+      // TV có mặt mà không trả lời đọc được: có thể TV vừa đổi khóa.
+      _stale?.cancel();
+      _stale = Timer(const Duration(seconds: 4), () {
+        if (_link != null && state == null) unawaited(_verify());
+      });
+    }
     if (!online) state = null;
     _wasOnline = online;
     notifyListeners();
   }
 
-  void _onMessage(Map<String, dynamic> m) {
+  void _onMessage(Map<String, dynamic> m, bool _) {
     switch (m['t']) {
       case 'state':
+        if (state == null && device != null) unawaited(_remember(device!));
         state = m;
         notifyListeners();
       case 'result':
@@ -154,6 +218,7 @@ class RemoteClient extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> remove(TvDevice d) async {
     if (device?.uid == d.uid) {
+      await _forget();
       send('signout');
       // Để lô lệnh cuối kịp đi trước khi ngắt.
       await Future<void>.delayed(const Duration(milliseconds: 400));

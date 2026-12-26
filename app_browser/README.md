@@ -13,6 +13,8 @@ Trình duyệt cho **Android TV, điện thoại Android và iOS** — một mã
 - **Gửi tệp** trực tiếp (WebRTC) giữa các máy cùng tài khoản đang mở app; không nối thẳng được
   (khác mạng) thì tự chuyển qua backend_tools: mã hóa đầu cuối, máy chủ chỉ giữ tạm từng khúc rồi xóa.
 - Đăng nhập bằng tài khoản backend_tools. TV đăng nhập bằng mã 6 số nhập trên điện thoại.
+- **Gia đình** (chung với Family Finance): chủ TV chia sẻ TV cho gia đình, mọi thành viên điều khiển được. Người mất
+  quyền bị cắt khi TV đổi khóa. Điện thoại nhớ TV đã dùng 30 ngày và tự nối lại.
 - Mã khóa 4 số riêng cho từng máy; mở khóa / đặt mã TV được từ điện thoại.
 
 ## Cài đặt máy chủ (backend_tools)

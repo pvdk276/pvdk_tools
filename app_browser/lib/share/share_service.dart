@@ -127,7 +127,7 @@ class ShareService extends ChangeNotifier {
           'name': clip(Native.deviceName, 100),
           'tv': Native.isTv,
         }),
-        onEvent: (event, data) {
+        onEvent: (event, data, _) {
           if (event == 'client-share') _rx = _rx.then((_) => _receive(data));
         },
         onChanged: _onMembers,

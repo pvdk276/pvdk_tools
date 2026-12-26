@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\Browser\BrowserController;
+use App\Http\Controllers\Browser\FamilyController as BrowserFamilyController;
 use App\Http\Controllers\Browser\SettingController;
 use App\Http\Controllers\Browser\ShareRelayController;
 use App\Http\Controllers\Finance\AccountController;
@@ -111,6 +112,12 @@ Route::prefix('browser')->middleware('app:browser')->group(function () {
             Route::get('devices', [BrowserController::class, 'devices']);
             Route::put('devices/{uid}', [BrowserController::class, 'saveDevice'])->whereUuid('uid');
             Route::delete('devices/{uid}', [BrowserController::class, 'destroyDevice'])->whereUuid('uid');
+            Route::put('devices/{uid}/family', [BrowserController::class, 'shareDevice'])->whereUuid('uid');
+            // Gia đình (chung với app Finance): thành viên điều khiển được TV mà chủ TV chia sẻ.
+            Route::get('families', [BrowserFamilyController::class, 'index']);
+            Route::post('families', [BrowserFamilyController::class, 'store']);
+            Route::post('families/{family}/members', [BrowserFamilyController::class, 'addMember'])->middleware('family.member:admin');
+            Route::delete('families/{family}/members/{user}', [BrowserFamilyController::class, 'removeMember'])->middleware('family.member');
             Route::get('realtime', [BrowserController::class, 'realtime']);
             Route::post('realtime/auth', [BrowserController::class, 'realtimeAuth']);
             Route::get('share', [BrowserController::class, 'share']);

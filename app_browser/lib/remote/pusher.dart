@@ -20,7 +20,9 @@ class PusherChannel {
 
   /// Ký quyền vào kênh cho socket_id: {channel, auth, channel_data}.
   final Future<Map<String, dynamic>> Function(String socketId) authorize;
-  final void Function(String event, String data) onEvent;
+
+  /// `from`: mã máy gửi trong kênh, do Pusher gắn vào nên máy gửi không giả được.
+  final void Function(String event, String data, String? from) onEvent;
 
   /// Trạng thái kết nối hoặc danh sách máy trong kênh thay đổi.
   final VoidCallback onChanged;
@@ -141,7 +143,7 @@ class PusherChannel {
         }
       default:
         final d = m['data'];
-        if (event.startsWith('client-') && d is String) onEvent(event, d);
+        if (event.startsWith('client-') && d is String) onEvent(event, d, m['user_id'] as String?);
     }
   }
 

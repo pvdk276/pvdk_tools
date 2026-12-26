@@ -113,9 +113,37 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_register());
   }
 
+  /// Báo máy chủ TV đang mở. true: máy chủ yêu cầu đổi khóa.
+  Future<bool> _report() async {
+    final res = await Api.instance.put('browser/devices/$_uid', {
+      'name': clip(Native.deviceName, 100),
+      'secret': _secret,
+    });
+    return res['rotate'] == true;
+  }
+
+  bool _registering = false;
+
   Future<void> _register() async {
+    if (_registering) return;
+    _registering = true;
     try {
-      await Api.instance.put('browser/devices/$_uid', {'name': clip(Native.deviceName, 100), 'secret': _secret});
+      await _registerNow();
+    } finally {
+      _registering = false;
+    }
+  }
+
+  Future<void> _registerNow() async {
+    try {
+      if (await _report()) {
+        // Có người vừa mất quyền điều khiển: đổi khóa, người còn quyền tự lấy khóa mới.
+        unawaited(_link?.close());
+        _link = null;
+        _onLinkChanged();
+        unawaited(prefs.remove('tv_secret'));
+        await _report();
+      }
       // Trong lúc chờ có thể đã đăng xuất hoặc rời app.
       if (_heartbeat == null || !Account.instance.loggedIn) return;
       linkError = null;
@@ -246,7 +274,7 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
 
   // ---- Lệnh từ điện thoại ----
 
-  Future<void> _onMessage(Map<String, dynamic> m) async {
+  Future<void> _onMessage(Map<String, dynamic> m, bool owner) async {
     final type = m['t'];
     if (type == 'hello') {
       _link?.send(_state());
@@ -257,12 +285,17 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
       _link?.send({'t': 'result', 'id': m['id'], 'error': error});
       return;
     }
-    // Điện thoại vừa đổi cài đặt TV trên máy chủ; đang khóa vẫn cập nhật được.
+    // Điện thoại vừa đổi cài đặt TV hoặc quyền điều khiển trên máy chủ; đang khóa vẫn cập nhật được.
     if (type == 'settings') {
-      await Settings.instance.sync();
+      await _register();
       return;
     }
     if (Passcode.instance.locked) return;
+    // Người khác trong gia đình chỉ điều khiển, không đổi mã khóa hay đăng xuất TV.
+    if (!owner && (type == 'passcode' || type == 'signout')) {
+      _link?.send({'t': 'result', 'id': m['id'], 'error': 'Chỉ chủ TV thực hiện được'});
+      return;
+    }
     double n(String k) => ((m[k] as num?) ?? 0).toDouble();
     switch (type) {
       case 'open':

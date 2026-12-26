@@ -6,13 +6,16 @@ import 'package:flutter/services.dart';
 import '../../browser/bookmarks.dart';
 import '../../core/account.dart';
 import '../../core/api.dart';
+import '../../core/family.dart';
 import '../../core/home_background.dart';
 import '../../core/urls.dart';
 import '../../remote/remote_client.dart';
+import '../../remote/tv_device.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/passcode.dart';
 import 'crop_screen.dart';
+import 'family_screen.dart';
 import 'login_screen.dart';
 import 'search_screen.dart';
 import 'share_screen.dart';
@@ -458,31 +461,33 @@ class _RemoteScreenState extends State<RemoteScreen> {
                       },
                     ),
                   ],
-                  ListTile(
-                    leading: const Icon(Icons.send_rounded),
-                    title: const Text('Gửi tệp lên TV'),
-                    onTap: () {
-                      Navigator.pop(c);
-                      Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const ShareScreen()));
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.wallpaper_rounded),
-                    title: const Text('Ảnh nền trang bắt đầu của TV'),
-                    onTap: () {
-                      Navigator.pop(c);
-                      _setTvBackground();
-                    },
-                  ),
-                  if (_tv.state?['background'] == true)
+                  if (_tv.device?.owner ?? false) ...[
                     ListTile(
-                      leading: const Icon(Icons.hide_image_rounded),
-                      title: const Text('Gỡ ảnh nền của TV'),
+                      leading: const Icon(Icons.send_rounded),
+                      title: const Text('Gửi tệp lên TV'),
                       onTap: () {
                         Navigator.pop(c);
-                        _changeTvBackground(() => HomeBackground.remove('tv'), 'Đã gỡ ảnh nền TV');
+                        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const ShareScreen()));
                       },
                     ),
+                    ListTile(
+                      leading: const Icon(Icons.wallpaper_rounded),
+                      title: const Text('Ảnh nền trang bắt đầu của TV'),
+                      onTap: () {
+                        Navigator.pop(c);
+                        _setTvBackground();
+                      },
+                    ),
+                    if (_tv.state?['background'] == true)
+                      ListTile(
+                        leading: const Icon(Icons.hide_image_rounded),
+                        title: const Text('Gỡ ảnh nền của TV'),
+                        onTap: () {
+                          Navigator.pop(c);
+                          _changeTvBackground(() => HomeBackground.remove('tv'), 'Đã gỡ ảnh nền TV');
+                        },
+                      ),
+                  ],
                   if (_tv.hasPasscode)
                     ListTile(
                       leading: const Icon(Icons.lock_rounded),
@@ -492,23 +497,25 @@ class _RemoteScreenState extends State<RemoteScreen> {
                         _send('lock');
                       },
                     ),
-                  ListTile(
-                    leading: const Icon(Icons.password_rounded),
-                    title: Text(_tv.hasPasscode ? 'Đổi mã khóa TV' : 'Đặt mã khóa TV'),
-                    onTap: () {
-                      Navigator.pop(c);
-                      _setTvPasscode();
-                    },
-                  ),
-                  if (_tv.hasPasscode)
+                  if (_tv.device?.owner ?? false) ...[
                     ListTile(
-                      leading: const Icon(Icons.lock_open_rounded),
-                      title: const Text('Tắt mã khóa TV'),
+                      leading: const Icon(Icons.password_rounded),
+                      title: Text(_tv.hasPasscode ? 'Đổi mã khóa TV' : 'Đặt mã khóa TV'),
                       onTap: () {
                         Navigator.pop(c);
-                        _clearTvPasscode();
+                        _setTvPasscode();
                       },
                     ),
+                    if (_tv.hasPasscode)
+                      ListTile(
+                        leading: const Icon(Icons.lock_open_rounded),
+                        title: const Text('Tắt mã khóa TV'),
+                        onTap: () {
+                          Navigator.pop(c);
+                          _clearTvPasscode();
+                        },
+                      ),
+                  ],
                 ],
               ),
             ],
@@ -628,7 +635,7 @@ class _Waiting extends StatelessWidget {
   }
 }
 
-/// Danh sách TV cùng tài khoản + thêm TV bằng mã 6 số.
+/// Danh sách TV của mình và của gia đình + thêm TV bằng mã 6 số.
 class DevicesScreen extends StatefulWidget {
   const DevicesScreen({super.key});
 
@@ -676,6 +683,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
         final fresh = _tv.devices.where((d) => before[d.uid] != d.secret).firstOrNull;
         if (fresh == null) continue;
         _tv.connect(fresh);
+        if (mounted) await _share(fresh, onlyIfFamily: true);
         if (mounted) Navigator.pop(context);
         return;
       }
@@ -684,6 +692,88 @@ class _DevicesScreenState extends State<DevicesScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Chọn ai được điều khiển TV. [onlyIfFamily]: chưa có gia đình thì không hỏi.
+  Future<void> _share(TvDevice d, {bool onlyIfFamily = false}) async {
+    try {
+      final families = await Family.all();
+      if (!mounted || (families.isEmpty && onlyIfFamily)) return;
+      final picked = await showModalBottomSheet<int>(
+        context: context,
+        isScrollControlled: true,
+        builder: (c) {
+          Widget option(int id, IconData icon, String title, String subtitle, {bool selected = false}) => ListTile(
+            leading: Icon(icon),
+            title: Text(title),
+            subtitle: Text(subtitle),
+            trailing: selected ? const Icon(Icons.check_rounded) : null,
+            onTap: () => Navigator.pop(c, id),
+          );
+          return SafeArea(
+            minimum: const EdgeInsets.all(16),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                Section(
+                  title: 'Ai được điều khiển ${d.name}?',
+                  footer: 'Người trong gia đình thấy trang TV đang mở, nhưng không đổi được mã khóa hay gỡ TV.',
+                  children: [
+                    option(
+                      0,
+                      Icons.person_rounded,
+                      'Chỉ mình tôi',
+                      'Các điện thoại dùng tài khoản này',
+                      selected: d.familyId == null,
+                    ),
+                    for (final f in families)
+                      option(
+                        f.id,
+                        Icons.family_restroom_rounded,
+                        f.name,
+                        '${f.members.length} thành viên',
+                        selected: d.familyId == f.id,
+                      ),
+                    if (families.isEmpty)
+                      option(-1, Icons.group_add_rounded, 'Tạo gia đình', 'Thêm người cùng điều khiển TV'),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      );
+      if (picked == null || !mounted) return;
+      if (picked < 0) {
+        await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const FamilyScreen()));
+        return;
+      }
+      await _tv.share(d, picked == 0 ? null : picked);
+      toast(picked == 0 ? 'Chỉ bạn điều khiển được ${d.name}' : 'Đã chia sẻ ${d.name} cho gia đình');
+    } on ApiException catch (e) {
+      toast(e.message);
+    }
+  }
+
+  Future<void> _removeTv(TvDevice d) async {
+    if (!await confirmDialog(
+      'Gỡ ${d.name}?',
+      'TV sẽ đăng xuất và không điều khiển được từ tài khoản này nữa.',
+      ok: 'Gỡ',
+      danger: true,
+    )) {
+      return;
+    }
+    try {
+      await _tv.remove(d);
+    } catch (e) {
+      toast('$e');
+    }
+  }
+
+  void _use(TvDevice d) {
+    _tv.connect(d);
+    Navigator.pop(context);
   }
 
   String _seen(DateTime? at) {
@@ -696,7 +786,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   @override
   Widget build(BuildContext context) => PageScaffold(
-    title: 'TV của tôi',
+    title: 'Chọn TV',
     body: ListenableBuilder(
       listenable: _tv,
       builder: (context, _) => RefreshIndicator(
@@ -733,38 +823,46 @@ class _DevicesScreenState extends State<DevicesScreen> {
               ),
             ),
             const SizedBox(height: 28),
-            if (_tv.devices.isNotEmpty)
+            if (_tv.devices.any((d) => d.owner))
               Section(
-                title: 'Đã đăng nhập',
+                title: 'TV của tôi',
                 children: [
-                  for (final d in _tv.devices)
+                  for (final d in _tv.devices.where((d) => d.owner))
                     ListTile(
                       leading: const Icon(Icons.tv_rounded),
                       title: Text(d.name),
-                      subtitle: Text(_seen(d.lastSeen)),
-                      trailing: IconButton(
-                        tooltip: 'Gỡ TV',
-                        icon: const Icon(Icons.delete_outline_rounded),
-                        onPressed: () async {
-                          if (!await confirmDialog(
-                            'Gỡ ${d.name}?',
-                            'TV sẽ đăng xuất và không điều khiển được từ tài khoản này nữa.',
-                            ok: 'Gỡ',
-                            danger: true,
-                          )) {
-                            return;
-                          }
-                          try {
-                            await _tv.remove(d);
-                          } catch (e) {
-                            toast('$e');
-                          }
-                        },
+                      subtitle: Text(
+                        [_seen(d.lastSeen), if (d.familyName != null) 'Chia sẻ: ${d.familyName}'].join(' · '),
                       ),
-                      onTap: () {
-                        _tv.connect(d);
-                        Navigator.pop(context);
-                      },
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Chia sẻ cho gia đình',
+                            icon: Icon(d.familyId == null ? Icons.group_add_outlined : Icons.group_rounded),
+                            onPressed: () => _share(d),
+                          ),
+                          IconButton(
+                            tooltip: 'Gỡ TV',
+                            icon: const Icon(Icons.delete_outline_rounded),
+                            onPressed: () => _removeTv(d),
+                          ),
+                        ],
+                      ),
+                      onTap: () => _use(d),
+                    ),
+                ],
+              ),
+            if (_tv.devices.any((d) => !d.owner))
+              Section(
+                title: 'TV của gia đình',
+                children: [
+                  for (final d in _tv.devices.where((d) => !d.owner))
+                    ListTile(
+                      leading: const Icon(Icons.tv_rounded),
+                      title: Text(d.name),
+                      subtitle: Text(['Của ${d.ownerName}', _seen(d.lastSeen)].join(' · ')),
+                      onTap: () => _use(d),
                     ),
                 ],
               ),
