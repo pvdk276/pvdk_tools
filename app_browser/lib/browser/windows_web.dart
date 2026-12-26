@@ -1,0 +1,313 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:webview_all_windows/webview_all_windows.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
+import 'package:webview_platform_interface/webview_platform_interface.dart' as w;
+import 'package:window_manager/window_manager.dart';
+
+import '../core/files.dart';
+import '../core/native.dart';
+import '../remote/tv_media_script.dart';
+import '../widgets/common.dart';
+import 'ad_hosts.dart';
+import 'private_mode.dart';
+
+/// Windows: trang web chạy bằng WebView2 (nhân Chromium của Edge). webview_flutter không có bản Windows nên lớp này
+/// nối API của nó sang webview_all_windows; phần còn lại của app dùng chung mã với điện thoại.
+class WindowsWeb extends WebViewPlatform {
+  static final _live = <WindowsWebController>{};
+  static int _adLevel = 0;
+
+  /// Gọi một lần lúc mở app, trước khi tạo trang đầu tiên.
+  static Future<void> init() async {
+    WebViewPlatform.instance = WindowsWeb();
+    await windowManager.ensureInitialized();
+    await windowManager.setTitle('KP Browser');
+    await windowManager.setMinimumSize(const Size(420, 560));
+    try {
+      // Mặc định WebView2 ghi dữ liệu cạnh tệp exe, nơi thường không có quyền ghi.
+      await WindowsWebViewController.ensureEnvironment(
+        userDataPath: '${(await getApplicationSupportDirectory()).path}\\webview',
+      );
+    } catch (e) {
+      // Máy chưa có WebView2: khung trang web tự hiện nút cài đặt.
+      debugPrint('WindowsWeb: $e');
+    }
+  }
+
+  static Future<bool> privateSupported() async {
+    final c = await WindowsWebViewPlatform().getSessionCapabilities();
+    return c.supports(w.WebViewSessionMode.incognito);
+  }
+
+  /// Mức chặn quảng cáo 0–3, xem Settings.adLevels.
+  static Future<void> setAdLevel(int level) async {
+    _adLevel = level;
+    for (final c in _live.toList()) {
+      await c._applyAds();
+    }
+  }
+
+  static Future<void> clearData() =>
+      WindowsWebViewDataManager(const WindowsWebViewDataManagerCreationParams()).clearAllWebsiteData();
+
+  static Future<void> fullscreen(bool on) => windowManager.setFullScreen(on);
+
+  @override
+  PlatformWebViewController createPlatformWebViewController(PlatformWebViewControllerCreationParams params) =>
+      WindowsWebController();
+
+  @override
+  PlatformNavigationDelegate createPlatformNavigationDelegate(PlatformNavigationDelegateCreationParams params) =>
+      _Delegate(params);
+
+  @override
+  PlatformWebViewWidget createPlatformWebViewWidget(PlatformWebViewWidgetCreationParams params) => _Widget(params);
+}
+
+class WindowsWebController extends PlatformWebViewController {
+  WindowsWebController({this.private = false})
+    : _c = WindowsWebViewController(
+        WindowsWebViewControllerCreationParams(
+          // Các tab riêng tư dùng chung một kho; WebView2 tự xóa khi tab cuối cùng đóng.
+          sessionMode: private ? w.WebViewSessionMode.incognito : w.WebViewSessionMode.shared,
+        ),
+      ),
+      super.implementation(const PlatformWebViewControllerCreationParams()) {
+    WindowsWeb._live.add(this);
+  }
+
+  final bool private;
+  final WindowsWebViewController _c;
+  String? _script;
+  Future<void> _ads = Future.value();
+
+  /// Phần chỉ có trên Windows; gọi trước khi tải trang đầu tiên.
+  Future<void> setup({
+    required void Function(String url) onNewWindow,
+    required void Function(Future<void> Function()? exit) onFullscreen,
+  }) async {
+    await _applyAds();
+    await _c.setNewWindowDelegate((r) async {
+      final url = r.url?.toString();
+      // Cửa sổ trang tự bật (không do người dùng bấm) thì bỏ qua.
+      if (url != null && r.isUserGesture != false) onNewWindow(url);
+      await r.reject();
+    });
+    await _c.setFullscreenDelegate(
+      w.WebViewFullscreenDelegate(onEnter: (r) => onFullscreen(r.exit), onExit: () => onFullscreen(null)),
+    );
+    await _c.setDownloadDelegate(_downloads());
+  }
+
+  Future<void> close() async {
+    WindowsWeb._live.remove(this);
+    await _c.closeWebViewSession();
+  }
+
+  // ---- Tải tệp ----
+
+  w.WebViewDownloadDelegate _downloads() {
+    final names = <String, String>{};
+    return w.WebViewDownloadDelegate(
+      onDownloadRequest: (r) async {
+        final name = safeFileName(
+          r.suggestedFilename ??
+              w.webViewDownloadSuggestedFilename(url: r.url, contentDisposition: r.contentDisposition),
+        );
+        final dir = private ? await PrivateFiles.folder() : await downloadFolder();
+        final path = freeFile(dir, name).path.replaceAll('/', '\\');
+        final saved = path.split('\\').last;
+        names[r.id] = saved;
+        private ? Native.onPrivateDownload?.call(saved, 'start') : Native.onDownload?.call(saved);
+        return w.WebViewDownloadDecision.saveToFile(path);
+      },
+      onDownloadResult: (r) {
+        final name = names.remove(r.id);
+        if (name == null) return;
+        final done = r.status == w.WebViewDownloadStatus.completed;
+        if (private) {
+          Native.onPrivateDownload?.call(name, done ? 'done' : 'failed');
+        } else if (done) {
+          toast('Đã tải xong $name');
+        } else {
+          Native.onDownload?.call(null);
+        }
+      },
+    );
+  }
+
+  // ---- Chặn quảng cáo ----
+
+  /// Đổi mức liên tục thì áp dụng lần lượt, không chồng lên nhau.
+  Future<void> _applyAds() => _ads = _ads.then((_) => _setAds()).catchError((Object e) => debugPrint('WindowsWeb: $e'));
+
+  Future<void> _setAds() async {
+    final level = WindowsWeb._adLevel;
+    final old = _script;
+    _script = null;
+    if (old != null) await _c.removeUserScript(old);
+    if (level > 0) {
+      final config = jsonEncode(jsonEncode({'c': 'cfg', 'auto': false, 'block': level, 'full': true}));
+      _script = await _c.addUserScript(
+        w.WebViewUserScript(
+          // tv_media_script nhận cấu hình qua KPMedia; ở đây đưa thẳng cấu hình, không mở kênh nào cho trang gọi vào app.
+          source:
+              'window.KPMedia={postMessage:function(){},addEventListener:function(n,f){f({data:$config})}};'
+              '$tvMediaScript',
+          forMainFrameOnly: false,
+        ),
+      );
+    }
+    List<String> words(String s) => s.trim().split(RegExp(r'\s+'));
+    // Thư viện nhận tối đa 256 mẫu (mỗi máy chủ 2 mẫu); quá số đó nó bỏ cả danh sách.
+    await _c.setContentRules(
+      [
+        for (final host in [if (level >= 2) ...words(adHosts), if (level >= 3) ...words(trackerHosts)])
+          for (final pattern in ['*://$host/*', '*://*.$host/*'])
+            w.WebViewContentRule(
+              urlPattern: pattern,
+              resourceTypes: const {
+                w.WebViewNetworkResourceType.image,
+                w.WebViewNetworkResourceType.styleSheet,
+                w.WebViewNetworkResourceType.script,
+                w.WebViewNetworkResourceType.font,
+                w.WebViewNetworkResourceType.media,
+                w.WebViewNetworkResourceType.raw,
+                w.WebViewNetworkResourceType.ping,
+                w.WebViewNetworkResourceType.other,
+              },
+            ),
+      ].take(256).toList(),
+    );
+  }
+
+  // ---- API của webview_flutter ----
+
+  @override
+  Future<void> loadRequest(LoadRequestParams params) =>
+      _c.loadRequest(w.LoadRequestParams(uri: params.uri, headers: params.headers));
+  @override
+  Future<String?> currentUrl() => _c.currentUrl();
+  @override
+  Future<bool> canGoBack() => _c.canGoBack();
+  @override
+  Future<bool> canGoForward() => _c.canGoForward();
+  @override
+  Future<void> goBack() => _c.goBack();
+  @override
+  Future<void> goForward() => _c.goForward();
+  @override
+  Future<void> reload() => _c.reload();
+  @override
+  Future<String?> getTitle() => _c.getTitle();
+  @override
+  Future<void> runJavaScript(String javaScript) => _c.runJavaScript(javaScript);
+  @override
+  Future<Object> runJavaScriptReturningResult(String javaScript) => _c.runJavaScriptReturningResult(javaScript);
+  @override
+  Future<void> setJavaScriptMode(JavaScriptMode javaScriptMode) => _c.setJavaScriptMode(
+    javaScriptMode == JavaScriptMode.disabled ? w.JavaScriptMode.disabled : w.JavaScriptMode.unrestricted,
+  );
+
+  @override
+  Future<void> setPlatformNavigationDelegate(PlatformNavigationDelegate handler) =>
+      _c.setPlatformNavigationDelegate((handler as _Delegate)._d);
+
+  @override
+  Future<void> setOnScrollPositionChange(void Function(ScrollPositionChange change)? onScrollPositionChange) =>
+      _c.setOnScrollPositionChange(
+        onScrollPositionChange == null ? null : (p) => onScrollPositionChange(ScrollPositionChange(p.x, p.y)),
+      );
+
+  @override
+  Future<void> setOnJavaScriptAlertDialog(
+    Future<void> Function(JavaScriptAlertDialogRequest request) onJavaScriptAlertDialog,
+  ) => _c.setOnJavaScriptAlertDialog(
+    (r) => onJavaScriptAlertDialog(JavaScriptAlertDialogRequest(message: r.message, url: r.url)),
+  );
+
+  @override
+  Future<void> setOnJavaScriptConfirmDialog(
+    Future<bool> Function(JavaScriptConfirmDialogRequest request) onJavaScriptConfirmDialog,
+  ) => _c.setOnJavaScriptConfirmDialog(
+    (r) => onJavaScriptConfirmDialog(JavaScriptConfirmDialogRequest(message: r.message, url: r.url)),
+  );
+
+  @override
+  Future<void> setOnJavaScriptTextInputDialog(
+    Future<String> Function(JavaScriptTextInputDialogRequest request) onJavaScriptTextInputDialog,
+  ) => _c.setOnJavaScriptTextInputDialog(
+    (r) => onJavaScriptTextInputDialog(
+      JavaScriptTextInputDialogRequest(message: r.message, url: r.url, defaultText: r.defaultText),
+    ),
+  );
+}
+
+class _Delegate extends PlatformNavigationDelegate {
+  _Delegate(super.params) : super.implementation();
+
+  final _d = WindowsNavigationDelegate(const WindowsNavigationDelegateCreationParams());
+
+  @override
+  Future<void> setOnNavigationRequest(NavigationRequestCallback onNavigationRequest) =>
+      _d.setOnNavigationRequest((r) async {
+        final d = await onNavigationRequest(NavigationRequest(url: r.url, isMainFrame: r.isMainFrame));
+        return d == NavigationDecision.navigate ? w.NavigationDecision.navigate : w.NavigationDecision.prevent;
+      });
+  @override
+  Future<void> setOnPageStarted(PageEventCallback onPageStarted) => _d.setOnPageStarted(onPageStarted);
+  @override
+  Future<void> setOnPageFinished(PageEventCallback onPageFinished) => _d.setOnPageFinished(onPageFinished);
+  @override
+  Future<void> setOnProgress(ProgressCallback onProgress) => _d.setOnProgress(onProgress);
+  @override
+  Future<void> setOnUrlChange(UrlChangeCallback onUrlChange) =>
+      _d.setOnUrlChange((c) => onUrlChange(UrlChange(url: c.url)));
+
+  @override
+  Future<void> setOnWebResourceError(WebResourceErrorCallback onWebResourceError) => _d.setOnWebResourceError((e) {
+    // Người dùng chuyển trang giữa chừng hoặc liên kết hóa ra là tệp tải về: không phải lỗi.
+    if (const {
+      'WebErrorStatusOperationCanceled',
+      'WebErrorStatusConnectionAborted',
+      'WebErrorStatusUnknown',
+    }.contains(e.description)) {
+      return;
+    }
+    onWebResourceError(
+      WebResourceError(
+        errorCode: e.errorCode,
+        description: switch (e.errorType) {
+          w.WebResourceErrorType.hostLookup => 'Không tìm thấy trang này',
+          w.WebResourceErrorType.timeout => 'Trang phản hồi quá lâu',
+          w.WebResourceErrorType.connect || w.WebResourceErrorType.io => 'Không kết nối được',
+          w.WebResourceErrorType.failedSslHandshake => 'Chứng chỉ bảo mật của trang không hợp lệ',
+          _ => e.description,
+        },
+        isForMainFrame: e.isForMainFrame,
+        url: e.url,
+      ),
+    );
+  });
+}
+
+class _Widget extends PlatformWebViewWidget {
+  _Widget(super.params) : super.implementation();
+
+  @override
+  Widget build(BuildContext context) => WindowsWebViewWidget(
+    WindowsWebViewWidgetCreationParams(controller: (params.controller as WindowsWebController)._c),
+  ).build(context);
+}
+
+/// Mở Explorer và chọn sẵn tệp. Không chạy thẳng tệp: tệp nhận từ máy khác có thể là chương trình.
+Future<bool> showInExplorer(String path) async {
+  if (!File(path).existsSync()) return false;
+  await Process.start('explorer.exe', ['/select,', path.replaceAll('/', '\\')]);
+  return true;
+}

@@ -1,0 +1,46 @@
+name: app_browser Windows
+
+# Chạy tay: GitHub → Actions → app_browser Windows → Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: Địa chỉ API (để trống = mặc định trong lib/core/config.dart)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app_browser
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.2
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Build
+        env:
+          API_URL: ${{ inputs.api_url }}
+        run: |
+          $defines = @()
+          if ($env:API_URL) { $defines += "--dart-define=API_URL=$env:API_URL" }
+          flutter build windows --release @defines
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Kèm thư viện Visual C++ để máy khác không phải cài thêm
+        run: |
+          foreach ($f in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:WINDIR\System32\$f" build/windows/x64/runner/Release/
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KPBrowser-windows
+          path: app_browser/build/windows/x64/runner/Release
+          if-no-files-found: error

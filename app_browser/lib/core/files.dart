@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../browser/windows_web.dart' show showInExplorer;
 import '../share/share_service.dart' show SharedFile;
 import 'native.dart';
 import 'passcode.dart';
@@ -24,14 +25,27 @@ Future<List<SharedFile>> pickFiles({bool multiple = true, List<String> mimeTypes
 String safeFileName(String name) {
   var s = name.replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1f\x7f]'), '_').trim();
   s = s.replaceFirst(RegExp(r'^\.+'), '');
+  // Windows không nhận tên kết thúc bằng dấu chấm và vài tên dành riêng cho thiết bị.
+  s = s.replaceFirst(RegExp(r'[. ]+$'), '');
+  if (RegExp(r'^(con|prn|aux|nul|com\d|lpt\d)(\.|$)', caseSensitive: false).hasMatch(s)) s = '_$s';
   if (s.runes.length > 120) s = String.fromCharCodes(s.runes.skip(s.runes.length - 120));
   return s.isEmpty ? 'tep' : s;
 }
 
-/// Chuyển tệp tạm đã nhận vào nơi người dùng thấy được. Android: thư mục Download; iOS: app Tệp → KP Browser.
+/// Chuyển tệp tạm đã nhận vào nơi người dùng thấy được. Android, Windows: thư mục Download; iOS: app Tệp → KP Browser.
 Future<String> saveReceived(String temp, String name) async {
   if (Platform.isAndroid) return Native.saveToDownloads(temp, name);
-  final dir = await getApplicationDocumentsDirectory();
+  final target = freeFile(await downloadFolder(), name);
+  await File(temp).copy(target.path);
+  await File(temp).delete();
+  return target.path;
+}
+
+Future<Directory> downloadFolder() async =>
+    (Platform.isWindows ? await getDownloadsDirectory() : null) ?? await getApplicationDocumentsDirectory();
+
+/// Tệp chưa có trong [dir]: trùng tên thì thêm (1), (2)…
+File freeFile(Directory dir, String name) {
   final dot = name.lastIndexOf('.');
   final base = dot > 0 ? name.substring(0, dot) : name;
   final ext = dot > 0 ? name.substring(dot) : '';
@@ -39,13 +53,18 @@ Future<String> saveReceived(String temp, String name) async {
   for (var i = 1; target.existsSync(); i++) {
     target = File('${dir.path}/$base ($i)$ext');
   }
-  await File(temp).copy(target.path);
-  await File(temp).delete();
-  return target.path;
+  return target;
 }
 
-/// Mở tệp đã nhận bằng app phù hợp (chỉ Android).
-Future<bool> openReceived(String? uri) async => uri != null && Platform.isAndroid && await Native.openFile(uri);
+/// Mở được tệp đã nhận từ trong app không (iOS thì không).
+final canOpenReceived = Platform.isAndroid || Platform.isWindows;
+
+/// Android: mở bằng app phù hợp. Windows: mở thư mục chứa tệp.
+Future<bool> openReceived(String? uri) async {
+  if (uri == null) return false;
+  if (Platform.isWindows) return showInExplorer(uri);
+  return Platform.isAndroid && await Native.openFile(uri);
+}
 
 String formatSize(int bytes) {
   const units = ['B', 'KB', 'MB', 'GB'];

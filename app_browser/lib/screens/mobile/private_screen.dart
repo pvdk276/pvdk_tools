@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import '../../browser/bookmarks.dart';
 import '../../browser/private_mode.dart';
 import '../../browser/tabs.dart';
 import '../../browser/web_tab.dart';
+import '../../browser/windows_web.dart' show showInExplorer;
 import '../../chat/chat_media.dart';
 import '../../core/files.dart';
 import '../../core/native.dart';
@@ -150,7 +152,11 @@ class PrivateHome extends StatelessWidget {
 /// Mở tab riêng tư mới.
 Future<void> openPrivateTab() async {
   if (!await Native.privateSupported()) {
-    toast('Hãy cập nhật "Android System WebView" trên CH Play để dùng chế độ riêng tư');
+    toast(
+      Platform.isWindows
+          ? 'Hãy cập nhật Microsoft Edge WebView2 Runtime để dùng chế độ riêng tư'
+          : 'Hãy cập nhật "Android System WebView" trên CH Play để dùng chế độ riêng tư',
+    );
     return;
   }
   Tabs.instance.open(private: true);
@@ -174,7 +180,7 @@ class _PrivateFilesScreenState extends State<PrivateFilesScreen> {
   }
 
   Future<void> _open(PrivateFile f) async {
-    if (f.isImage || f.isVideo) {
+    if (f.isImage || (f.isVideo && !Platform.isWindows)) {
       await Navigator.push(
         context,
         MaterialPageRoute<void>(
@@ -182,6 +188,8 @@ class _PrivateFilesScreenState extends State<PrivateFilesScreen> {
           builder: (_) => _Preview(f),
         ),
       );
+    } else if (Platform.isWindows) {
+      await showInExplorer(f.file.path);
     } else if (await confirmDialog('Mở bằng ứng dụng khác?', 'Ứng dụng đó sẽ đọc được ${f.name}.', ok: 'Mở')) {
       if (!await Native.openPrivateFile(f.file.path)) toast('Không có ứng dụng nào mở được tệp này');
     }

@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../../browser/browsing_data.dart';
 import '../../core/account.dart';
 import '../../core/api.dart';
+import '../../core/native.dart';
 import '../../core/passcode.dart';
 import '../../core/settings.dart';
 import '../../widgets/common.dart';
@@ -134,7 +133,7 @@ class SettingsScreen extends StatelessWidget {
             Section(
               title: 'Quyền riêng tư',
               children: [
-                if (Platform.isAndroid)
+                if (Native.fullFeatures)
                   StatefulBuilder(
                     builder: (context, setState) => AdLevelTile(
                       value: Settings.instance.adLevel ?? 0,

@@ -136,6 +136,8 @@ class LiveLocation extends ChangeNotifier {
             setOngoing: true,
           ),
         )
+      : Platform.isWindows
+      ? const LocationSettings(accuracy: LocationAccuracy.high)
       : AppleSettings(
           accuracy: LocationAccuracy.high,
           allowBackgroundLocationUpdates: true,

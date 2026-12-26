@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'browser/bookmarks.dart';
 import 'browser/private_mode.dart';
 import 'browser/tabs.dart';
+import 'browser/windows_web.dart';
 import 'chat/chat_banner.dart';
 import 'chat/chat_service.dart';
 import 'chat/live_location.dart';
@@ -33,6 +35,7 @@ import 'widgets/passcode.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initStore();
+  if (Platform.isWindows) await WindowsWeb.init();
   await Native.init();
   Account.instance.load();
   Passcode.instance.load();
@@ -77,7 +80,8 @@ Future<void> main() async {
   }
   runApp(const BrowserApp());
   // TV đang mở app thì đã có thông báo nổi; hệ thống Android TV không hiện thông báo của Firebase.
-  if (!Native.isTv) unawaited(Push.start(_openChat));
+  // Firebase không có bản nhận thông báo cho Windows.
+  if (!Native.isTv && !Platform.isWindows) unawaited(Push.start(_openChat));
 }
 
 /// Mở cuộc trò chuyện từ thông báo.

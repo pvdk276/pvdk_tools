@@ -15,6 +15,8 @@ import '../../chat/chat_view.dart';
 import '../../core/account.dart';
 import '../../core/api.dart';
 import '../../core/home_background.dart';
+import '../../core/native.dart';
+import '../../core/theme.dart';
 import '../../core/urls.dart';
 import '../../remote/remote_client.dart';
 import '../../widgets/common.dart';
@@ -30,9 +32,11 @@ import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'share_screen.dart';
 import 'tabs_screen.dart';
+import 'wide_bar.dart';
 
 /// Màn hình chính trên điện thoại: thanh công cụ kính ở dưới (thu gọn khi cuộn đọc), trang web nằm trọn phía trên
-/// thanh để nút hay menu ở đáy trang không bị che.
+/// thanh để nút hay menu ở đáy trang không bị che; vùng quanh thanh tô theo màu đáy trang nên nhìn liền một khối.
+/// Máy tính bảng, máy tính: dải tab và thanh địa chỉ ở trên cùng (wide_bar.dart).
 class BrowserScreen extends StatelessWidget {
   const BrowserScreen({super.key});
 
@@ -77,28 +81,60 @@ class _Page extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final wide = isBigScreen(context);
     final mini = tab.reading && !tab.home;
-    final covered = typing
+    // Windows, video toàn màn hình: chỉ ẩn thanh công cụ, giữ nguyên khung trang để video không gián đoạn.
+    final bars = !tab.immersive;
+    final covered = typing || !bars
         ? 0.0
+        : wide
+        ? MediaQuery.paddingOf(context).bottom
         : max(MediaQuery.paddingOf(context).bottom, _barBottom) + (mini ? _miniHeight + 4 : _barHeight + 8);
+    final color = tab.home || tab.error != null ? null : tab.pageColor;
+    final theme = Theme.of(context);
+    // Thanh sáng / tối theo trang web, không theo máy: chữ luôn đọc được trên màu của trang.
+    final brightness = color == null ? theme.brightness : ThemeData.estimateBrightnessForColor(color);
     final page = Scaffold(
       backgroundColor: cs.surface,
       body: Stack(
         fit: StackFit.expand,
         children: [
           if (tab.home)
-            tab.private ? PrivateHome(tab) : const _StartPage()
+            // Builder: lấy thông số bên trong Scaffold, nơi bàn phím đã được trừ ra.
+            Builder(
+              builder: (context) => MediaQuery(
+                data: _belowBar(context, wide),
+                child: tab.private ? PrivateHome(tab) : const _StartPage(),
+              ),
+            )
           else
             SafeArea(
               bottom: false,
               child: Padding(
-                padding: EdgeInsets.only(bottom: covered),
+                padding: EdgeInsets.only(top: wide && bars ? wideBarHeight : 0, bottom: covered),
                 child: tab.error == null
                     ? WebViewWidget(key: ValueKey(tab.id), controller: tab.controller)
                     : _ErrorView(tab),
               ),
             ),
-          if (!typing)
+          if (color != null && !typing)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: AnimatedContainer(duration: const Duration(milliseconds: 220), height: covered, color: color),
+            ),
+          if (wide && bars)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: SafeArea(
+                bottom: false,
+                child: WideBar(tab, onSearch: () => _search(context, tab), onMenu: () => _showMenu(context, tab)),
+              ),
+            )
+          else if (!typing && bars)
             Positioned(
               left: 0,
               right: 0,
@@ -113,7 +149,11 @@ class _Page extends StatelessWidget {
                       duration: const Duration(milliseconds: 220),
                       layoutBuilder: (current, previous) =>
                           Stack(alignment: Alignment.bottomCenter, children: [...previous, ?current]),
-                      child: mini ? _MiniBar(tab) : _BottomBar(tab),
+                      child: Theme(
+                        key: ValueKey(mini),
+                        data: brightness == theme.brightness ? theme : buildTheme(brightness),
+                        child: mini ? _MiniBar(tab) : _BottomBar(tab),
+                      ),
                     ),
                   ),
                 ),
@@ -131,6 +171,13 @@ class _Page extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Nền trang bắt đầu vẫn phủ kín màn hình, chỉ nội dung lùi xuống dưới thanh trên cùng.
+MediaQueryData _belowBar(BuildContext context, bool wide) {
+  final mq = MediaQuery.of(context);
+  if (!wide) return mq;
+  return mq.copyWith(padding: mq.padding.copyWith(top: mq.padding.top + wideBarHeight));
 }
 
 /// Video toàn màn hình: ẩn thanh hệ thống khi vào, hiện lại khi thoát.
@@ -357,11 +404,12 @@ void _showMenu(BuildContext context, WebTab tab) {
         },
       ),
       (Icons.arrow_forward_ios_rounded, 'Tiến tới', tab.forward),
-      (
-        tab.desktop ? Icons.smartphone_rounded : Icons.desktop_windows_rounded,
-        tab.desktop ? 'Bản di động' : 'Bản máy tính',
-        () => tab.setDesktop(!tab.desktop),
-      ),
+      if (!Platform.isWindows)
+        (
+          tab.desktop ? Icons.smartphone_rounded : Icons.desktop_windows_rounded,
+          tab.desktop ? 'Bản di động' : 'Bản máy tính',
+          () => tab.setDesktop(!tab.desktop),
+        ),
       (Icons.home_rounded, 'Trang bắt đầu', tab.goHome),
     ],
     (Icons.bookmarks_rounded, 'Yêu thích', () => push(BookmarksScreen(private: tab.private))),
@@ -372,81 +420,100 @@ void _showMenu(BuildContext context, WebTab tab) {
       (Icons.tab_rounded, 'Về tab thường', Tabs.instance.leavePrivate),
       (Icons.delete_sweep_rounded, 'Đóng riêng tư', Tabs.instance.closePrivate),
     ],
-    if (Platform.isAndroid) ...[
+    if (Native.fullFeatures) ...[
       (Icons.visibility_off_rounded, 'Tab riêng tư', openPrivateTab),
       (Icons.folder_special_rounded, 'Tệp riêng tư', () => push(const PrivateFilesScreen())),
     ],
     (Icons.settings_rounded, 'Cài đặt', () => push(const SettingsScreen())),
   ];
+  Widget panel(BuildContext c) => Glass(
+    borderRadius: BorderRadius.circular(34),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+    child: ListView(
+      shrinkWrap: true,
+      children: [
+        if (page)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+            child: Row(
+              children: [
+                SiteIcon(tab.url, size: 40),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tab.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(c).textTheme.titleMedium,
+                      ),
+                      Text(hostOf(tab.url), style: TextStyle(color: Theme.of(c).colorScheme.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        LayoutBuilder(
+          builder: (c, box) => Wrap(
+            children: [
+              for (final (icon, label, action) in items)
+                SizedBox(
+                  width: box.maxWidth / 3,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () {
+                      Navigator.pop(c);
+                      action();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                      child: Column(
+                        children: [
+                          Icon(icon, size: 27, color: Theme.of(c).colorScheme.primary),
+                          const SizedBox(height: 8),
+                          Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+  final settings = tab.private ? const RouteSettings(name: PrivateMode.route) : null;
+  if (isBigScreen(context)) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black12,
+      routeSettings: settings,
+      builder: (c) => SafeArea(
+        child: Align(
+          alignment: Alignment.topRight,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, wideBarHeight, 12, 12),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380),
+              child: Material(type: MaterialType.transparency, child: panel(c)),
+            ),
+          ),
+        ),
+      ),
+    );
+    return;
+  }
   showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.transparent,
     showDragHandle: false,
     isScrollControlled: true,
-    routeSettings: tab.private ? const RouteSettings(name: PrivateMode.route) : null,
-    builder: (c) => SafeArea(
-      minimum: const EdgeInsets.all(12),
-      child: Glass(
-        borderRadius: BorderRadius.circular(34),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            if (page)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-                child: Row(
-                  children: [
-                    SiteIcon(tab.url, size: 40),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            tab.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(c).textTheme.titleMedium,
-                          ),
-                          Text(hostOf(tab.url), style: TextStyle(color: Theme.of(c).colorScheme.onSurfaceVariant)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            LayoutBuilder(
-              builder: (c, box) => Wrap(
-                children: [
-                  for (final (icon, label, action) in items)
-                    SizedBox(
-                      width: box.maxWidth / 3,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(18),
-                        onTap: () {
-                          Navigator.pop(c);
-                          action();
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-                          child: Column(
-                            children: [
-                              Icon(icon, size: 27, color: Theme.of(c).colorScheme.primary),
-                              const SizedBox(height: 8),
-                              Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
+    routeSettings: settings,
+    builder: (c) => SafeArea(minimum: const EdgeInsets.all(12), child: panel(c)),
   );
 }
 
@@ -723,8 +790,17 @@ class _StartPage extends StatelessWidget {
               Expanded(
                 flex: 9,
                 child: Padding(
-                  // Chừa chỗ cho thanh công cụ nổi ở dưới; bàn phím mở thì thanh đó tự ẩn.
-                  padding: EdgeInsets.fromLTRB(20, 24, 0, MediaQuery.viewInsetsOf(context).bottom > 0 ? 12 : 84),
+                  // Chừa chỗ cho thanh công cụ nổi ở dưới (nếu có); bàn phím mở thì thanh đó tự ẩn.
+                  padding: EdgeInsets.fromLTRB(
+                    20,
+                    24,
+                    0,
+                    MediaQuery.viewInsetsOf(context).bottom > 0
+                        ? 12
+                        : isBigScreen(context)
+                        ? MediaQuery.paddingOf(context).bottom + 20
+                        : 84,
+                  ),
                   child: ChatPanel(
                     onOpenUrl: (url) => Tabs.instance.current.load(url),
                     onSetup: () =>

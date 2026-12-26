@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../browser/windows_web.dart';
 import '../share/share_service.dart' show SharedFile;
 
 /// Mã phím Android dùng trong app.
@@ -12,13 +13,16 @@ class Keys {
   static const numpadEnter = 160, play = 126, pause = 127;
 }
 
-/// Cầu nối tới MainActivity.kt (chỉ Android; iOS không có TV nên không cần).
+/// Cầu nối tới MainActivity.kt (Android). Windows: vài việc chuyển sang windows_web.dart; iOS không cần.
 class Native {
   Native._();
 
   static const _channel = MethodChannel('vn.pvdk.browser/native');
 
   static bool isTv = false;
+
+  /// Máy có tab riêng tư, chặn quảng cáo (iOS chưa có).
+  static final fullFeatures = Platform.isAndroid || Platform.isWindows;
   static String deviceName = 'Điện thoại';
   static String? initialUrl;
 
@@ -36,7 +40,7 @@ class Native {
 
   static Future<void> init() async {
     if (!Platform.isAndroid) {
-      deviceName = 'iPhone';
+      deviceName = Platform.isWindows ? Platform.localHostname : 'iPhone';
       return;
     }
     _channel.setMethodCallHandler((call) async {
@@ -72,14 +76,16 @@ class Native {
   static Future<bool> _ask(String method, [Object? args]) async =>
       Platform.isAndroid && await _channel.invokeMethod<bool>(method, args) == true;
 
-  static Future<bool> privateSupported() => _ask('privateSupported');
+  static Future<bool> privateSupported() =>
+      Platform.isWindows ? WindowsWeb.privateSupported() : _ask('privateSupported');
 
   /// Cho WebView (chưa tải gì) dùng kho cookie / dữ liệu [profile].
   static Future<bool> usePrivate(int id, String profile) => _ask('usePrivate', {'id': id, 'profile': profile});
   static Future<void> endPrivate(String profile) => _call('endPrivate', profile);
 
   /// Xóa các kho riêng tư còn sót từ lần chạy trước. true = đã sạch.
-  static Future<bool> sweepPrivate() => _ask('sweepPrivate');
+  /// Windows: WebView2 tự xóa khi đóng.
+  static Future<bool> sweepPrivate() async => Platform.isWindows || await _ask('sweepPrivate');
 
   /// Chặn chụp màn hình và ảnh xem trước trong trình chuyển app.
   static Future<void> secure(bool on) => _call('secure', on);
@@ -91,7 +97,7 @@ class Native {
 
   /// [level]: mức chặn quảng cáo 0–3. [config]: gửi cho mọi khung của trang, cả khung mở sau này.
   static Future<void> configurePages(int level, String config) =>
-      _call('configurePages', {'level': level, 'config': config});
+      Platform.isWindows ? WindowsWeb.setAdLevel(level) : _call('configurePages', {'level': level, 'config': config});
 
   /// Cho trang nghỉ khi không nhìn thấy (đỡ tốn CPU / RAM của TV).
   static Future<void> webActive(int id, bool on) => _call('webActive', {'id': id, 'on': on});

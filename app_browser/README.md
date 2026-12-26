@@ -1,11 +1,13 @@
 # KP Browser (app_browser)
 
-Trình duyệt cho **Android TV, điện thoại Android và iOS** — một mã nguồn, một APK; app tự nhận biết TV.
+Trình duyệt cho **Android TV, điện thoại Android, iOS và Windows** — một mã nguồn, một APK; app tự nhận biết TV.
 
 - Android / Android TV: nhân **Chromium** (Android System WebView). iOS: WebKit (Apple bắt buộc).
+  Windows: WebView2 (Chromium của Edge).
 - TV: trang web toàn màn hình, không thanh công cụ. Remote: mũi tên = con trỏ, OK = chọn, Back = lùi,
   Menu = trang bắt đầu; video toàn màn hình: OK = phát / dừng, trái / phải = tua 10 giây.
 - Điện thoại: trình duyệt nhiều tab + màn **Điều khiển TV** (vùng cảm ứng, bàn phím, mở trang, âm lượng).
+- Máy tính bảng (cạnh ngắn từ 600dp): dải tab, thanh địa chỉ và nút điều hướng ở trên cùng, menu xổ xuống từ góc phải.
 - Trackpad dùng được cả khi cầm dọc và xoay ngang.
 - Ảnh nền trang bắt đầu: chọn, cắt, phóng to và xem trước; ảnh nền của TV đặt từ điện thoại (Tùy chọn TV).
 - Cài đặt, ảnh nền và trang yêu thích lưu ở backend_tools theo tài khoản (một bộ cho TV, một bộ cho điện thoại).
@@ -22,6 +24,7 @@ Trình duyệt cho **Android TV, điện thoại Android và iOS** — một mã
 - **Chế độ riêng tư** (điện thoại Android): hỏi mã khóa mỗi lần vào, cookie tách khỏi tab thường, không lưu lịch sử,
   chặn chụp màn hình. Tệp tải về nằm trong bộ nhớ riêng của app (mục Tệp riêng tư). Yêu thích riêng tư đồng bộ qua
   `browser/private-bookmarks`, TV không tải. iOS chưa có vì plugin WebView không cho tách kho dữ liệu.
+  Windows có, dữ liệu tự xóa khi đóng tab riêng tư cuối cùng.
 - **Xem phim trên TV**: phim bắt đầu phát thì tự phóng toàn màn hình; điện thoại có thanh tua, tốc độ, phụ đề. Chạy được
   cả với trình phát nhúng từ trang khác (`lib/remote/tv_media_script.dart`). YouTube mở được bằng app riêng để xem 4K.
 - **Chặn quảng cáo** 4 mức (tắt, nhẹ, vừa, mạnh), Android; TV mặc định Vừa, điện thoại mặc định Tắt. Danh sách máy chủ
@@ -53,6 +56,21 @@ flutter build apk --release --split-per-abi --dart-define=API_URL=https://host/a
 ```
 
 Nhiều TV box chỉ chạy bản `armeabi-v7a`. iOS cần build trên máy Mac.
+
+### Windows
+
+Chỉ build được trên Windows (Flutter không build chéo). Cần Visual Studio có "Desktop development with C++":
+
+```
+flutter build windows --release --dart-define=API_URL=https://host/api
+```
+
+Kết quả nằm ở `build/windows/x64/runner/Release`: chép cả thư mục, chạy `KPBrowser.exe`. Không có máy Windows thì vào
+GitHub → Actions → **app_browser Windows** → Run workflow rồi tải tệp zip về.
+
+- Máy chạy cần WebView2 Runtime (Windows 11 có sẵn; Windows 10 thiếu thì app hiện nút cài).
+- `lib/browser/windows_web.dart` nối API của webview_flutter sang `webview_all_windows`.
+- Chưa có: thông báo khi đã đóng app, xem video ngay trong khung chat (tải về rồi mở), chặn chụp màn hình ở tab riêng tư.
 
 ## Cấu trúc
 

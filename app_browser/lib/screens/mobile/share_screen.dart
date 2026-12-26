@@ -188,12 +188,14 @@ class TransferTile extends StatelessWidget {
               icon: const Icon(Icons.close_rounded),
               onPressed: () => ShareService.instance.cancel(t),
             )
-          : t.state == TransferState.done && t.incoming && Platform.isAndroid && t.files.length == 1
+          : t.state == TransferState.done && t.incoming && canOpenReceived && t.files.length == 1
           ? TextButton(
               onPressed: () async {
-                if (!await openReceived(t.files.first.path)) toast('Không có ứng dụng mở được tệp này');
+                if (!await openReceived(t.files.first.path)) {
+                  toast(Platform.isWindows ? 'Tệp không còn ở chỗ cũ' : 'Không có ứng dụng mở được tệp này');
+                }
               },
-              child: const Text('Mở'),
+              child: Text(Platform.isWindows ? 'Mở thư mục' : 'Mở'),
             )
           : null,
     );

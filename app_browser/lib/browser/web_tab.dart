@@ -14,9 +14,10 @@ import '../remote/tv_media_script.dart';
 import '../widgets/common.dart';
 import 'bookmarks.dart';
 import 'private_mode.dart';
+import 'windows_web.dart';
 
 /// Một tab trình duyệt. Android / Android TV chạy Chromium (Android System WebView);
-/// iOS chạy WebKit vì Apple không cho app dùng nhân Chromium.
+/// Windows chạy WebView2 (cũng là Chromium); iOS chạy WebKit vì Apple không cho app dùng nhân Chromium.
 class WebTab extends ChangeNotifier {
   WebTab({String? url, this.title = '', this.desktop = false, this.profile})
     : _pendingUrl = url,
@@ -45,9 +46,19 @@ class WebTab extends ChangeNotifier {
   /// Người dùng đang cuộn xuống đọc: thu gọn thanh công cụ.
   bool reading = false;
 
+  /// Màu nền ở đáy trang đang xem; vùng quanh thanh công cụ tô theo màu này để liền với trang.
+  Color? pageColor;
+  Timer? _colorTimer;
+
   /// Video đang toàn màn hình.
   Widget? fullscreen;
   VoidCallback? _exitFullscreen;
+
+  /// Windows: trang tự vẽ toàn màn hình, app chỉ cần ẩn thanh công cụ.
+  bool immersive = false;
+
+  /// Trang muốn mở cửa sổ mới (chỉ Windows).
+  static void Function(String url, bool private)? onNewTab;
 
   /// TV: ô nhập đang được chọn trên trang (JSON), null khi rời ô.
   void Function(String json)? onInput;
@@ -76,6 +87,11 @@ class WebTab extends ChangeNotifier {
   }
 
   WebViewController _create() {
+    if (Platform.isWindows) {
+      final c = WebViewController.fromPlatform(WindowsWebController(private: private));
+      unawaited(_setup(c));
+      return c;
+    }
     final c = WebViewController.fromPlatformCreationParams(
       Platform.isIOS
           ? WebKitWebViewControllerCreationParams(
@@ -90,7 +106,8 @@ class WebTab extends ChangeNotifier {
 
   Future<void> _setup(WebViewController c) async {
     // Phải tách kho dữ liệu trước mọi thao tác khác; không tách được thì không tải gì, tránh dùng cookie của tab thường.
-    if (private && !await Native.usePrivate((c.platform as AndroidWebViewController).webViewIdentifier, profile!)) {
+    final p = c.platform;
+    if (private && p is AndroidWebViewController && !await Native.usePrivate(p.webViewIdentifier, profile!)) {
       loading = false;
       error = 'WebView trên máy này không hỗ trợ chế độ riêng tư';
       _notify();
@@ -112,6 +129,7 @@ class WebTab extends ChangeNotifier {
           progress = p;
           loading = p < 100;
           _notify();
+          _sampleColor();
         },
         onPageFinished: (u) {
           loading = false;
@@ -139,6 +157,7 @@ class WebTab extends ChangeNotifier {
       final d = p.y - _lastY;
       if (d.abs() < 12) return;
       _lastY = p.y;
+      _sampleColor();
       // Đổi cỡ thanh làm đổi chiều cao trang, ở cuối trang vị trí cuộn bị kéo lại: không coi là người dùng cuộn.
       if (DateTime.now().difference(_barChanged) < const Duration(milliseconds: 400)) return;
       final r = d > 0 && p.y > 80;
@@ -150,7 +169,6 @@ class WebTab extends ChangeNotifier {
     if (onInput != null) {
       await c.addJavaScriptChannel('KPInput', onMessageReceived: (m) => onInput?.call(m.message));
     }
-    final p = c.platform;
     if (p is AndroidWebViewController) {
       await p.setMediaPlaybackRequiresUserGesture(!Native.isTv);
       await p.setOnShowFileSelector(_pickFiles);
@@ -173,6 +191,9 @@ class WebTab extends ChangeNotifier {
     if (p is AndroidWebViewController) {
       await Native.attachMedia(p.webViewIdentifier, tvMediaScript);
     }
+    if (p is WindowsWebController) {
+      await p.setup(onNewWindow: (u) => isWeb(u) ? onNewTab?.call(u, private) : null, onFullscreen: _onImmersive);
+    }
     await _applyUserAgent(c);
     final first = _pendingUrl;
     _pendingUrl = null;
@@ -180,10 +201,19 @@ class WebTab extends ChangeNotifier {
     if (first != null && !_disposed) await c.loadRequest(Uri.parse(first));
   }
 
+  void _onImmersive(Future<void> Function()? exit) {
+    immersive = exit != null;
+    _exitFullscreen = exit;
+    unawaited(WindowsWeb.fullscreen(immersive));
+    _notify();
+  }
+
   bool _ready = false;
 
   /// Bỏ dấu hiệu "WebView nhúng" (một số trang chặn đăng nhập hoặc trả bản rút gọn); chế độ máy tính dùng UA desktop.
   Future<void> _applyUserAgent(WebViewController c) async {
+    // WebView2 đã nhận là trình duyệt Edge trên máy tính.
+    if (Platform.isWindows) return;
     if (Platform.isIOS) {
       await c.setUserAgent(
         desktop
@@ -258,7 +288,43 @@ class WebTab extends ChangeNotifier {
     _refresh = Timer(const Duration(milliseconds: 600), _refreshInfo);
   }
 
+  /// Gộp nhiều lần gọi (đang cuộn, đang tải) thành tối đa 4 lần mỗi giây.
+  void _sampleColor() {
+    if (Native.isTv || home || _disposed || (_colorTimer?.isActive ?? false)) return;
+    _colorTimer = Timer(const Duration(milliseconds: 250), _readColor);
+  }
+
+  /// Nền đặc gần nhất tại mép dưới bên trái trang (tránh nút ở giữa). Vẽ thử lên canvas để đọc được mọi kiểu màu CSS.
+  static const _colorJs = '''
+(function(){try{
+var g=document.createElement('canvas');g.width=g.height=1;g=g.getContext('2d',{willReadFrequently:true});
+var e=document.elementFromPoint(3,innerHeight-3)||document.body;
+for(;e;e=e.parentElement||(e.getRootNode()||{}).host){
+g.clearRect(0,0,1,1);g.fillStyle=getComputedStyle(e).backgroundColor;g.fillRect(0,0,1,1);
+var d=g.getImageData(0,0,1,1).data;if(d[3]>229)return d[0]*65536+d[1]*256+d[2]}
+var b=document.body&&getComputedStyle(document.body).backgroundColor;
+g.fillStyle='#fff';g.fillRect(0,0,1,1);if(b){g.fillStyle=b;g.fillRect(0,0,1,1)}
+d=g.getImageData(0,0,1,1).data;return d[0]*65536+d[1]*256+d[2]
+}catch(x){return -1}})()''';
+
+  Future<void> _readColor() async {
+    final c = _controller;
+    if (c == null || _disposed || home) return;
+    try {
+      final v = await c.runJavaScriptReturningResult(_colorJs);
+      final rgb = v is num ? v.toInt() : int.tryParse('$v') ?? -1;
+      if (rgb < 0 || _disposed || home) return;
+      final color = Color(0xFF000000 | rgb);
+      if (color == pageColor) return;
+      pageColor = color;
+      _notify();
+    } catch (_) {
+      // Trang đang chuyển: giữ màu cũ.
+    }
+  }
+
   Future<void> _refreshInfo() async {
+    _sampleColor();
     final c = _controller;
     if (c == null || _disposed) return;
     title = await c.getTitle() ?? '';
@@ -296,7 +362,7 @@ class WebTab extends ChangeNotifier {
 
   /// Lùi một bước: thoát toàn màn hình → trang trước → trang bắt đầu. Trả false nếu đã ở trang bắt đầu.
   Future<bool> back() async {
-    if (fullscreen != null) {
+    if (fullscreen != null || immersive) {
       exitFullscreen();
       return true;
     }
@@ -316,6 +382,7 @@ class WebTab extends ChangeNotifier {
   Future<void> goHome() async {
     exitFullscreen();
     home = true;
+    pageColor = null;
     loading = false;
     error = null;
     reading = false;
@@ -364,6 +431,13 @@ class WebTab extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _refresh?.cancel();
+    _colorTimer?.cancel();
+    if (immersive) unawaited(WindowsWeb.fullscreen(false));
+    if (_controller?.platform case final WindowsWebController p) {
+      unawaited(p.close());
+      super.dispose();
+      return;
+    }
     // Ngừng tiếng / tải mạng ngay, không đợi bộ nhớ được thu hồi.
     if (_ready) unawaited(_controller?.loadRequest(Uri.parse('about:blank')));
     super.dispose();

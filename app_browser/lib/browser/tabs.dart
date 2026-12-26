@@ -23,6 +23,7 @@ class Tabs extends ChangeNotifier {
   WebTab get current => tabs[_index];
 
   void load() {
+    WebTab.onNewTab = (url, private) => open(url: url, private: private);
     final saved = jsonDecode(prefs.getString('tabs') ?? '[]') as List;
     for (final e in saved.cast<Map<String, dynamic>>()) {
       _add(WebTab(url: e['url'] as String?, title: e['title'] as String? ?? '', desktop: e['desktop'] == true));

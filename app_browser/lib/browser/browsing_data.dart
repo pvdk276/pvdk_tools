@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/account.dart';
@@ -9,6 +11,7 @@ import '../remote/tv_controller.dart';
 import 'bookmarks.dart';
 import 'private_mode.dart';
 import 'tabs.dart';
+import 'windows_web.dart';
 
 /// Xóa lịch sử, tab, cookie, bộ nhớ đệm của các trang web trên máy này.
 Future<void> clearBrowsingData() async {
@@ -18,6 +21,7 @@ Future<void> clearBrowsingData() async {
     Tabs.instance.closeAll();
   }
   await History.instance.clear();
+  if (Platform.isWindows) return WindowsWeb.clearData();
   await WebViewCookieManager().clearCookies();
   final c = WebViewController();
   await c.clearCache();

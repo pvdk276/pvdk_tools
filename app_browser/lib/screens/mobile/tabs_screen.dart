@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import '../../browser/private_mode.dart';
 import '../../browser/tabs.dart';
+import '../../core/native.dart';
 import '../../core/urls.dart';
 import '../../widgets/common.dart';
 import 'private_screen.dart';
@@ -105,7 +105,7 @@ class TabsScreen extends StatelessWidget {
                 child: Wrap(
                   spacing: 12,
                   children: [
-                    if (Platform.isAndroid)
+                    if (Native.fullFeatures)
                       FilledButton.tonalIcon(
                         onPressed: () {
                           Navigator.pop(context);

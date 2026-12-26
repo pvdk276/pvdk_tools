@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/files.dart';
 import '../core/native.dart';
 import '../core/passcode.dart';
 import '../widgets/common.dart';
@@ -128,7 +129,7 @@ class PrivateFiles extends ChangeNotifier {
 
   /// Đưa ra thư mục Tải xuống chung của máy (không còn riêng tư).
   Future<void> moveOut(PrivateFile f) async {
-    await Native.saveToDownloads(f.file.path, f.name);
+    await saveReceived(f.file.path, f.name);
     await refresh();
   }
 

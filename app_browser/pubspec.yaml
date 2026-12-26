@@ -54,6 +54,12 @@ dependencies:
   geolocator: ^14.0.1
   flutter_map: ^8.4.0
   latlong2: ^0.10.1
+  # Bản Windows (lib/browser/windows_web.dart).
+  webview_all_windows: ^1.5.6
+  webview_platform_interface: ^1.5.6
+  webview_flutter_platform_interface: ^2.15.1
+  # 0.6 trở lên kéo theo mã native cho mọi nền tảng.
+  window_manager: ">=0.5.0 <0.6.0"
 
 dev_dependencies:
   flutter_test:
