@@ -5,9 +5,11 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import 'api.dart';
+import 'settings.dart';
 import 'store.dart';
 
-/// Mã khóa app (4 số) của riêng máy này. Chỉ lưu bản băm; sai nhiều lần phải chờ, đóng mở lại app vẫn phải chờ.
+/// Mã khóa app (4 số) của riêng máy này, lưu trên máy để rút mạng cũng không bỏ qua được khóa. Chỉ lưu bản băm; sai nhiều lần phải chờ, đóng mở lại app vẫn phải chờ.
 class Passcode extends ChangeNotifier {
   Passcode._();
 
@@ -95,7 +97,14 @@ class Passcode extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Đã đăng nhập thì lưu lên tài khoản trước (dùng chung cho các điện thoại); lỗi mạng thì giữ nguyên.
   Future<void> setLockAfter(int seconds) async {
+    if (Api.instance.token != null) await Settings.instance.save({'lock_after': seconds});
+    await applyLockAfter(seconds);
+  }
+
+  Future<void> applyLockAfter(int seconds) async {
+    if (!lockAfterOptions.containsKey(seconds) || seconds == lockAfter) return;
     await prefs.setInt('passcode_lock_after', seconds);
     notifyListeners();
   }

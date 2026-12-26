@@ -5,11 +5,14 @@ import 'package:flutter/services.dart';
 
 import '../../browser/bookmarks.dart';
 import '../../core/account.dart';
+import '../../core/api.dart';
+import '../../core/home_background.dart';
 import '../../core/urls.dart';
 import '../../remote/remote_client.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/passcode.dart';
+import 'crop_screen.dart';
 import 'login_screen.dart';
 import 'search_screen.dart';
 import 'share_screen.dart';
@@ -463,6 +466,23 @@ class _RemoteScreenState extends State<RemoteScreen> {
                       Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const ShareScreen()));
                     },
                   ),
+                  ListTile(
+                    leading: const Icon(Icons.wallpaper_rounded),
+                    title: const Text('Ảnh nền trang bắt đầu của TV'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      _setTvBackground();
+                    },
+                  ),
+                  if (_tv.state?['background'] == true)
+                    ListTile(
+                      leading: const Icon(Icons.hide_image_rounded),
+                      title: const Text('Gỡ ảnh nền của TV'),
+                      onTap: () {
+                        Navigator.pop(c);
+                        _changeTvBackground(() => HomeBackground.remove('tv'), 'Đã gỡ ảnh nền TV');
+                      },
+                    ),
                   if (_tv.hasPasscode)
                     ListTile(
                       leading: const Icon(Icons.lock_rounded),
@@ -496,6 +516,29 @@ class _RemoteScreenState extends State<RemoteScreen> {
         ),
       ),
     );
+  }
+
+  /// Lưu lên tài khoản rồi báo TV tải lại; TV đang tắt thì nhận ảnh ở lần mở sau.
+  Future<void> _setTvBackground() async {
+    final image = await pickBackground(context, forTv: true);
+    if (image == null) return;
+    toast('Đang lưu ảnh nền TV…');
+    await _changeTvBackground(() => HomeBackground.upload('tv', image), 'Đã đổi ảnh nền TV');
+  }
+
+  Future<void> _changeTvBackground(Future<void> Function() change, String done) async {
+    try {
+      await change();
+    } on ApiException catch (e) {
+      toast(e.message);
+      return;
+    }
+    toast(done);
+    // Mở trình chọn ảnh làm app tạm ngắt: chờ nối lại rồi mới báo. Không kịp thì TV tự cập nhật trong 5 phút.
+    for (var i = 0; i < 20 && !_tv.connected; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    _tv.send('settings');
   }
 
   Future<void> _setTvPasscode() async {

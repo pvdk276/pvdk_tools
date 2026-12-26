@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\Browser\BrowserController;
+use App\Http\Controllers\Browser\SettingController;
 use App\Http\Controllers\Browser\ShareRelayController;
 use App\Http\Controllers\Finance\AccountController;
 use App\Http\Controllers\Finance\AiController;
@@ -117,6 +118,14 @@ Route::prefix('browser')->middleware('app:browser')->group(function () {
             Route::get('bookmarks', [BrowserController::class, 'bookmarks']);
             Route::post('bookmarks', [BrowserController::class, 'saveBookmark']);
             Route::delete('bookmarks', [BrowserController::class, 'destroyBookmark']);
+            // Cài đặt + ảnh nền theo tài khoản: TV nạp từ đây, không lưu trên máy.
+            Route::prefix('settings/{scope}')->whereIn('scope', ['tv', 'phone'])->group(function () {
+                Route::get('/', [SettingController::class, 'show']);
+                Route::put('/', [SettingController::class, 'update']);
+                Route::get('background', [SettingController::class, 'background']);
+                Route::put('background', [SettingController::class, 'saveBackground']);
+                Route::delete('background', [SettingController::class, 'destroyBackground']);
+            });
         });
     });
 });

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../browser/browsing_data.dart';
 import '../../core/account.dart';
+import '../../core/api.dart';
 import '../../core/passcode.dart';
 import '../../widgets/common.dart';
 import '../../widgets/passcode.dart';
@@ -100,7 +101,14 @@ class SettingsScreen extends StatelessWidget {
                     trailing: DropdownButtonHideUnderline(
                       child: DropdownButton<int>(
                         value: passcode.lockAfter,
-                        onChanged: (v) => v == null ? null : passcode.setLockAfter(v),
+                        onChanged: (v) async {
+                          if (v == null) return;
+                          try {
+                            await passcode.setLockAfter(v);
+                          } on ApiException catch (e) {
+                            toast(e.message);
+                          }
+                        },
                         items: [
                           for (final e in Passcode.lockAfterOptions.entries)
                             DropdownMenuItem(value: e.key, child: Text(e.value)),

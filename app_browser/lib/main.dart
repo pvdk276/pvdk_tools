@@ -7,8 +7,10 @@ import 'browser/bookmarks.dart';
 import 'browser/tabs.dart';
 import 'core/account.dart';
 import 'core/config.dart';
+import 'core/home_background.dart';
 import 'core/native.dart';
 import 'core/passcode.dart';
+import 'core/settings.dart';
 import 'core/store.dart';
 import 'core/theme.dart';
 import 'remote/remote_client.dart';
@@ -31,16 +33,22 @@ Future<void> main() async {
   Bookmarks.instance.load();
   History.instance.load();
   Native.onDownload = (name) => toast(name == null ? 'Không tải được tệp này' : 'Đang tải $name');
+  await HomeBackground.instance.load();
   await ShareService.instance.init();
   ShareService.instance.start();
   if (Native.isTv) {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
+    // Bản cũ có lưu trên TV; nay lấy từ máy chủ.
+    for (final k in ['bookmarks', 'bookmarks_deleted', 'history']) {
+      unawaited(prefs.remove(k));
+    }
     TvController.instance.start();
   } else {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     Tabs.instance.load();
     RemoteClient.instance.start();
     unawaited(Bookmarks.instance.sync());
+    unawaited(Settings.instance.sync());
     ShareService.instance.onIncoming = () {
       if (!ShareScreen.visible) {
         navigatorKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => const ShareScreen()));

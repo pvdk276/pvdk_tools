@@ -9,8 +9,10 @@ import '../browser/browsing_data.dart' as data;
 import '../browser/web_tab.dart';
 import '../core/account.dart';
 import '../core/api.dart';
+import '../core/home_background.dart';
 import '../core/native.dart';
 import '../core/passcode.dart';
+import '../core/settings.dart';
 import '../core/store.dart';
 import '../core/urls.dart';
 import '../widgets/common.dart';
@@ -33,6 +35,10 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _stateTimer;
   Map<String, Object?>? _input;
   double zoom = 1;
+  Timer? _zoomTimer;
+
+  /// Mức phóng to chỉ nạp một lần sau khi đăng nhập: TV khác đổi thì TV này không tự nhảy cỡ chữ giữa chừng.
+  bool _zoomLoaded = false;
   String _typed = '';
   bool _wasOnline = false;
 
@@ -47,6 +53,7 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     Account.instance.addListener(_sync);
     Passcode.instance.addListener(_onPasscode);
+    HomeBackground.instance.addListener(_pushState);
     dialogOpen.addListener(_updateCapture);
     Native.onKey = _onKey;
     Native.onOpenUrl = tab.load;
@@ -95,6 +102,9 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
     if (!Account.instance.loggedIn) {
       _closeLink();
       unawaited(prefs.remove('tv_secret'));
+      _zoomTimer?.cancel();
+      _zoomLoaded = false;
+      zoom = 1;
       notifyListeners();
       return;
     }
@@ -121,6 +131,7 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
         },
       );
       unawaited(Bookmarks.instance.sync());
+      unawaited(_loadSettings());
     } on ApiException catch (e) {
       linkError = e.message;
       // Lỗi tạm thời: thử lại sớm hơn chu kỳ 5 phút.
@@ -131,6 +142,30 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     notifyListeners();
+  }
+
+  Future<void> _loadSettings() async {
+    await Settings.instance.sync();
+    final saved = Settings.instance.zoom;
+    if (_zoomLoaded || saved == null || !Account.instance.loggedIn) return;
+    _zoomLoaded = true;
+    zoom = saved.clamp(.5, 2.5);
+    if (!tab.home) await _applyZoom();
+    _pushState();
+  }
+
+  /// Bấm liên tục chỉ gửi mức cuối cùng.
+  void _saveZoom() {
+    _zoomLoaded = true;
+    _zoomTimer?.cancel();
+    _zoomTimer = Timer(const Duration(seconds: 2), () async {
+      if (!Account.instance.loggedIn) return;
+      try {
+        await Settings.instance.save({'zoom': zoom});
+      } on ApiException catch (e) {
+        debugPrint('TvController: chưa lưu được mức phóng to: $e');
+      }
+    });
   }
 
   void _closeLink() {
@@ -204,6 +239,7 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
         'fullscreen': tab.fullscreen != null,
         'zoom': zoom,
         'input': _input,
+        'background': HomeBackground.instance.image != null,
       },
     };
   }
@@ -219,6 +255,11 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
     if (type == 'unlock') {
       final error = Passcode.instance.locked ? await Passcode.instance.unlock('${m['code']}') : null;
       _link?.send({'t': 'result', 'id': m['id'], 'error': error});
+      return;
+    }
+    // Điện thoại vừa đổi cài đặt TV trên máy chủ; đang khóa vẫn cập nhật được.
+    if (type == 'settings') {
+      await Settings.instance.sync();
       return;
     }
     if (Passcode.instance.locked) return;
@@ -250,6 +291,7 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
         zoom = (zoom + n('d')).clamp(.5, 2.5);
         await _applyZoom();
         _pushState();
+        _saveZoom();
       case 'text':
         await _setText('${m['v']}');
       case 'enter':

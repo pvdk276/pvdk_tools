@@ -8,10 +8,14 @@ import '../../browser/bookmarks.dart';
 import '../../browser/tabs.dart';
 import '../../browser/web_tab.dart';
 import '../../core/account.dart';
+import '../../core/api.dart';
+import '../../core/home_background.dart';
 import '../../core/urls.dart';
 import '../../remote/remote_client.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/home_backdrop.dart';
+import 'crop_screen.dart';
 import 'library_screen.dart';
 import 'remote_screen.dart';
 import 'search_screen.dart';
@@ -420,12 +424,55 @@ class _ErrorView extends StatelessWidget {
   );
 }
 
+Future<void> _editBackground(BuildContext context) async {
+  final background = HomeBackground.instance;
+  if (background.image != null) {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_rounded),
+              title: const Text('Chọn ảnh khác'),
+              onTap: () => Navigator.pop(c, 'pick'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.hide_image_rounded),
+              title: const Text('Dùng nền mặc định'),
+              onTap: () => Navigator.pop(c, 'clear'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == 'clear') {
+      try {
+        await background.clear();
+      } on ApiException catch (e) {
+        toast(e.message);
+      }
+    }
+    if (action != 'pick' || !context.mounted) return;
+  }
+  final image = await pickBackground(context, forTv: false);
+  if (image == null) return;
+  try {
+    await background.set(image);
+  } on ApiException catch (e) {
+    toast(e.message);
+  } catch (_) {
+    toast('Không lưu được ảnh nền');
+  }
+}
+
 class _StartPage extends StatelessWidget {
   const _StartPage();
 
   @override
-  Widget build(BuildContext context) => Ambient(
-    child: SafeArea(
+  Widget build(BuildContext context) => HomeBackdrop(
+    builder: (context) => SafeArea(
       bottom: false,
       child: ListenableBuilder(
         listenable: Listenable.merge([Bookmarks.instance, History.instance, Account.instance, RemoteClient.instance]),
@@ -441,7 +488,16 @@ class _StartPage extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 28, 20, 120),
                 children: [
-                  Text(name.isEmpty ? 'Xin chào' : 'Chào $name', style: tt.headlineLarge),
+                  Row(
+                    children: [
+                      Expanded(child: Text(name.isEmpty ? 'Xin chào' : 'Chào $name', style: tt.headlineLarge)),
+                      IconButton(
+                        tooltip: 'Ảnh nền',
+                        icon: Icon(Icons.wallpaper_rounded, color: cs.onSurface),
+                        onPressed: () => _editBackground(context),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 20),
                   Glass(
                     child: Material(

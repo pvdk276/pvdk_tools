@@ -1,6 +1,7 @@
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/account.dart';
+import '../core/home_background.dart';
 import '../core/native.dart';
 import '../core/passcode.dart';
 import '../remote/remote_client.dart';
@@ -36,5 +37,6 @@ Future<void> signOut() async {
 Future<void> resetApp() async {
   await clearBrowsingData();
   await signOut();
+  await HomeBackground.instance.forget();
   await Passcode.instance.clear();
 }

@@ -14,6 +14,7 @@ import '../../remote/tv_controller.dart';
 import '../../share/share_service.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/home_backdrop.dart';
 import '../../widgets/passcode.dart';
 import 'tv_pair_screen.dart';
 
@@ -234,15 +235,14 @@ class _TvHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tv = TvController.instance;
-    final cs = Theme.of(context).colorScheme;
     final loggedIn = Account.instance.loggedIn;
     final hint = !loggedIn
         ? 'Đăng nhập để điều khiển bằng điện thoại'
         : tv.phoneConnected
         ? 'Điện thoại đang điều khiển'
         : tv.linkError ?? 'Mở KP Browser trên điện thoại → Điều khiển TV';
-    return Ambient(
-      child: Scaffold(
+    return HomeBackdrop(
+      builder: (context) => Scaffold(
         backgroundColor: Colors.transparent,
         body: Padding(
           padding: const EdgeInsets.fromLTRB(56, 40, 56, 28),
@@ -299,7 +299,7 @@ class _TvHome extends StatelessWidget {
                   Icon(
                     tv.phoneConnected ? Icons.phonelink_rounded : Icons.phone_android_rounded,
                     size: 18,
-                    color: tv.phoneConnected ? const Color(0xFF30D158) : cs.onSurfaceVariant,
+                    color: tv.phoneConnected ? const Color(0xFF30D158) : Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -307,7 +307,7 @@ class _TvHome extends StatelessWidget {
                       hint,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: cs.onSurfaceVariant),
+                      style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                     ),
                   ),
                 ],

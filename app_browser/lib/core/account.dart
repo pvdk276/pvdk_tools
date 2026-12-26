@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 
 import '../browser/bookmarks.dart';
 import 'api.dart';
+import 'home_background.dart';
+import 'native.dart';
+import 'settings.dart';
 import 'store.dart';
 
 /// Tài khoản hệ thống (dùng chung với Family Finance, KP Auto… trên backend_tools).
@@ -55,7 +58,10 @@ class Account extends ChangeNotifier {
     await prefs.setString('auth_name', name ?? '');
     await prefs.setString('auth_email', email ?? '');
     notifyListeners();
+    // TV đồng bộ khi đăng ký xong với máy chủ (TvController).
+    if (Native.isTv) return;
     unawaited(Bookmarks.instance.sync());
+    unawaited(Settings.instance.sync());
   }
 
   Future<void> skip() async {
@@ -86,7 +92,9 @@ class Account extends ChangeNotifier {
     Api.instance.token = null;
     name = email = null;
     skipped = false;
+    Settings.instance.zoom = null;
     notifyListeners();
+    await HomeBackground.instance.forget();
     for (final k in ['auth_token', 'auth_name', 'auth_email', 'auth_skipped']) {
       await prefs.remove(k);
     }

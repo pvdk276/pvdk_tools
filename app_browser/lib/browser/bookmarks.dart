@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../core/api.dart';
+import '../core/native.dart';
 import '../core/store.dart';
 import '../core/urls.dart';
 
@@ -35,7 +36,8 @@ List<PageLink> _read(String key) => [
   for (final e in jsonDecode(prefs.getString(key) ?? '[]') as List) PageLink.fromJson(e as Map<String, dynamic>),
 ];
 
-/// Trang yêu thích: lưu trên máy, đăng nhập thì đồng bộ theo tài khoản (điện thoại và TV thấy như nhau).
+/// Trang yêu thích: đồng bộ theo tài khoản (điện thoại và TV thấy như nhau). Điện thoại lưu một bản trên máy,
+/// TV chỉ giữ trong RAM.
 class Bookmarks extends ChangeNotifier {
   Bookmarks._();
 
@@ -58,6 +60,7 @@ class Bookmarks extends ChangeNotifier {
   List<PageLink> get shown => items.isEmpty ? suggestions : items;
 
   void load() {
+    if (Native.isTv) return;
     items = _read('bookmarks');
     _deleted = (prefs.getStringList('bookmarks_deleted') ?? const []).toSet();
   }
@@ -115,12 +118,13 @@ class Bookmarks extends ChangeNotifier {
 
   Future<void> _save() async {
     notifyListeners();
+    if (Native.isTv) return;
     await prefs.setString('bookmarks', jsonEncode(items));
     await prefs.setStringList('bookmarks_deleted', _deleted.toList());
   }
 }
 
-/// Lịch sử duyệt web, chỉ lưu trên máy.
+/// Lịch sử duyệt web, chỉ lưu trên điện thoại (TV không có chỗ xem nên không ghi).
 class History extends ChangeNotifier {
   History._();
 
@@ -129,10 +133,12 @@ class History extends ChangeNotifier {
   static const _max = 500;
   List<PageLink> items = [];
 
-  void load() => items = _read('history');
+  void load() {
+    if (!Native.isTv) items = _read('history');
+  }
 
   void add(String url, String title) {
-    if (!isWeb(url)) return;
+    if (Native.isTv || !isWeb(url)) return;
     items = [
       PageLink(url, clip(title, 200), at: DateTime.now().millisecondsSinceEpoch),
       ...items.where((h) => h.url != url).take(_max - 1),
@@ -152,6 +158,7 @@ class History extends ChangeNotifier {
 
   void _save() {
     notifyListeners();
+    if (Native.isTv) return;
     unawaited(prefs.setString('history', jsonEncode(items)));
   }
 }

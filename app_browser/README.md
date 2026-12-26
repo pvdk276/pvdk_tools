@@ -7,6 +7,9 @@ Trình duyệt cho **Android TV, điện thoại Android và iOS** — một mã
   Menu = trang bắt đầu; video toàn màn hình: OK = phát / dừng, trái / phải = tua 10 giây.
 - Điện thoại: trình duyệt nhiều tab + màn **Điều khiển TV** (vùng cảm ứng, bàn phím, mở trang, âm lượng).
 - Trackpad dùng được cả khi cầm dọc và xoay ngang.
+- Ảnh nền trang bắt đầu: chọn, cắt, phóng to và xem trước; ảnh nền của TV đặt từ điện thoại (Tùy chọn TV).
+- Cài đặt, ảnh nền và trang yêu thích lưu ở backend_tools theo tài khoản (một bộ cho TV, một bộ cho điện thoại).
+  TV chỉ nạp vào RAM; trên máy còn token đăng nhập, khóa điều khiển, mã khóa app và cookie / bộ nhớ đệm của trang web.
 - **Gửi tệp** trực tiếp (WebRTC) giữa các máy cùng tài khoản đang mở app; không nối thẳng được
   (khác mạng) thì tự chuyển qua backend_tools: mã hóa đầu cuối, máy chủ chỉ giữ tạm từng khúc rồi xóa.
 - Đăng nhập bằng tài khoản backend_tools. TV đăng nhập bằng mã 6 số nhập trên điện thoại.

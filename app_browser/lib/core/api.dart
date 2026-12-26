@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -47,15 +48,35 @@ class Api {
   Future<Map<String, dynamic>> delete(String path, [Map<String, Object?> body = const {}]) =>
       _send('DELETE', path, body);
 
-  Future<Map<String, dynamic>> _send(String method, String path, [Map<String, Object?>? body]) async {
+  Future<Map<String, dynamic>> putBytes(String path, Uint8List body) => _send('PUT', path, body);
+  Future<Uint8List> getBytes(String path) async => (await _request('GET', path)).bodyBytes;
+
+  Future<Map<String, dynamic>> _send(String method, String path, [Object? body]) async =>
+      _decode(await _request(method, path, body));
+
+  static Map<String, dynamic> _decode(http.Response res) {
+    try {
+      final data = res.body.isEmpty ? null : jsonDecode(utf8.decode(res.bodyBytes));
+      return data is Map<String, dynamic> ? data : {};
+    } on FormatException {
+      return {};
+    }
+  }
+
+  /// [body] là Uint8List thì gửi nguyên, còn lại gửi JSON.
+  Future<http.Response> _request(String method, String path, [Object? body]) async {
     final sentToken = token;
     final req = http.Request(method, Uri.parse('$baseUrl/$path'))
       ..headers.addAll({
         'Accept': 'application/json',
-        'Content-Type': 'application/json',
+        'Content-Type': body is Uint8List ? 'application/octet-stream' : 'application/json',
         if (sentToken != null) 'Authorization': 'Bearer $sentToken',
       });
-    if (body != null) req.body = jsonEncode(body);
+    if (body is Uint8List) {
+      req.bodyBytes = body;
+    } else if (body != null) {
+      req.body = jsonEncode(body);
+    }
     final http.Response res;
     try {
       res = await http.Response.fromStream(await req.send()).timeout(const Duration(seconds: 20));
@@ -64,14 +85,8 @@ class Api {
     } on Exception {
       throw ApiException('Không kết nối được máy chủ. Kiểm tra mạng.');
     }
-    Object? data;
-    try {
-      data = res.body.isEmpty ? null : jsonDecode(utf8.decode(res.bodyBytes));
-    } on FormatException {
-      data = null;
-    }
-    final map = data is Map<String, dynamic> ? data : <String, dynamic>{};
-    if (res.statusCode >= 200 && res.statusCode < 300) return map;
+    if (res.statusCode >= 200 && res.statusCode < 300) return res;
+    final map = _decode(res);
     if (res.statusCode == 401 && sentToken != null && sentToken == token) {
       onUnauthorized?.call();
     }

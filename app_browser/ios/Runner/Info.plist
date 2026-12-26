@@ -39,6 +39,8 @@
 	<string>Trang web bạn mở cần dùng máy ảnh (chụp ảnh tải lên, gọi video).</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Trang web bạn mở cần dùng micro (gọi thoại, ghi âm).</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Chọn ảnh làm nền trang bắt đầu.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Lưu ảnh từ trang web vào thư viện ảnh.</string>
 	<key>LSRequiresIPhoneOS</key>
