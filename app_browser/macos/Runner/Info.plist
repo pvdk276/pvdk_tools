@@ -22,6 +22,23 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsForMedia</key>
+		<true/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Trang web bạn mở cần dùng máy ảnh (chụp ảnh tải lên, gọi video).</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Trang web bạn mở cần dùng micro (gọi thoại, ghi âm).</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Gửi hoặc chia sẻ vị trí của bạn cho gia đình trong tin nhắn.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Gửi hoặc chia sẻ vị trí của bạn cho gia đình trong tin nhắn.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Gửi và nhận tệp trực tiếp với TV, điện thoại khác trong cùng mạng Wi-Fi.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>

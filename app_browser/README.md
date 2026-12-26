@@ -1,8 +1,8 @@
 # KP Browser (app_browser)
 
-Trình duyệt cho **Android TV, điện thoại Android, iOS và Windows** — một mã nguồn, một APK; app tự nhận biết TV.
+Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS** — một mã nguồn, một APK; app tự nhận biết TV.
 
-- Android / Android TV: nhân **Chromium** (Android System WebView). iOS: WebKit (Apple bắt buộc).
+- Android / Android TV: nhân **Chromium** (Android System WebView). iOS, macOS: WebKit.
   Windows: WebView2 (Chromium của Edge).
 - TV: trang web toàn màn hình, không thanh công cụ. Remote: mũi tên = con trỏ, OK = chọn, Back = lùi,
   Menu = trang bắt đầu; video toàn màn hình: OK = phát / dừng, trái / phải = tua 10 giây.
@@ -56,6 +56,22 @@ flutter build apk --release --split-per-abi --dart-define=API_URL=https://host/a
 ```
 
 Nhiều TV box chỉ chạy bản `armeabi-v7a`. iOS cần build trên máy Mac.
+
+### macOS
+
+Chỉ build được trên máy Mac có Xcode (macOS 12 trở lên):
+
+```
+flutter build macos --release --dart-define=API_URL=https://host/api
+```
+
+Kết quả: `build/macos/Build/Products/Release/KP Browser.app`. Không có máy Mac thì vào GitHub → Actions →
+**app_browser macOS** → Run workflow rồi tải tệp zip về. App chưa ký bằng chứng chỉ Apple nên lần đầu macOS sẽ chặn:
+vào Cài đặt hệ thống → Quyền riêng tư & Bảo mật → **Vẫn mở**.
+
+- Dùng giao diện màn hình lớn như Windows (cửa sổ hẹp hơn 600 thì về giao diện điện thoại).
+- Chưa có: tab riêng tư, chặn quảng cáo, tải tệp từ trang web, chọn tệp tải lên trang web, video toàn màn hình, thông
+  báo khi đã đóng app. Gửi / nhận tệp giữa các máy vẫn dùng được.
 
 ### Windows
 

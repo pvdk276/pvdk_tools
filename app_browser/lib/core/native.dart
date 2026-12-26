@@ -13,7 +13,7 @@ class Keys {
   static const numpadEnter = 160, play = 126, pause = 127;
 }
 
-/// Cầu nối tới MainActivity.kt (Android). Windows: vài việc chuyển sang windows_web.dart; iOS không cần.
+/// Cầu nối tới MainActivity.kt (Android). Windows: vài việc chuyển sang windows_web.dart; iOS, macOS không cần.
 class Native {
   Native._();
 
@@ -21,7 +21,10 @@ class Native {
 
   static bool isTv = false;
 
-  /// Máy có tab riêng tư, chặn quảng cáo (iOS chưa có).
+  /// Chạy trong cửa sổ trên máy tính.
+  static final isDesktop = Platform.isWindows || Platform.isMacOS;
+
+  /// Máy có tab riêng tư, chặn quảng cáo (iOS, macOS chưa có).
   static final fullFeatures = Platform.isAndroid || Platform.isWindows;
   static String deviceName = 'Điện thoại';
   static String? initialUrl;
@@ -40,7 +43,7 @@ class Native {
 
   static Future<void> init() async {
     if (!Platform.isAndroid) {
-      deviceName = Platform.isWindows ? Platform.localHostname : 'iPhone';
+      deviceName = isDesktop ? Platform.localHostname.replaceFirst(RegExp(r'\.local$'), '') : 'iPhone';
       return;
     }
     _channel.setMethodCallHandler((call) async {

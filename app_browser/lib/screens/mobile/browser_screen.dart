@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -404,7 +403,7 @@ void _showMenu(BuildContext context, WebTab tab) {
         },
       ),
       (Icons.arrow_forward_ios_rounded, 'Tiến tới', tab.forward),
-      if (!Platform.isWindows)
+      if (!Native.isDesktop)
         (
           tab.desktop ? Icons.smartphone_rounded : Icons.desktop_windows_rounded,
           tab.desktop ? 'Bản di động' : 'Bản máy tính',

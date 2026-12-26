@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/account.dart';
 import '../../core/files.dart';
+import '../../core/native.dart';
 import '../../share/share_service.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
@@ -192,10 +193,10 @@ class TransferTile extends StatelessWidget {
           ? TextButton(
               onPressed: () async {
                 if (!await openReceived(t.files.first.path)) {
-                  toast(Platform.isWindows ? 'Tệp không còn ở chỗ cũ' : 'Không có ứng dụng mở được tệp này');
+                  toast(Native.isDesktop ? 'Tệp không còn ở chỗ cũ' : 'Không có ứng dụng mở được tệp này');
                 }
               },
-              child: Text(Platform.isWindows ? 'Mở thư mục' : 'Mở'),
+              child: Text(Native.isDesktop ? 'Mở thư mục' : 'Mở'),
             )
           : null,
     );

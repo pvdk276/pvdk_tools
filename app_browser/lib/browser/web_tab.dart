@@ -17,7 +17,7 @@ import 'private_mode.dart';
 import 'windows_web.dart';
 
 /// Một tab trình duyệt. Android / Android TV chạy Chromium (Android System WebView);
-/// Windows chạy WebView2 (cũng là Chromium); iOS chạy WebKit vì Apple không cho app dùng nhân Chromium.
+/// Windows chạy WebView2 (cũng là Chromium); iOS, macOS chạy WebKit (trên iOS Apple không cho app dùng nhân Chromium).
 class WebTab extends ChangeNotifier {
   WebTab({String? url, this.title = '', this.desktop = false, this.profile})
     : _pendingUrl = url,
@@ -93,7 +93,7 @@ class WebTab extends ChangeNotifier {
       return c;
     }
     final c = WebViewController.fromPlatformCreationParams(
-      Platform.isIOS
+      Platform.isIOS || Platform.isMacOS
           ? WebKitWebViewControllerCreationParams(
               allowsInlineMediaPlayback: true,
               mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{},
@@ -153,19 +153,8 @@ class WebTab extends ChangeNotifier {
     await c.setOnJavaScriptTextInputDialog(
       (r) async => await promptDialog(clip(r.message, 500), initial: r.defaultText ?? '') ?? '',
     );
-    await c.setOnScrollPositionChange((p) {
-      final d = p.y - _lastY;
-      if (d.abs() < 12) return;
-      _lastY = p.y;
-      _sampleColor();
-      // Đổi cỡ thanh làm đổi chiều cao trang, ở cuối trang vị trí cuộn bị kéo lại: không coi là người dùng cuộn.
-      if (DateTime.now().difference(_barChanged) < const Duration(milliseconds: 400)) return;
-      final r = d > 0 && p.y > 80;
-      if (r == reading) return;
-      reading = r;
-      _barChanged = DateTime.now();
-      _notify();
-    });
+    // macOS: plugin chưa theo dõi được cuộn trang (gọi vào là lỗi), thanh công cụ không tự thu gọn.
+    if (!Platform.isMacOS) await c.setOnScrollPositionChange(_onScroll);
     if (onInput != null) {
       await c.addJavaScriptChannel('KPInput', onMessageReceived: (m) => onInput?.call(m.message));
     }
@@ -201,6 +190,20 @@ class WebTab extends ChangeNotifier {
     if (first != null && !_disposed) await c.loadRequest(Uri.parse(first));
   }
 
+  void _onScroll(ScrollPositionChange p) {
+    final d = p.y - _lastY;
+    if (d.abs() < 12) return;
+    _lastY = p.y;
+    _sampleColor();
+    // Đổi cỡ thanh làm đổi chiều cao trang, ở cuối trang vị trí cuộn bị kéo lại: không coi là người dùng cuộn.
+    if (DateTime.now().difference(_barChanged) < const Duration(milliseconds: 400)) return;
+    final r = d > 0 && p.y > 80;
+    if (r == reading) return;
+    reading = r;
+    _barChanged = DateTime.now();
+    _notify();
+  }
+
   void _onImmersive(Future<void> Function()? exit) {
     immersive = exit != null;
     _exitFullscreen = exit;
@@ -214,9 +217,10 @@ class WebTab extends ChangeNotifier {
   Future<void> _applyUserAgent(WebViewController c) async {
     // WebView2 đã nhận là trình duyệt Edge trên máy tính.
     if (Platform.isWindows) return;
-    if (Platform.isIOS) {
+    if (Platform.isIOS || Platform.isMacOS) {
       await c.setUserAgent(
-        desktop
+        // macOS: tên mặc định thiếu phần Safari, một số trang coi là trình duyệt lạ.
+        desktop || Platform.isMacOS
             ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
             : null,
       );

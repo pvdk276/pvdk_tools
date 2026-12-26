@@ -1,0 +1,38 @@
+name: app_browser macOS
+
+# Chạy tay: GitHub → Actions → app_browser macOS → Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: Địa chỉ API (để trống = mặc định trong lib/core/config.dart)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app_browser
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.2
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Build
+        env:
+          API_URL: ${{ inputs.api_url }}
+        run: flutter build macos --release ${API_URL:+"--dart-define=API_URL=$API_URL"}
+      # ditto giữ liên kết và chữ ký bên trong .app; upload-artifact nén trực tiếp sẽ làm hỏng.
+      - run: ditto -c -k --keepParent "build/macos/Build/Products/Release/KP Browser.app" KPBrowser-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KPBrowser-macos
+          path: app_browser/KPBrowser-macos.zip
+          if-no-files-found: error

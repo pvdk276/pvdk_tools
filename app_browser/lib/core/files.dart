@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../browser/windows_web.dart' show showInExplorer;
 import '../share/share_service.dart' show SharedFile;
@@ -32,7 +33,7 @@ String safeFileName(String name) {
   return s.isEmpty ? 'tep' : s;
 }
 
-/// Chuyển tệp tạm đã nhận vào nơi người dùng thấy được. Android, Windows: thư mục Download; iOS: app Tệp → KP Browser.
+/// Chuyển tệp tạm đã nhận vào nơi người dùng thấy được. Android, máy tính: thư mục Download; iOS: app Tệp → KP Browser.
 Future<String> saveReceived(String temp, String name) async {
   if (Platform.isAndroid) return Native.saveToDownloads(temp, name);
   final target = freeFile(await downloadFolder(), name);
@@ -42,7 +43,7 @@ Future<String> saveReceived(String temp, String name) async {
 }
 
 Future<Directory> downloadFolder() async =>
-    (Platform.isWindows ? await getDownloadsDirectory() : null) ?? await getApplicationDocumentsDirectory();
+    (Native.isDesktop ? await getDownloadsDirectory() : null) ?? await getApplicationDocumentsDirectory();
 
 /// Tệp chưa có trong [dir]: trùng tên thì thêm (1), (2)…
 File freeFile(Directory dir, String name) {
@@ -57,12 +58,13 @@ File freeFile(Directory dir, String name) {
 }
 
 /// Mở được tệp đã nhận từ trong app không (iOS thì không).
-final canOpenReceived = Platform.isAndroid || Platform.isWindows;
+final canOpenReceived = Platform.isAndroid || Native.isDesktop;
 
-/// Android: mở bằng app phù hợp. Windows: mở thư mục chứa tệp.
+/// Android: mở bằng app phù hợp. Máy tính: mở thư mục chứa tệp.
 Future<bool> openReceived(String? uri) async {
   if (uri == null) return false;
   if (Platform.isWindows) return showInExplorer(uri);
+  if (Platform.isMacOS) return File(uri).existsSync() && await launchUrl(Uri.directory(File(uri).parent.path));
   return Platform.isAndroid && await Native.openFile(uri);
 }
 

@@ -54,7 +54,7 @@ class LiveLocation extends ChangeNotifier {
 
   /// Hỏi quyền nếu cần. Ném [ApiException] với lý do dễ hiểu.
   static Future<Position> current() async {
-    if (!await Geolocator.isLocationServiceEnabled()) throw ApiException('Hãy bật Vị trí (GPS) trên điện thoại.');
+    if (!await Geolocator.isLocationServiceEnabled()) throw ApiException('Hãy bật Vị trí (GPS) trên máy này.');
     var p = await Geolocator.checkPermission();
     if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
     if (p == LocationPermission.denied) throw ApiException('Chưa cho phép dùng vị trí.');
@@ -136,7 +136,7 @@ class LiveLocation extends ChangeNotifier {
             setOngoing: true,
           ),
         )
-      : Platform.isWindows
+      : Native.isDesktop
       ? const LocationSettings(accuracy: LocationAccuracy.high)
       : AppleSettings(
           accuracy: LocationAccuracy.high,

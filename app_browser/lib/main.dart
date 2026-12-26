@@ -31,7 +31,7 @@ import 'share/share_service.dart';
 import 'widgets/common.dart';
 import 'widgets/passcode.dart';
 
-/// Một app cho cả Android TV, điện thoại Android và iOS: tự nhận biết TV để đổi giao diện.
+/// Một app cho cả Android TV, điện thoại Android, iOS, Windows và macOS: tự nhận biết TV để đổi giao diện.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initStore();
@@ -80,8 +80,8 @@ Future<void> main() async {
   }
   runApp(const BrowserApp());
   // TV đang mở app thì đã có thông báo nổi; hệ thống Android TV không hiện thông báo của Firebase.
-  // Firebase không có bản nhận thông báo cho Windows.
-  if (!Native.isTv && !Platform.isWindows) unawaited(Push.start(_openChat));
+  // Máy tính: Firebase không có bản Windows, macOS cần chứng chỉ Apple trả phí.
+  if (!Native.isTv && !Native.isDesktop) unawaited(Push.start(_openChat));
 }
 
 /// Mở cuộc trò chuyện từ thông báo.

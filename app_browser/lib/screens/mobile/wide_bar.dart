@@ -1,20 +1,19 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../../browser/bookmarks.dart';
 import '../../browser/private_mode.dart';
 import '../../browser/tabs.dart';
 import '../../browser/web_tab.dart';
+import '../../core/native.dart';
 import '../../core/urls.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 
 /// Máy tính bảng, máy tính: đủ rộng cho dải tab và thanh địa chỉ ở trên. Điện thoại xoay ngang vẫn dùng thanh dưới.
-/// Windows: chỉ xét bề ngang vì cửa sổ thường thấp.
+/// Windows, macOS: chỉ xét bề ngang vì cửa sổ thường thấp.
 bool isBigScreen(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
-  return (Platform.isWindows ? size.width : size.shortestSide) >= 600;
+  return (Native.isDesktop ? size.width : size.shortestSide) >= 600;
 }
 
 const _tabHeight = 40.0;
@@ -80,7 +79,7 @@ class WideBar extends StatelessWidget {
                 );
               },
             ),
-            if (!Platform.isWindows)
+            if (!Native.isDesktop)
               button(
                 tab.desktop ? Icons.smartphone_rounded : Icons.desktop_windows_rounded,
                 tab.desktop ? 'Bản di động' : 'Bản máy tính',

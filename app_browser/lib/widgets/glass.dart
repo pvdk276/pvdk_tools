@@ -70,8 +70,8 @@ class Glass extends StatelessWidget {
     Widget glass = Native.isTv
         ? body
         : BackdropFilter(
-            // iOS: trang web là platform view, chỉ làm mờ được bằng blur thuần (filter ghép bị bỏ qua).
-            filter: Platform.isIOS
+            // iOS, macOS: trang web là platform view, chỉ làm mờ được bằng blur thuần (filter ghép bị bỏ qua).
+            filter: Platform.isIOS || Platform.isMacOS
                 ? ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur)
                 : ui.ImageFilter.compose(
                     outer: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
