@@ -94,6 +94,7 @@ class Account extends ChangeNotifier {
     skipped = false;
     Settings.instance.zoom = null;
     notifyListeners();
+    if (Native.isTv) History.instance.forget();
     await HomeBackground.instance.forget();
     for (final k in ['auth_token', 'auth_name', 'auth_email', 'auth_skipped']) {
       await prefs.remove(k);

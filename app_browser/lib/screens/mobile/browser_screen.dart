@@ -7,6 +7,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../browser/bookmarks.dart';
 import '../../browser/tabs.dart';
 import '../../browser/web_tab.dart';
+import '../../chat/chat_service.dart';
+import '../../chat/chat_view.dart';
 import '../../core/account.dart';
 import '../../core/api.dart';
 import '../../core/home_background.dart';
@@ -15,7 +17,9 @@ import '../../remote/remote_client.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/home_backdrop.dart';
+import 'chat_screen.dart';
 import 'crop_screen.dart';
+import 'family_screen.dart';
 import 'library_screen.dart';
 import 'remote_screen.dart';
 import 'search_screen.dart';
@@ -467,6 +471,69 @@ Future<void> _editBackground(BuildContext context) async {
   }
 }
 
+/// Thẻ nhỏ mở nhanh một chức năng ở trang bắt đầu.
+class _HomeCard extends StatelessWidget {
+  const _HomeCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.page,
+    this.badge = 0,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final int badge;
+  final Widget Function() page;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Glass(
+      borderRadius: BorderRadius.circular(20),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page())),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            child: Row(
+              children: [
+                Badge(
+                  isLabelVisible: badge > 0,
+                  label: Text(badge > 99 ? '99+' : '$badge'),
+                  child: Icon(icon, size: 24, color: cs.primary),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _StartPage extends StatelessWidget {
   const _StartPage();
 
@@ -475,14 +542,24 @@ class _StartPage extends StatelessWidget {
     builder: (context) => SafeArea(
       bottom: false,
       child: ListenableBuilder(
-        listenable: Listenable.merge([Bookmarks.instance, History.instance, Account.instance, RemoteClient.instance]),
+        listenable: Listenable.merge([
+          Bookmarks.instance,
+          History.instance,
+          Account.instance,
+          RemoteClient.instance,
+          ChatService.instance,
+        ]),
         builder: (context, _) {
           final tt = Theme.of(context).textTheme;
           final cs = Theme.of(context).colorScheme;
           final name = Account.instance.name ?? '';
           final remote = RemoteClient.instance;
-          final recent = History.instance.items.take(5).toList();
-          return Center(
+          final screen = MediaQuery.sizeOf(context);
+          // Máy tính bảng: chat bên trái, yêu thích và lịch sử bên phải. Điện thoại xoay ngang quá thấp nên giữ một cột.
+          final wide = screen.width >= 840 && screen.height >= 480;
+          final recent = History.instance.items.take(wide ? 12 : 5).toList();
+          final unread = ChatService.instance.unread;
+          final main = Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 640),
               child: ListView(
@@ -498,24 +575,31 @@ class _StartPage extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 20),
-                  Glass(
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
-                        leading: const Icon(Icons.settings_remote_rounded, size: 30),
-                        title: const Text('Điều khiển TV', style: TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text(
-                          remote.connected
-                              ? 'Đang kết nối ${remote.device?.name}'
-                              : 'Rê chuột, gõ chữ, mở trang từ điện thoại',
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _HomeCard(
+                          icon: Icons.settings_remote_rounded,
+                          title: 'Điều khiển TV',
+                          subtitle: remote.connected ? remote.device?.name ?? 'Đã kết nối' : 'Trackpad, bàn phím',
+                          page: () => const RemoteScreen(),
                         ),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () =>
-                            Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const RemoteScreen())),
                       ),
-                    ),
+                      // Màn hình lớn đã có khung chat ở cột trái.
+                      if (!wide) ...[
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _HomeCard(
+                            icon: Icons.forum_rounded,
+                            title: 'Tin nhắn',
+                            subtitle: unread > 0 ? '$unread tin chưa đọc' : 'Cả nhà',
+                            badge: unread,
+                            page: () => const ThreadsScreen(),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 28),
                   Text('Yêu thích', style: tt.titleLarge),
@@ -556,7 +640,7 @@ class _StartPage extends StatelessWidget {
                   ),
                   if (recent.isNotEmpty) ...[
                     const SizedBox(height: 16),
-                    Text('Gần đây', style: tt.titleLarge),
+                    Text(wide ? 'Lịch sử' : 'Gần đây', style: tt.titleLarge),
                     const SizedBox(height: 14),
                     Card(
                       child: Column(
@@ -577,6 +661,24 @@ class _StartPage extends StatelessWidget {
                 ],
               ),
             ),
+          );
+          if (!wide) return main;
+          return Row(
+            children: [
+              Expanded(
+                flex: 9,
+                child: Padding(
+                  // Chừa chỗ cho thanh công cụ nổi ở dưới; bàn phím mở thì thanh đó tự ẩn.
+                  padding: EdgeInsets.fromLTRB(20, 24, 0, MediaQuery.viewInsetsOf(context).bottom > 0 ? 12 : 84),
+                  child: ChatPanel(
+                    onOpenUrl: (url) => Tabs.instance.current.load(url),
+                    onSetup: () =>
+                        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const FamilyScreen())),
+                  ),
+                ),
+              ),
+              Expanded(flex: 11, child: main),
+            ],
           );
         },
       ),

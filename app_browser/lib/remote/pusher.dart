@@ -143,7 +143,8 @@ class PusherChannel {
         }
       default:
         final d = m['data'];
-        if (event.startsWith('client-') && d is String) onEvent(event, d, m['user_id'] as String?);
+        // `chat`: do máy chủ gửi, máy khác trong kênh không gửi được sự kiện tên này.
+        if ((event.startsWith('client-') || event == 'chat') && d is String) onEvent(event, d, m['user_id'] as String?);
     }
   }
 

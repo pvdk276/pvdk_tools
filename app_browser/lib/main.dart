@@ -5,6 +5,10 @@ import 'package:flutter/services.dart';
 
 import 'browser/bookmarks.dart';
 import 'browser/tabs.dart';
+import 'chat/chat_banner.dart';
+import 'chat/chat_service.dart';
+import 'chat/live_location.dart';
+import 'chat/push.dart';
 import 'core/account.dart';
 import 'core/config.dart';
 import 'core/home_background.dart';
@@ -16,6 +20,7 @@ import 'core/theme.dart';
 import 'remote/remote_client.dart';
 import 'remote/tv_controller.dart';
 import 'screens/mobile/browser_screen.dart';
+import 'screens/mobile/chat_screen.dart';
 import 'screens/mobile/login_screen.dart';
 import 'screens/mobile/share_screen.dart';
 import 'screens/tv/tv_shell.dart';
@@ -35,6 +40,8 @@ Future<void> main() async {
   Native.onDownload = (name) => toast(name == null ? 'Không tải được tệp này' : 'Đang tải $name');
   await HomeBackground.instance.load();
   await ShareService.instance.init();
+  ChatService.instance.start();
+  LiveLocation.instance.start();
   ShareService.instance.start();
   if (Native.isTv) {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
@@ -61,7 +68,17 @@ Future<void> main() async {
     if (Native.initialUrl != null) Tabs.instance.open(Native.initialUrl);
   }
   runApp(const BrowserApp());
+  // TV đang mở app thì đã có thông báo nổi; hệ thống Android TV không hiện thông báo của Firebase.
+  if (!Native.isTv) unawaited(Push.start(_openChat));
 }
+
+/// Mở cuộc trò chuyện từ thông báo.
+void _openChat(String thread) => WidgetsBinding.instance.addPostFrameCallback((_) {
+  if (Native.isTv || !Account.instance.loggedIn) return;
+  navigatorKey.currentState
+    ?..popUntil((r) => r.isFirst)
+    ..push(MaterialPageRoute<void>(builder: (_) => ChatScreen(thread)));
+});
 
 class BrowserApp extends StatelessWidget {
   const BrowserApp({super.key});
@@ -76,7 +93,9 @@ class BrowserApp extends StatelessWidget {
     darkTheme: buildTheme(Brightness.dark),
     // TV đặt trong phòng tối, xem từ xa: luôn dùng nền tối.
     themeMode: Native.isTv ? ThemeMode.dark : ThemeMode.system,
-    builder: (context, child) => AppLock(child: child!),
+    builder: (context, child) => AppLock(
+      child: ChatBanner(onOpen: _openChat, child: child!),
+    ),
     home: Native.isTv ? const TvShell() : const _MobileRoot(),
   );
 }

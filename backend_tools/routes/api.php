@@ -2,7 +2,9 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\Browser\BrowserController;
+use App\Http\Controllers\Browser\ChatController;
 use App\Http\Controllers\Browser\FamilyController as BrowserFamilyController;
+use App\Http\Controllers\Browser\HistoryController;
 use App\Http\Controllers\Browser\SettingController;
 use App\Http\Controllers\Browser\ShareRelayController;
 use App\Http\Controllers\Finance\AccountController;
@@ -108,7 +110,28 @@ Route::prefix('browser')->middleware('app:browser')->group(function () {
                 Route::get('{n}', [ShareRelayController::class, 'show']);
                 Route::delete('/', [ShareRelayController::class, 'destroy']);
             });
+        // Nhắn tin trong gia đình. Tệp tải lên từng khúc ~0,9 MB; ảnh / video tải về nhiều yêu cầu nhỏ.
+        Route::prefix('chat')->where(['thread' => '[fu][0-9]{1,12}', 'id' => '[0-9]{1,18}'])->group(function () {
+            Route::put('uploads/{upload}/{offset}', [ChatController::class, 'upload'])
+                ->where(['upload' => '[A-Za-z0-9_-]{16}', 'offset' => '[0-9]{1,12}'])->middleware('throttle:1200,1,browser-upload');
+            Route::middleware('throttle:600,1,browser-chat')->group(function () {
+                Route::get('threads', [ChatController::class, 'threads']);
+                Route::get('threads/{thread}/messages', [ChatController::class, 'messages']);
+                Route::post('threads/{thread}/messages', [ChatController::class, 'store'])->middleware('throttle:60,1,browser-chat-send');
+                Route::post('threads/{thread}/read', [ChatController::class, 'read']);
+                Route::get('messages/{id}', [ChatController::class, 'show']);
+                Route::delete('messages/{id}', [ChatController::class, 'destroy']);
+                Route::put('messages/{id}/location', [ChatController::class, 'move']);
+                Route::delete('messages/{id}/location', [ChatController::class, 'stopLive']);
+                Route::get('messages/{id}/file', [ChatController::class, 'file']);
+                Route::get('messages/{id}/thumb', [ChatController::class, 'thumb']);
+                Route::post('push', [ChatController::class, 'pushToken']);
+            });
+        });
         Route::middleware('throttle:120,1,browser')->group(function () {
+            Route::get('history', [HistoryController::class, 'index']);
+            Route::post('history', [HistoryController::class, 'store']);
+            Route::delete('history', [HistoryController::class, 'destroy']);
             Route::get('devices', [BrowserController::class, 'devices']);
             Route::put('devices/{uid}', [BrowserController::class, 'saveDevice'])->whereUuid('uid');
             Route::delete('devices/{uid}', [BrowserController::class, 'destroyDevice'])->whereUuid('uid');

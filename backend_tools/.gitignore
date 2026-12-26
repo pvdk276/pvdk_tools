@@ -22,3 +22,6 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# Khóa tài khoản dịch vụ Firebase (bí mật)
+*firebase-adminsdk*.json

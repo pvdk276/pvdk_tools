@@ -98,6 +98,11 @@ class ShareService extends ChangeNotifier {
   /// Mở màn Gửi tệp khi bắt đầu nhận (điện thoại).
   VoidCallback? onIncoming;
 
+  /// Kênh này cũng chở tín hiệu tin nhắn mới (xem ChatService), khỏi mở thêm kết nối.
+  void Function(String data)? onChat;
+  VoidCallback? onJoined;
+  bool _wasJoined = false;
+
   final _me = randomId();
   final _asked = <String>{};
   PusherChannel? _channel;
@@ -129,6 +134,7 @@ class ShareService extends ChangeNotifier {
         }),
         onEvent: (event, data, _) {
           if (event == 'client-share') _rx = _rx.then((_) => _receive(data));
+          if (event == 'chat') onChat?.call(data);
         },
         onChanged: _onMembers,
         onDenied: (m) {
@@ -140,6 +146,7 @@ class ShareService extends ChangeNotifier {
     } else if (_channel != null) {
       unawaited(_channel!.close());
       _channel = null;
+      _wasJoined = false;
       _key = null;
       for (final t in transfers.where((t) => t.running).toList()) {
         _end(t, TransferState.canceled);
@@ -151,7 +158,10 @@ class ShareService extends ChangeNotifier {
   }
 
   void _onMembers() {
-    if (_channel?.joined ?? false) error = null;
+    final joined = _channel?.joined ?? false;
+    if (joined) error = null;
+    if (joined && !_wasJoined) onJoined?.call();
+    _wasJoined = joined;
     peers = [
       for (final e in (_channel?.members ?? const <String, Map<String, dynamic>>{}).entries)
         if (e.key != _me) SharePeer(e.key, '${e.value['name'] ?? 'Thiết bị'}', e.value['tv'] == true),

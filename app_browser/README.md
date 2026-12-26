@@ -15,6 +15,11 @@ Trình duyệt cho **Android TV, điện thoại Android và iOS** — một mã
 - Đăng nhập bằng tài khoản backend_tools. TV đăng nhập bằng mã 6 số nhập trên điện thoại.
 - **Gia đình** (chung với Family Finance): chủ TV chia sẻ TV cho gia đình, mọi thành viên điều khiển được. Người mất
   quyền bị cắt khi TV đổi khóa. Điện thoại nhớ TV đã dùng 30 ngày và tự nối lại.
+- **Tin nhắn** trong gia đình: cả nhà hoặc riêng từng người; gửi ảnh, video, tệp (tối đa 200 MB), vị trí hiện tại
+  hoặc vị trí trực tiếp 15 / 60 phút (máy chủ chỉ giữ vị trí mới nhất; bản đồ OpenStreetMap). Lưu ở backend_tools, tự
+  xóa sau 6 tháng. TV và màn hình lớn hiện chat ở cột trái trang bắt đầu; TV chỉ hiện tin cả nhà. Đang xem web thì tin
+  mới hiện thành thông báo nổi (Pusher chỉ chở mã tin, không chở nội dung).
+- Lịch sử truy cập: điện thoại lưu trên máy, TV lưu ở backend_tools.
 - Mã khóa 4 số riêng cho từng máy; mở khóa / đặt mã TV được từ điện thoại.
 
 ## Cài đặt máy chủ (backend_tools)
@@ -23,6 +28,16 @@ Trình duyệt cho **Android TV, điện thoại Android và iOS** — một mã
 2. dashboard.pusher.com → App Settings → bật **Enable client events** (bắt buộc).
 3. nginx: `client_max_body_size` từ `1m` trở lên (mặc định đã đủ); cron `php artisan schedule:run` để dọn lượt gửi dở dang.
 4. `php artisan migrate`; nếu có cache cấu hình thì `php artisan config:cache`.
+
+Tin nhắn cần thêm `PUSHER_APP_ID` và cron `php artisan schedule:run` (xóa tin quá 6 tháng).
+
+### Thông báo khi đã đóng app (Firebase, tùy chọn)
+
+1. console.firebase.google.com → tạo dự án → thêm app Android, package `vn.pvdk.browser`.
+2. Tải `google-services.json` vào `android/app/` rồi build lại APK.
+3. Project settings → Service accounts → Generate new private key; chép tệp JSON lên máy chủ (ngoài `public`, không commit)
+   và đặt `FIREBASE_CREDENTIALS=/đường/dẫn/tệp.json` trong `.env`.
+4. iOS: thêm `GoogleService-Info.plist`, khóa APNs và bật Push Notifications trong Xcode.
 
 ## Build
 
@@ -35,6 +50,7 @@ Nhiều TV box chỉ chạy bản `armeabi-v7a`. iOS cần build trên máy Mac.
 ## Cấu trúc
 
 - `lib/browser`: tab, yêu thích, lịch sử. `lib/core`: API, tài khoản, mã khóa, cầu nối native.
+- `lib/chat`: tin nhắn, thông báo nổi, Firebase.
 - `lib/remote`: `pusher.dart` (giao thức), `link.dart` (gộp lô + mã hóa AES-GCM), `tv_controller.dart` (phía TV),
   `remote_client.dart` (phía điện thoại).
 - `lib/share`: gửi tệp P2P (Pusher chỉ chở phần bắt tay), `relay.dart` chuyển qua máy chủ.

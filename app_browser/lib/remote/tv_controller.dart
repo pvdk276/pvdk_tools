@@ -160,6 +160,7 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
       );
       unawaited(Bookmarks.instance.sync());
       unawaited(_loadSettings());
+      unawaited(History.instance.sync());
     } on ApiException catch (e) {
       linkError = e.message;
       // Lỗi tạm thời: thử lại sớm hơn chu kỳ 5 phút.

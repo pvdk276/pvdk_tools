@@ -4,6 +4,12 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Thông báo Firebase: chép google-services.json vào android/app rồi build lại. Không có tệp thì app vẫn chạy, chỉ thiếu
+// thông báo khi đã đóng app.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "vn.pvdk.browser"
     compileSdk = flutter.compileSdkVersion

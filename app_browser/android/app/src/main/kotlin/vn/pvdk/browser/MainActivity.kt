@@ -47,6 +47,12 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         initialUrl = webUrl(intent)
+        // Kênh thông báo tin nhắn (Firebase dùng khi app đã đóng).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(android.app.NotificationManager::class.java).createNotificationChannel(
+                android.app.NotificationChannel("chat", "Tin nhắn", android.app.NotificationManager.IMPORTANCE_HIGH),
+            )
+        }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vn.pvdk.browser/native")
         channel.setMethodCallHandler { call, result ->
             try {

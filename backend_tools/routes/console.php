@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Browser\ChatController;
 use App\Http\Controllers\Browser\ShareRelayController;
 use App\Models\Finance\Family;
 use App\Services\Finance\AiHabitService;
@@ -73,3 +74,10 @@ Artisan::command('browser:prune-relay', function () {
 })->purpose('Dọn tệp chuyển tiếp dở dang của KP Browser');
 
 Schedule::command('browser:prune-relay')->everyTenMinutes()->withoutOverlapping();
+
+// KP Browser: tin nhắn và tệp đính kèm chỉ giữ 6 tháng.
+Artisan::command('browser:prune-chat', function () {
+    $this->info('Đã xóa '.ChatController::prune().' tin nhắn quá '.ChatController::KEEP_MONTHS.' tháng.');
+})->purpose('Xóa tin nhắn KP Browser quá 6 tháng');
+
+Schedule::command('browser:prune-chat')->dailyAt('03:15')->withoutOverlapping();

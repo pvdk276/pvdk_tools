@@ -124,7 +124,7 @@ class Bookmarks extends ChangeNotifier {
   }
 }
 
-/// Lịch sử duyệt web, chỉ lưu trên điện thoại (TV không có chỗ xem nên không ghi).
+/// Lịch sử duyệt web. Điện thoại: chỉ lưu trên máy. TV: lưu ở backend_tools, trên máy chỉ giữ trong RAM.
 class History extends ChangeNotifier {
   History._();
 
@@ -137,12 +137,33 @@ class History extends ChangeNotifier {
     if (!Native.isTv) items = _read('history');
   }
 
+  /// TV: lấy lịch sử của tài khoản.
+  Future<void> sync() async {
+    final token = Api.instance.token;
+    if (!Native.isTv || token == null) return;
+    try {
+      final res = await Api.instance.get('browser/history');
+      if (token != Api.instance.token) return;
+      items = [for (final h in res['history'] as List) PageLink.fromJson(h as Map<String, dynamic>)];
+      notifyListeners();
+    } on ApiException catch (e) {
+      debugPrint('History: $e');
+    }
+  }
+
   void add(String url, String title) {
-    if (Native.isTv || !isWeb(url)) return;
+    if (!isWeb(url)) return;
     items = [
       PageLink(url, clip(title, 200), at: DateTime.now().millisecondsSinceEpoch),
       ...items.where((h) => h.url != url).take(_max - 1),
     ];
+    if (Native.isTv && Api.instance.token != null) {
+      unawaited(
+        Api.instance
+            .post('browser/history', {'url': url, 'title': clip(title, 200)})
+            .then((_) {}, onError: (Object e) => debugPrint('History: $e')),
+      );
+    }
     _save();
   }
 
@@ -151,9 +172,21 @@ class History extends ChangeNotifier {
     _save();
   }
 
-  void clear() {
+  Future<void> clear() async {
     items = [];
     _save();
+    if (!Native.isTv || Api.instance.token == null) return;
+    try {
+      await Api.instance.delete('browser/history').timeout(const Duration(seconds: 6));
+    } catch (e) {
+      debugPrint('History: $e');
+    }
+  }
+
+  /// Đăng xuất TV: bỏ khỏi RAM, vẫn còn trong tài khoản.
+  void forget() {
+    items = [];
+    notifyListeners();
   }
 
   void _save() {

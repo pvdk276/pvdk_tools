@@ -75,6 +75,8 @@ return [
     // Pusher (hoặc máy chủ tương thích như Laravel Reverb): app_browser điều khiển TV bằng điện thoại.
     // Phải bật "Enable client events" trong App Settings của Pusher.
     'pusher' => [
+        // Cần cho tin nhắn (máy chủ tự gửi sự kiện); điều khiển TV thì không.
+        'app_id' => env('PUSHER_APP_ID'),
         'key' => env('PUSHER_APP_KEY'),
         'secret' => env('PUSHER_APP_SECRET'),
         'cluster' => env('PUSHER_APP_CLUSTER', 'ap1'),
@@ -82,6 +84,10 @@ return [
         'port' => env('PUSHER_PORT', 443),
         'scheme' => env('PUSHER_SCHEME', 'https'),
     ],
+
+    // Thông báo tin nhắn khi điện thoại đã tắt app (app_browser): đường dẫn tệp JSON "tài khoản dịch vụ" tải từ
+    // Firebase → Project settings → Service accounts. Bỏ trống = chỉ báo khi app đang mở.
+    'firebase' => ['credentials' => env('FIREBASE_CREDENTIALS')],
 
     // Gửi tệp P2P (app_browser). STUN giúp hai máy khác mạng tìm được nhau; TURN (tùy chọn, tự dựng coturn)
     // chuyển tiếp khi nhà mạng chặn kết nối trực tiếp.

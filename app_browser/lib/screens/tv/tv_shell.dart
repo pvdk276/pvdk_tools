@@ -6,6 +6,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../browser/bookmarks.dart';
 import '../../browser/browsing_data.dart';
+import '../../chat/chat_view.dart';
 import '../../core/account.dart';
 import '../../core/passcode.dart';
 import '../../core/urls.dart';
@@ -245,7 +246,7 @@ class _TvHome extends StatelessWidget {
       builder: (context) => Scaffold(
         backgroundColor: Colors.transparent,
         body: Padding(
-          padding: const EdgeInsets.fromLTRB(56, 40, 56, 28),
+          padding: const EdgeInsets.fromLTRB(48, 32, 48, 22),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -276,21 +277,19 @@ class _TvHome extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 28),
+              const SizedBox(height: 20),
               Expanded(
-                child: ListenableBuilder(
-                  listenable: Bookmarks.instance,
-                  builder: (context, _) => GridView.extent(
-                    clipBehavior: Clip.none,
-                    maxCrossAxisExtent: 170,
-                    mainAxisExtent: 142,
-                    mainAxisSpacing: 16,
-                    crossAxisSpacing: 16,
-                    children: [
-                      for (final (i, b) in Bookmarks.instance.shown.indexed)
-                        _TvTile(b, key: ValueKey(b.url), autofocus: i == 0),
-                    ],
-                  ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Mỗi cột một nhóm: mũi tên lên / xuống đi trong cột, trái / phải mới sang cột kia.
+                    Expanded(
+                      flex: 9,
+                      child: FocusTraversalGroup(child: ChatPanel(onOpenUrl: (url) => tv.tab.load(url))),
+                    ),
+                    const SizedBox(width: 24),
+                    Expanded(flex: 11, child: FocusTraversalGroup(child: const _TvLinks())),
+                  ],
                 ),
               ),
               const SizedBox(height: 12),
@@ -317,6 +316,70 @@ class _TvHome extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Cột phải: trang yêu thích và lịch sử truy cập.
+class _TvLinks extends StatelessWidget {
+  const _TvLinks();
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([Bookmarks.instance, History.instance]),
+    builder: (context, _) {
+      final title = Theme.of(context).textTheme.titleLarge;
+      final recent = History.instance.items.take(15).toList();
+      return ListView(
+        // Chừa lề để ô đang chọn phóng to không bị cắt.
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        children: [
+          Text('Yêu thích', style: title),
+          const SizedBox(height: 14),
+          GridView.extent(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            clipBehavior: Clip.none,
+            padding: EdgeInsets.zero,
+            maxCrossAxisExtent: 128,
+            mainAxisExtent: 112,
+            mainAxisSpacing: 14,
+            crossAxisSpacing: 14,
+            children: [
+              for (final (i, b) in Bookmarks.instance.shown.indexed)
+                _TvTile(b, key: ValueKey(b.url), autofocus: i == 0),
+            ],
+          ),
+          const SizedBox(height: 22),
+          Text('Lịch sử truy cập', style: title),
+          const SizedBox(height: 8),
+          if (recent.isEmpty)
+            Text('Chưa có trang nào', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          for (final h in recent)
+            Material(
+              key: ValueKey('h${h.url}'),
+              type: MaterialType.transparency,
+              child: ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                focusColor: Colors.white.withValues(alpha: .24),
+                leading: SiteIcon(h.url, size: 34),
+                title: Text(h.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(hostOf(h.url), maxLines: 1, overflow: TextOverflow.ellipsis),
+                onFocusChange: (f) {
+                  if (f) unawaited(_show(h.url));
+                },
+                onTap: () => TvController.instance.tab.load(h.url),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
+  static Future<void> _show(String url) async {
+    final c = FocusManager.instance.primaryFocus?.context;
+    if (c != null && c.mounted) {
+      await Scrollable.ensureVisible(c, alignment: .5, duration: const Duration(milliseconds: 200));
+    }
   }
 }
 
@@ -374,8 +437,8 @@ class _TvTileState extends State<_TvTile> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                SiteIcon(widget.link.url, size: 60),
-                const SizedBox(height: 12),
+                SiteIcon(widget.link.url, size: 48),
+                const SizedBox(height: 8),
                 Text(
                   widget.link.label,
                   maxLines: 1,

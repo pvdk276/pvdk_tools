@@ -16,7 +16,7 @@ Future<void> clearBrowsingData() async {
   } else {
     Tabs.instance.closeAll();
   }
-  History.instance.clear();
+  await History.instance.clear();
   await WebViewCookieManager().clearCookies();
   final c = WebViewController();
   await c.clearCache();
