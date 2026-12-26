@@ -261,13 +261,15 @@ class ChatController extends Controller
     public function pushToken(Request $request)
     {
         $data = $request->validate(['token' => 'required|string|max:4096']);
-        DB::table('browser_push_tokens')->updateOrInsert(['hash' => hash('sha256', $data['token'])], [
+        // upsert: hai yêu cầu cùng mã đến cùng lúc không bị lỗi trùng khóa.
+        DB::table('browser_push_tokens')->upsert([
+            'hash' => hash('sha256', $data['token']),
             'user_id' => $request->user()->id,
             'token_id' => $request->user()->currentAccessToken()->id,
             'token' => $data['token'],
             'created_at' => now(),
             'updated_at' => now(),
-        ]);
+        ], ['hash'], ['user_id', 'token_id', 'updated_at']);
 
         return response()->noContent();
     }

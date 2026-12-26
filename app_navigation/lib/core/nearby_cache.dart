@@ -59,9 +59,14 @@ class NearbyCache {
   double? _lastLat, _lastLng;
   bool _busy = false;
 
+  /// Lần tải sẵn gần nhất bị lỗi: chờ [_retryAfter] mới thử lại, không gọi dồn theo từng nhịp GPS.
+  DateTime? _failedAt;
+  static const _retryAfter = Duration(minutes: 1);
+
   /// Lái xe: cứ đi thêm ~10 km thì tải sẵn cây xăng (5 km) và trạm dừng nghỉ (50 km) quanh xe.
   Future<void> prefetchWhileDriving(double lat, double lng) async {
     if (_busy) return;
+    if (_failedAt != null && DateTime.now().difference(_failedAt!) < _retryAfter) return;
     if (_lastLat != null && LocationService.distance(_lastLat!, _lastLng!, lat, lng) < 10000) return;
     _busy = true;
     try {
@@ -71,8 +76,10 @@ class NearbyCache {
       }
       _lastLat = lat;
       _lastLng = lng;
+      _failedAt = null;
     } catch (_) {
-      // Mất mạng: lần sau thử lại.
+      // Mất mạng / máy chủ lỗi: thử lại sau.
+      _failedAt = DateTime.now();
     } finally {
       _busy = false;
     }

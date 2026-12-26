@@ -105,7 +105,7 @@ class VietmapService
         $details = [];
         $missing = [];
         foreach ($items as $i) {
-            $cached = Cache::get('nav:place:'.$i['ref_id']);
+            $cached = Cache::get(self::placeKey($i['ref_id']));
             $cached ? $details[$i['ref_id']] = $cached : $missing[] = $i['ref_id'];
         }
 
@@ -134,7 +134,7 @@ class VietmapService
                     $rejected = $r;
                 } elseif ($r instanceof Response && $r->successful() && is_numeric($r->json('lat'))) {
                     $details[$id] = $r->json();
-                    Cache::put('nav:place:'.$id, $details[$id], now()->addDays(7));
+                    Cache::put(self::placeKey($id), $details[$id], now()->addDays(7));
                     unset($missing[$n]);
                 }
             }
@@ -163,6 +163,12 @@ class VietmapService
         }
 
         return $out;
+    }
+
+    /** ref_id của Vietmap có thể dài hơn cột `key` của bảng cache nên phải băm. */
+    private static function placeKey(string $refId): string
+    {
+        return 'nav:place:'.hash('sha256', $refId);
     }
 
     private function get(string $path, array $query): mixed
