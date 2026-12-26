@@ -29,6 +29,12 @@
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Gửi và nhận tệp trực tiếp với TV, điện thoại khác trong cùng mạng Wi-Fi.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Trang web bạn mở cần dùng máy ảnh (chụp ảnh tải lên, gọi video).</string>
 	<key>NSMicrophoneUsageDescription</key>

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Browser\ShareRelayController;
 use App\Models\Finance\Family;
 use App\Services\Finance\AiHabitService;
 use App\Services\Finance\ReceiptImageService;
@@ -65,3 +66,10 @@ Artisan::command('vietlott:jackpots {--backfill=0 : Số kỳ cũ cần nạp ch
 
 // Sau các giờ quay (13h, 18h, 21h) kết quả mới lên trang; chạy mỗi giờ là đủ.
 Schedule::command('vietlott:jackpots')->hourlyAt(40)->withoutOverlapping();
+
+// KP Browser: xóa khúc tệp chuyển tiếp còn sót của lượt gửi dở dang.
+Artisan::command('browser:prune-relay', function () {
+    $this->info('Đã dọn '.ShareRelayController::prune().' lượt gửi tệp dở dang.');
+})->purpose('Dọn tệp chuyển tiếp dở dang của KP Browser');
+
+Schedule::command('browser:prune-relay')->everyTenMinutes()->withoutOverlapping();

@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
+import '../core/files.dart';
 import '../core/native.dart';
 import '../core/urls.dart';
 import '../widgets/common.dart';
@@ -205,13 +205,12 @@ class WebTab extends ChangeNotifier {
   }
 
   Future<List<String>> _pickFiles(FileSelectorParams p) async {
-    final types = p.acceptTypes.where((t) => t.contains('/')).toList();
-    final groups = [if (types.isNotEmpty) XTypeGroup(mimeTypes: types)];
     try {
-      final files = p.mode == FileSelectorMode.openMultiple
-          ? await openFiles(acceptedTypeGroups: groups)
-          : [?await openFile(acceptedTypeGroups: groups)];
-      return [for (final f in files) Uri.file(f.path).toString()];
+      final files = await pickFiles(
+        multiple: p.mode == FileSelectorMode.openMultiple,
+        mimeTypes: p.acceptTypes.where((t) => t.contains('/')).toList(),
+      );
+      return [for (final f in files) Uri.file(f.path!).toString()];
     } catch (_) {
       toast('Không mở được trình chọn tệp');
       return const [];

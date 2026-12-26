@@ -74,7 +74,7 @@ class RemoteLink {
   bool get joined => _pusher.joined;
 
   /// Có TV (với điện thoại) / có ít nhất một điện thoại (với TV) đang trong kênh.
-  bool get peerOnline => joined && (isTv ? _pusher.members.length > 1 : _pusher.members.contains(tvMember));
+  bool get peerOnline => joined && (isTv ? _pusher.members.length > 1 : _pusher.members.containsKey(tvMember));
 
   /// Xếp lệnh vào lô kế tiếp. Các lệnh "move" / "scroll" liền nhau được cộng dồn; "state" và "text" chỉ giữ bản cuối.
   void send(Map<String, Object?> m) {

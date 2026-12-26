@@ -83,4 +83,15 @@ return [
         'scheme' => env('PUSHER_SCHEME', 'https'),
     ],
 
+    // Gửi tệp P2P (app_browser). STUN giúp hai máy khác mạng tìm được nhau; TURN (tùy chọn, tự dựng coturn)
+    // chuyển tiếp khi nhà mạng chặn kết nối trực tiếp.
+    'webrtc' => [
+        'stun' => env('STUN_URL', 'stun:stun.l.google.com:19302'),
+        'turn' => [
+            'url' => env('TURN_URL'),
+            'username' => env('TURN_USERNAME'),
+            'password' => env('TURN_PASSWORD'),
+        ],
+    ],
+
 ];

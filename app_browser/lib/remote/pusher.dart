@@ -36,8 +36,8 @@ class PusherChannel {
   String? _channel;
   bool joined = false;
 
-  /// Các máy đang ở trong kênh (user_id).
-  Set<String> members = {};
+  /// Các máy đang ở trong kênh: user_id → user_info.
+  Map<String, Map<String, dynamic>> members = {};
 
   Future<void> connect() async {
     if (_closed) return;
@@ -112,13 +112,17 @@ class PusherChannel {
           unawaited(ws.close());
         }
       case 'pusher_internal:subscription_succeeded':
-        final ids = (data()['presence'] as Map?)?['ids'] as List? ?? const [];
-        members = {for (final i in ids) '$i'};
+        final presence = data()['presence'] as Map? ?? const {};
+        final info = presence['hash'];
+        members = {
+          for (final id in presence['ids'] as List? ?? const []) '$id': _info(info is Map ? info['$id'] : null),
+        };
         joined = true;
         _attempt = 0;
         onChanged();
       case 'pusher_internal:member_added':
-        members = {...members, '${data()['user_id']}'};
+        final d = data();
+        members = {...members, '${d['user_id']}': _info(d['user_info'])};
         onChanged();
       case 'pusher_internal:member_removed':
         members = {...members}..remove('${data()['user_id']}');
@@ -128,15 +132,20 @@ class PusherChannel {
       case 'pusher:error' || 'pusher:subscription_error' || 'pusher_internal:subscription_error':
         final d = data();
         debugPrint('Pusher: $event $d');
-        // 4301: client event bị từ chối (chưa bật "Enable client events" hoặc quá nhanh) — vẫn giữ kết nối.
-        if (d['code'] == 4301 || !joined) {
-          onDenied?.call('Pusher: ${d['message'] ?? d['error'] ?? event}');
+        final message = '${d['message'] ?? d['error'] ?? event}';
+        // Kết nối vẫn sống nhưng mọi lệnh bị từ chối (Pusher có thể không kèm mã lỗi).
+        if (message.contains('enable this feature')) {
+          onDenied?.call('Pusher chưa bật "Enable client events" (App Settings trên dashboard.pusher.com).');
+        } else if (!joined) {
+          onDenied?.call('Pusher: $message');
         }
       default:
         final d = m['data'];
         if (event.startsWith('client-') && d is String) onEvent(event, d);
     }
   }
+
+  static Map<String, dynamic> _info(Object? v) => v is Map<String, dynamic> ? v : const {};
 
   /// Im lặng 45 giây thì ping; thêm 15 giây không trả lời coi như rớt.
   void _keepAlive() {

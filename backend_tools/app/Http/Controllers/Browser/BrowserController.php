@@ -130,15 +130,53 @@ class BrowserController extends Controller
             BrowserDevice::where('user_id', $request->user()->id)->where('uid', $data['uid'])->exists(),
             403, 'TV không thuộc tài khoản này.',
         );
+
+        return $this->sign("presence-browser.{$data['uid']}", $data['socket_id'], ['user_id' => $data['client_id']]);
+    }
+
+    /**
+     * Gửi tệp trực tiếp giữa các máy cùng tài khoản (WebRTC). Kênh Pusher chỉ để thấy máy nào đang mở và bắt tay;
+     * `secret` mã hóa phần bắt tay, tệp không đi qua Pusher hay máy chủ này.
+     */
+    public function share(Request $request)
+    {
+        $turn = config('services.webrtc.turn');
+
+        return $this->realtime() + [
+            'secret' => base64_encode(hash_hmac('sha256', 'browser-share:'.$request->user()->id, config('app.key'), true)),
+            'ice_servers' => array_values(array_filter([
+                ['urls' => config('services.webrtc.stun')],
+                $turn['url'] ? ['urls' => $turn['url'], 'username' => $turn['username'], 'credential' => $turn['password']] : null,
+            ])),
+        ];
+    }
+
+    public function shareAuth(Request $request)
+    {
+        $data = $request->validate([
+            'socket_id' => ['required', 'string', 'regex:/^\\d+\\.\\d+$/'],
+            'client_id' => 'required|string|alpha_dash|max:64',
+            'name' => 'required|string|max:100',
+            'tv' => 'required|boolean',
+        ]);
+
+        return $this->sign("presence-browser-share.{$request->user()->id}", $data['socket_id'], [
+            'user_id' => $data['client_id'],
+            'user_info' => ['name' => $data['name'], 'tv' => (bool) $data['tv']],
+        ]);
+    }
+
+    /** Chữ ký vào kênh presence theo giao thức Pusher. */
+    private function sign(string $channel, string $socketId, array $member): array
+    {
         $c = config('services.pusher');
         abort_if(blank($c['key']) || blank($c['secret']), 503, 'Máy chủ chưa cấu hình Pusher.');
-        $channel = "presence-browser.{$data['uid']}";
-        $member = json_encode(['user_id' => $data['client_id']]);
+        $json = json_encode($member);
 
         return [
             'channel' => $channel,
-            'auth' => $c['key'].':'.hash_hmac('sha256', "{$data['socket_id']}:$channel:$member", $c['secret']),
-            'channel_data' => $member,
+            'auth' => $c['key'].':'.hash_hmac('sha256', "$socketId:$channel:$json", $c['secret']),
+            'channel_data' => $json,
         ];
     }
 

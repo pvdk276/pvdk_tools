@@ -2,6 +2,7 @@ package vn.pvdk.browser
 
 import android.app.DownloadManager
 import android.app.UiModeManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +12,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.InputDevice
 import android.view.KeyCharacterMap
@@ -18,13 +21,17 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.WebView
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.webviewflutter.WebViewFlutterAndroidExternalApi
+import java.io.File
+import kotlin.concurrent.thread
 
 /**
  * Phần plugin webview không có: nhận biết TV, bắn chạm / cuộn / phím thật vào WebView (Chromium) theo lệnh
@@ -43,7 +50,13 @@ class MainActivity : FlutterActivity() {
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vn.pvdk.browser/native")
         channel.setMethodCallHandler { call, result ->
             try {
-                result.success(handle(flutterEngine, call))
+                when (call.method) {
+                    "pickFiles" -> pickFiles(call, result)
+                    "saveToDownloads" -> inBackground(result) {
+                        saveToDownloads(File(call.argument<String>("path")!!), call.argument<String>("name")!!)
+                    }
+                    else -> result.success(handle(flutterEngine, call))
+                }
             } catch (e: Exception) {
                 result.error("native", e.message, null)
             }
@@ -85,6 +98,7 @@ class MainActivity : FlutterActivity() {
             "scroll" -> web()?.let { scroll(it, num("x"), num("y"), num("dx"), num("dy")) }
             "key" -> web()?.let { key(it, call.argument<Int>("code")!!, call.argument<Int>("times") ?: 1) }
             "type" -> web()?.let { type(it, call.argument<String>("text")!!) }
+            "openFile" -> openFile(call.arguments as String)
             "volume" -> volume(call.arguments as Int)
             else -> throw IllegalArgumentException("Không hỗ trợ ${call.method}")
         }.let { if (it is Unit) null else it }
@@ -199,6 +213,107 @@ class MainActivity : FlutterActivity() {
         audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, adjust, AudioManager.FLAG_SHOW_UI)
     }
 
+    // ---- Chọn, lưu, mở tệp ----
+
+    private var pickResult: MethodChannel.Result? = null
+
+    private fun inBackground(result: MethodChannel.Result, work: () -> Any?) {
+        thread {
+            try {
+                val value = work()
+                runOnUiThread { result.success(value) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("file", e.message, null) }
+            }
+        }
+    }
+
+    private fun pickFiles(call: MethodCall, result: MethodChannel.Result) {
+        pickResult?.success(emptyList<Any>())
+        pickResult = null
+        val types = call.argument<List<String>>("types").orEmpty()
+        val intent = Intent(Intent.ACTION_GET_CONTENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(types.singleOrNull() ?: "*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, call.argument<Boolean>("multiple") == true)
+        if (types.size > 1) intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, PICK_FILES)
+        pickResult = result
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != PICK_FILES) {
+            @Suppress("DEPRECATION")
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val result = pickResult ?: return
+        pickResult = null
+        val clip = data?.clipData
+        val uris = when {
+            resultCode != RESULT_OK -> emptyList()
+            clip != null -> List(clip.itemCount) { clip.getItemAt(it).uri }
+            else -> listOfNotNull(data?.data)
+        }
+        inBackground(result) { uris.map { copyPicked(it) } }
+    }
+
+    /** Chép theo luồng vào bộ nhớ đệm (cache/share, được dọn khi mở app): quyền đọc URI chỉ là tạm thời. */
+    private fun copyPicked(uri: Uri): Map<String, Any> {
+        // Chỉ nhận content:// — app khác không thể trỏ về tệp riêng của app này.
+        require(uri.scheme == "content") { "URI không hợp lệ" }
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            ?.replace(Regex("[/\\\\\\x00-\\x1f]"), "_")?.takeIf { it.trim('.').isNotBlank() } ?: "tep"
+        val dir = File(cacheDir, "share/pick-${System.nanoTime()}").apply { mkdirs() }
+        val file = File(dir, name)
+        contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it, 256 * 1024) } }
+        return mapOf("path" to file.path, "name" to name, "size" to file.length())
+    }
+
+    private fun saveToDownloads(source: File, name: String): String {
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+            ?: "application/octet-stream"
+        if (Build.VERSION.SDK_INT < 29) {
+            // Android cũ: thư mục Download riêng của app, không cần xin quyền bộ nhớ.
+            val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)!!
+            var target = File(dir, name)
+            var i = 1
+            while (target.exists()) target = File(dir, "${name.substringBeforeLast('.')} (${i++}).${name.substringAfterLast('.', "")}".trimEnd('.'))
+            source.copyTo(target)
+            source.delete()
+            return FileProvider.getUriForFile(this, "$packageName.files", target).toString()
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+        try {
+            contentResolver.openOutputStream(uri)!!.use { out -> source.inputStream().use { it.copyTo(out, 256 * 1024) } }
+            contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            contentResolver.delete(uri, null, null)
+            throw e
+        }
+        source.delete()
+        return uri.toString()
+    }
+
+    private fun openFile(uri: String): Boolean = try {
+        val u = Uri.parse(uri)
+        startActivity(
+            Intent(Intent.ACTION_VIEW).setDataAndType(u, contentResolver.getType(u))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        true
+    } catch (e: Exception) {
+        false
+    }
+
     // ---- Tải tệp ----
 
     private fun attachDownloads(web: WebView) {
@@ -227,5 +342,9 @@ class MainActivity : FlutterActivity() {
                 channel.invokeMethod("download", null)
             }
         }
+    }
+
+    private companion object {
+        const val PICK_FILES = 4107
     }
 }

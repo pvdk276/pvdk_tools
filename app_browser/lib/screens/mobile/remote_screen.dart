@@ -12,6 +12,7 @@ import '../../widgets/glass.dart';
 import '../../widgets/passcode.dart';
 import 'login_screen.dart';
 import 'search_screen.dart';
+import 'share_screen.dart';
 
 /// Mở [url] trên TV: nối TV gần nhất nếu cần rồi chuyển sang màn điều khiển.
 Future<void> sendToTv(BuildContext context, String url) =>
@@ -37,6 +38,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
   bool _password = false;
   bool _hadInput = false;
   bool _twoFingers = false;
+
+  /// Giữ nguyên ô gõ (và bàn phím) khi xoay máy lúc đang nhập.
+  final _fieldKey = GlobalKey();
 
   @override
   void initState() {
@@ -111,180 +115,225 @@ class _RemoteScreenState extends State<RemoteScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Ambient(
-    child: Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        title: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: Account.instance.loggedIn ? _pickDevice : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _tv.connected ? const Color(0xFF30D158) : Theme.of(context).colorScheme.outline,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(child: Text(_tv.device?.name ?? 'Chọn TV', overflow: TextOverflow.ellipsis)),
-                const Icon(Icons.expand_more_rounded, size: 20),
-              ],
+  Widget build(BuildContext context) {
+    final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return Ambient(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        // Màn ngang rất thấp: thu gọn thanh tiêu đề, đang gõ thì bỏ hẳn.
+        appBar: landscape && keyboard ? null : _appBar(landscape),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: landscape ? double.infinity : 560),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(16, landscape ? 0 : 4, 16, landscape ? 8 : 12),
+                child: !_tv.connected
+                    ? _Waiting(onRetry: _connect, onPick: _pickDevice)
+                    : _tv.locked
+                    ? Center(
+                        child: SingleChildScrollView(
+                          child: PasscodePad(
+                            title: 'TV đang khóa',
+                            subtitle: 'Nhập mã khóa của TV',
+                            onSubmit: (code) => _tv.ask('unlock', {'code': code}),
+                          ),
+                        ),
+                      )
+                    : landscape
+                    ? _landscape()
+                    : _portrait(),
+              ),
             ),
           ),
         ),
-        actions: [
-          if (_tv.connected && !_tv.locked)
-            IconButton(tooltip: 'Tùy chọn TV', icon: const Icon(Icons.tune_rounded), onPressed: _options),
-        ],
       ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-              child: !_tv.connected
-                  ? _Waiting(onRetry: _connect, onPick: _pickDevice)
-                  : _tv.locked
-                  ? Center(
-                      child: SingleChildScrollView(
-                        child: PasscodePad(
-                          title: 'TV đang khóa',
-                          subtitle: 'Nhập mã khóa của TV',
-                          onSubmit: (code) => _tv.ask('unlock', {'code': code}),
-                        ),
-                      ),
-                    )
-                  : _controls(context),
+    );
+  }
+
+  PreferredSizeWidget _appBar(bool landscape) => AppBar(
+    toolbarHeight: landscape ? 44 : null,
+    title: InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: Account.instance.loggedIn ? _pickDevice : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _tv.connected ? const Color(0xFF30D158) : Theme.of(context).colorScheme.outline,
+              ),
             ),
-          ),
+            const SizedBox(width: 8),
+            Flexible(child: Text(_tv.device?.name ?? 'Chọn TV', overflow: TextOverflow.ellipsis)),
+            const Icon(Icons.expand_more_rounded, size: 20),
+          ],
         ),
       ),
     ),
+    actions: [
+      if (_tv.connected && !_tv.locked)
+        IconButton(tooltip: 'Tùy chọn TV', icon: const Icon(Icons.tune_rounded), onPressed: _options),
+    ],
   );
 
-  Widget _controls(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final home = _tv.url.isEmpty;
-    Widget button(IconData icon, String tip, VoidCallback onTap) =>
-        GlassIconButton(size: 54, icon: icon, tooltip: tip, iconColor: cs.onSurface, onPressed: onTap);
-    return Column(
+  /// TV ở trang bắt đầu thì chọn trang yêu thích; đang xem web thì là trackpad điều khiển con trỏ.
+  Widget get _pad => _tv.url.isEmpty ? _favorites(context) : _trackpad(context);
+
+  Widget _portrait() => Column(
+    children: [
+      _address(),
+      const SizedBox(height: 12),
+      Expanded(child: _pad),
+      const SizedBox(height: 12),
+      if (_typing) _keyboardField() else ...[_mainButtons(54), const SizedBox(height: 12), _mediaButtons()],
+    ],
+  );
+
+  /// Trackpad chiếm phần lớn màn hình, nút gom về bên phải cho ngón cái.
+  Widget _landscape() {
+    if (_typing) {
+      return Column(
+        children: [
+          Expanded(child: _pad),
+          const SizedBox(height: 8),
+          _keyboardField(),
+        ],
+      );
+    }
+    return Row(
       children: [
-        Glass(
-          borderRadius: BorderRadius.circular(24),
-          child: Material(
-            type: MaterialType.transparency,
-            child: ListTile(
-              dense: true,
-              leading: home ? const Icon(Icons.search_rounded) : SiteIcon(_tv.url, size: 32),
-              title: Text(
-                home ? 'Tìm hoặc mở trang trên TV' : (_tv.title.isEmpty ? hostOf(_tv.url) : _tv.title),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-              ),
-              subtitle: home ? null : Text(hostOf(_tv.url), maxLines: 1, overflow: TextOverflow.ellipsis),
-              trailing: home
-                  ? null
-                  : IconButton(
-                      tooltip: 'Tải lại',
-                      icon: _tv.state?['loading'] == true
-                          ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.refresh_rounded),
-                      onPressed: () => _send('reload'),
-                    ),
-              onTap: _search,
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Expanded(child: home ? _favorites(context) : _trackpad(context)),
-        const SizedBox(height: 12),
-        if (_typing)
-          Row(
-            children: [
-              Expanded(
-                child: Glass(
-                  borderRadius: BorderRadius.circular(26),
-                  child: TextField(
-                    controller: _text,
-                    focusNode: _focus,
-                    obscureText: _password,
-                    autocorrect: !_password,
-                    enableSuggestions: !_password,
-                    maxLength: 1000,
-                    textInputAction: TextInputAction.go,
-                    // Giữ bàn phím mở sau khi gửi (tìm kiếm tiếp, chat…).
-                    onEditingComplete: () {},
-                    onChanged: (v) => _tv.send('text', {'v': v}),
-                    onSubmitted: (_) => _send('enter'),
-                    decoration: const InputDecoration(
-                      filled: false,
-                      counterText: '',
-                      hintText: 'Gõ vào ô đang chọn trên TV',
-                    ),
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Đóng bàn phím',
-                icon: const Icon(Icons.keyboard_hide_rounded),
-                onPressed: _stopTyping,
-              ),
-            ],
-          )
-        else ...[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              button(Icons.arrow_back_ios_new_rounded, 'Quay lại', () => _send('back')),
-              button(Icons.home_rounded, 'Trang bắt đầu', () => _send('home')),
-              GlassIconButton(
-                size: 64,
-                icon: Icons.play_arrow_rounded,
-                tooltip: 'Phát / dừng',
-                tint: cs.primary,
-                onPressed: () => _send('media'),
-              ),
-              button(Icons.keyboard_rounded, 'Bàn phím', () => _startTyping(_tv.input)),
-              button(Icons.arrow_forward_ios_rounded, 'Tiến tới', () => _send('forward')),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Glass(
-            borderRadius: BorderRadius.circular(26),
-            child: Material(
-              type: MaterialType.transparency,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        Expanded(child: _pad),
+        const SizedBox(width: 14),
+        SizedBox(
+          width: 292,
+          child: Center(
+            child: SingleChildScrollView(
+              child: Column(
                 children: [
-                  for (final (icon, tip, type, args) in const [
-                    (Icons.replay_10_rounded, 'Lùi 10 giây', 'media', {'seek': -10}),
-                    (Icons.volume_down_rounded, 'Giảm âm lượng', 'volume', {'d': -1}),
-                    (Icons.volume_off_rounded, 'Tắt / bật tiếng', 'volume', {'d': 0}),
-                    (Icons.volume_up_rounded, 'Tăng âm lượng', 'volume', {'d': 1}),
-                    (Icons.forward_10_rounded, 'Tới 10 giây', 'media', {'seek': 10}),
-                  ])
-                    IconButton(
-                      tooltip: tip,
-                      constraints: const BoxConstraints.tightFor(width: 52, height: 52),
-                      icon: Icon(icon, color: cs.onSurface),
-                      onPressed: () => _send(type, args),
-                    ),
+                  _address(),
+                  const SizedBox(height: 14),
+                  _mainButtons(46),
+                  const SizedBox(height: 14),
+                  _mediaButtons(),
                 ],
               ),
             ),
           ),
-        ],
+        ),
       ],
     );
   }
+
+  Widget _address() {
+    final home = _tv.url.isEmpty;
+    return Glass(
+      borderRadius: BorderRadius.circular(24),
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListTile(
+          dense: true,
+          leading: home ? const Icon(Icons.search_rounded) : SiteIcon(_tv.url, size: 32),
+          title: Text(
+            home ? 'Tìm hoặc mở trang trên TV' : (_tv.title.isEmpty ? hostOf(_tv.url) : _tv.title),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+          subtitle: home ? null : Text(hostOf(_tv.url), maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: home
+              ? null
+              : IconButton(
+                  tooltip: 'Tải lại',
+                  icon: _tv.state?['loading'] == true
+                      ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.refresh_rounded),
+                  onPressed: () => _send('reload'),
+                ),
+          onTap: _search,
+        ),
+      ),
+    );
+  }
+
+  Widget _keyboardField() => Row(
+    key: _fieldKey,
+    children: [
+      Expanded(
+        child: Glass(
+          borderRadius: BorderRadius.circular(26),
+          child: TextField(
+            controller: _text,
+            focusNode: _focus,
+            obscureText: _password,
+            autocorrect: !_password,
+            enableSuggestions: !_password,
+            maxLength: 1000,
+            textInputAction: TextInputAction.go,
+            // Giữ bàn phím mở sau khi gửi (tìm kiếm tiếp, chat…).
+            onEditingComplete: () {},
+            onChanged: (v) => _tv.send('text', {'v': v}),
+            onSubmitted: (_) => _send('enter'),
+            decoration: const InputDecoration(filled: false, counterText: '', hintText: 'Gõ vào ô đang chọn trên TV'),
+          ),
+        ),
+      ),
+      IconButton(tooltip: 'Đóng bàn phím', icon: const Icon(Icons.keyboard_hide_rounded), onPressed: _stopTyping),
+    ],
+  );
+
+  Widget _mainButtons(double size) {
+    final cs = Theme.of(context).colorScheme;
+    Widget button(IconData icon, String tip, VoidCallback onTap) =>
+        GlassIconButton(size: size, icon: icon, tooltip: tip, iconColor: cs.onSurface, onPressed: onTap);
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        button(Icons.arrow_back_ios_new_rounded, 'Quay lại', () => _send('back')),
+        button(Icons.home_rounded, 'Trang bắt đầu', () => _send('home')),
+        GlassIconButton(
+          size: size + 10,
+          icon: Icons.play_arrow_rounded,
+          tooltip: 'Phát / dừng',
+          tint: cs.primary,
+          onPressed: () => _send('media'),
+        ),
+        button(Icons.keyboard_rounded, 'Bàn phím', () => _startTyping(_tv.input)),
+        button(Icons.arrow_forward_ios_rounded, 'Tiến tới', () => _send('forward')),
+      ],
+    );
+  }
+
+  Widget _mediaButtons() => Glass(
+    borderRadius: BorderRadius.circular(26),
+    child: Material(
+      type: MaterialType.transparency,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          for (final (icon, tip, type, args) in const [
+            (Icons.replay_10_rounded, 'Lùi 10 giây', 'media', {'seek': -10}),
+            (Icons.volume_down_rounded, 'Giảm âm lượng', 'volume', {'d': -1}),
+            (Icons.volume_off_rounded, 'Tắt / bật tiếng', 'volume', {'d': 0}),
+            (Icons.volume_up_rounded, 'Tăng âm lượng', 'volume', {'d': 1}),
+            (Icons.forward_10_rounded, 'Tới 10 giây', 'media', {'seek': 10}),
+          ])
+            IconButton(
+              tooltip: tip,
+              constraints: const BoxConstraints.tightFor(width: 52, height: 52),
+              icon: Icon(icon, color: Theme.of(context).colorScheme.onSurface),
+              onPressed: () => _send(type, args),
+            ),
+        ],
+      ),
+    ),
+  );
 
   Widget _trackpad(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -311,17 +360,20 @@ class _RemoteScreenState extends State<RemoteScreen> {
         child: Glass(
           borderRadius: BorderRadius.circular(34),
           child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.touch_app_rounded, size: 34, color: cs.outline.withValues(alpha: .6)),
-                const SizedBox(height: 8),
-                Text(
-                  'Một ngón: con trỏ  ·  Chạm: chọn\nHai ngón: cuộn trang',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
-                ),
-              ],
+            child: SingleChildScrollView(
+              physics: const NeverScrollableScrollPhysics(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.touch_app_rounded, size: 34, color: cs.outline.withValues(alpha: .6)),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Một ngón: con trỏ  ·  Chạm: chọn\nHai ngón: cuộn trang',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -366,8 +418,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
         minimum: const EdgeInsets.all(16),
         child: ListenableBuilder(
           listenable: _tv,
-          builder: (c, _) => Column(
-            mainAxisSize: MainAxisSize.min,
+          builder: (c, _) => ListView(
+            shrinkWrap: true,
             children: [
               Section(
                 children: [
@@ -403,6 +455,14 @@ class _RemoteScreenState extends State<RemoteScreen> {
                       },
                     ),
                   ],
+                  ListTile(
+                    leading: const Icon(Icons.send_rounded),
+                    title: const Text('Gửi tệp lên TV'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const ShareScreen()));
+                    },
+                  ),
                   if (_tv.hasPasscode)
                     ListTile(
                       leading: const Icon(Icons.lock_rounded),

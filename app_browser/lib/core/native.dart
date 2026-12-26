@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../share/share_service.dart' show SharedFile;
+
 /// Mã phím Android dùng trong app.
 class Keys {
   static const back = 4, up = 19, down = 20, left = 21, right = 22, center = 23;
@@ -64,6 +66,23 @@ class Native {
       _call('scroll', {'id': id, 'x': p.dx, 'y': p.dy, 'dx': dx, 'dy': dy});
   static Future<void> key(int id, int code, {int times = 1}) => _call('key', {'id': id, 'code': code, 'times': times});
   static Future<void> type(int id, String text) => _call('type', {'id': id, 'text': text});
+
+  static Future<List<SharedFile>> pickFiles({required bool multiple, required List<String> mimeTypes}) async {
+    final r = await _channel.invokeListMethod<Map<Object?, Object?>>('pickFiles', {
+      'multiple': multiple,
+      'types': mimeTypes,
+    });
+    return [
+      for (final f in r ?? const <Map<Object?, Object?>>[])
+        SharedFile(f['name']! as String, f['size']! as int, path: f['path']! as String),
+    ];
+  }
+
+  /// Chuyển tệp vào Download, trả về content:// của tệp.
+  static Future<String> saveToDownloads(String path, String name) async =>
+      (await _channel.invokeMethod<String>('saveToDownloads', {'path': path, 'name': name}))!;
+
+  static Future<bool> openFile(String uri) async => await _channel.invokeMethod<bool>('openFile', uri) ?? false;
 
   /// 1 = tăng, -1 = giảm, 0 = tắt / bật tiếng.
   static Future<void> volume(int direction) => _call('volume', direction);

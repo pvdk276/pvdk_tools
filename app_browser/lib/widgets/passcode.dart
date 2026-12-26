@@ -42,11 +42,12 @@ class _AppLockState extends State<AppLock> with WidgetsBindingObserver {
       case AppLifecycleState.hidden || AppLifecycleState.paused:
         _left ??= DateTime.now();
         // Khóa luôn để ảnh xem trước trong trình chuyển app cũng bị che.
-        if (p.lockAfter == 0) p.lock();
+        if (p.lockAfter == 0 && !p.pausing) p.lock();
       case AppLifecycleState.resumed:
         final at = _left;
         _left = null;
-        if (at != null && DateTime.now().difference(at).inSeconds >= p.lockAfter) {
+        final limit = p.pausing ? math.max(p.lockAfter, 120) : p.lockAfter;
+        if (at != null && DateTime.now().difference(at).inSeconds >= limit) {
           p.lock();
         }
       default:
@@ -226,58 +227,74 @@ class _PasscodePadState extends State<PasscodePad> with SingleTickerProviderStat
       onTap: () => _press(d),
       child: Text(d, style: tt.headlineSmall),
     );
+    final header = [
+      Text(widget.title, style: tt.titleLarge, textAlign: TextAlign.center),
+      const SizedBox(height: 6),
+      Text(
+        _error ?? widget.subtitle ?? '',
+        style: TextStyle(color: _error != null ? cs.error : cs.onSurfaceVariant),
+        textAlign: TextAlign.center,
+      ),
+      const SizedBox(height: 18),
+      AnimatedBuilder(
+        animation: _shake,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(math.sin(_shake.value * math.pi * 6) * 12 * (1 - _shake.value), 0),
+          child: child,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < Passcode.length; i++)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                margin: const EdgeInsets.symmetric(horizontal: 10),
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: i < _code.length ? cs.primary : Colors.transparent,
+                  border: Border.all(color: _error != null ? cs.error : cs.outline, width: 1.6),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ];
+    final footer = [
+      if (widget.footer != null) ...[const SizedBox(height: 10), widget.footer!],
+    ];
+    final keys = [
+      for (final row in const ['123', '456', '789'])
+        Row(mainAxisSize: MainAxisSize.min, children: [for (final d in row.characters) digit(d)]),
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(width: size + 16),
+          digit('0'),
+          _PadKey(size: size, onTap: _delete, child: const Icon(Icons.backspace_outlined)),
+        ],
+      ),
+    ];
     return Focus(
       autofocus: !Native.isTv,
       onKeyEvent: _onKey,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(widget.title, style: tt.titleLarge, textAlign: TextAlign.center),
-          const SizedBox(height: 6),
-          Text(
-            _error ?? widget.subtitle ?? '',
-            style: TextStyle(color: _error != null ? cs.error : cs.onSurfaceVariant),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 18),
-          AnimatedBuilder(
-            animation: _shake,
-            builder: (context, child) => Transform.translate(
-              offset: Offset(math.sin(_shake.value * math.pi * 6) * 12 * (1 - _shake.value), 0),
-              child: child,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+      // Điện thoại xoay ngang không đủ cao cho cả tiêu đề và 4 hàng phím: xếp cạnh nhau.
+      child: MediaQuery.sizeOf(context).height < 480
+          ? Row(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                for (var i = 0; i < Passcode.length; i++)
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 120),
-                    margin: const EdgeInsets.symmetric(horizontal: 10),
-                    width: 14,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: i < _code.length ? cs.primary : Colors.transparent,
-                      border: Border.all(color: _error != null ? cs.error : cs.outline, width: 1.6),
-                    ),
-                  ),
+                Flexible(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [...header, ...footer]),
+                ),
+                const SizedBox(width: 48),
+                Column(mainAxisSize: MainAxisSize.min, children: keys),
               ],
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [...header, const SizedBox(height: 22), ...keys, ...footer],
             ),
-          ),
-          const SizedBox(height: 22),
-          for (final row in const ['123', '456', '789'])
-            Row(mainAxisSize: MainAxisSize.min, children: [for (final d in row.characters) digit(d)]),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(width: size + 16),
-              digit('0'),
-              _PadKey(size: size, onTap: _delete, child: const Icon(Icons.backspace_outlined)),
-            ],
-          ),
-          if (widget.footer != null) ...[const SizedBox(height: 10), widget.footer!],
-        ],
-      ),
     );
   }
 }
@@ -295,7 +312,6 @@ class _PadKey extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
     child: Glass(
       shape: BoxShape.circle,
-      shadow: false,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(

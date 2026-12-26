@@ -9,7 +9,9 @@ import '../../browser/browsing_data.dart';
 import '../../core/account.dart';
 import '../../core/passcode.dart';
 import '../../core/urls.dart';
+import '../../core/files.dart';
 import '../../remote/tv_controller.dart';
+import '../../share/share_service.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/passcode.dart';
@@ -62,7 +64,7 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
     _tv
       ..screen = MediaQuery.sizeOf(context)
       ..pixelRatio = MediaQuery.devicePixelRatioOf(context);
-    return ListenableBuilder(
+    final content = ListenableBuilder(
       listenable: Listenable.merge([_tv, Account.instance]),
       builder: (context, _) {
         final tab = _tv.tab;
@@ -76,12 +78,12 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
           body: Stack(
             fit: StackFit.expand,
             children: [
-              if (tab.fullscreen != null)
-                tab.fullscreen!
-              else if (tab.error == null)
+              if (tab.error == null)
                 ExcludeFocus(child: WebViewWidget(controller: tab.controller))
               else
                 _TvError(tab.url),
+              // Đè lên trang web, không thay thế: gỡ WebView ra sẽ làm video dừng.
+              if (tab.fullscreen != null) ColoredBox(color: Colors.black, child: tab.fullscreen),
               if (tab.loading && tab.fullscreen == null)
                 Positioned(
                   left: 0,
@@ -100,7 +102,57 @@ class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
         );
       },
     );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        content,
+        const Positioned(right: 32, bottom: 24, child: IgnorePointer(child: _TvTransfer())),
+      ],
+    );
   }
+}
+
+/// Tiến độ nhận tệp ở góc màn hình TV.
+class _TvTransfer extends StatelessWidget {
+  const _TvTransfer();
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: ShareService.instance,
+    builder: (context, _) {
+      final t = ShareService.instance.transfers.where((t) => t.running).firstOrNull;
+      if (t == null) return const SizedBox.shrink();
+      return Material(
+        type: MaterialType.transparency,
+        child: Glass(
+          borderRadius: BorderRadius.circular(22),
+          padding: const EdgeInsets.all(16),
+          child: SizedBox(
+            width: 280,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Đang nhận ${t.files.length == 1 ? t.files.first.name : '${t.files.length} tệp'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                Text('${formatSize(t.transferred)} / ${formatSize(t.total)}  ·  ${t.peer.name}', maxLines: 1),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(
+                  value: t.state == TransferState.active ? t.progress : null,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class _Cursor extends StatelessWidget {
@@ -349,7 +401,6 @@ class _TvButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Glass(
     borderRadius: BorderRadius.circular(24),
-    shadow: false,
     child: Material(
       type: MaterialType.transparency,
       child: InkWell(

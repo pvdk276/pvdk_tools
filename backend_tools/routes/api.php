@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\Browser\BrowserController;
+use App\Http\Controllers\Browser\ShareRelayController;
 use App\Http\Controllers\Finance\AccountController;
 use App\Http\Controllers\Finance\AiController;
 use App\Http\Controllers\Finance\AssetController;
@@ -98,12 +99,21 @@ Route::prefix('browser')->middleware('app:browser')->group(function () {
     Route::post('pair/poll', [BrowserController::class, 'pairPoll'])->middleware('throttle:60,1,browser-poll');
     Route::middleware('auth:sanctum')->group(function () {
         Route::post('pair/approve', [BrowserController::class, 'pairApprove'])->middleware('throttle:10,1,browser-approve');
+        // Gửi tệp qua máy chủ khi hai máy không nối trực tiếp được (mỗi khúc ~0,9 MB).
+        Route::prefix('share/relay/{id}')->where(['id' => '[A-Za-z0-9_-]{16}', 'n' => '[0-9]{1,7}'])
+            ->middleware('throttle:1800,1,browser-relay')->group(function () {
+                Route::put('{n}', [ShareRelayController::class, 'store']);
+                Route::get('{n}', [ShareRelayController::class, 'show']);
+                Route::delete('/', [ShareRelayController::class, 'destroy']);
+            });
         Route::middleware('throttle:120,1,browser')->group(function () {
             Route::get('devices', [BrowserController::class, 'devices']);
             Route::put('devices/{uid}', [BrowserController::class, 'saveDevice'])->whereUuid('uid');
             Route::delete('devices/{uid}', [BrowserController::class, 'destroyDevice'])->whereUuid('uid');
             Route::get('realtime', [BrowserController::class, 'realtime']);
             Route::post('realtime/auth', [BrowserController::class, 'realtimeAuth']);
+            Route::get('share', [BrowserController::class, 'share']);
+            Route::post('share/auth', [BrowserController::class, 'shareAuth']);
             Route::get('bookmarks', [BrowserController::class, 'bookmarks']);
             Route::post('bookmarks', [BrowserController::class, 'saveBookmark']);
             Route::delete('bookmarks', [BrowserController::class, 'destroyBookmark']);

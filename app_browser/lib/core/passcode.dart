@@ -19,6 +19,9 @@ class Passcode extends ChangeNotifier {
 
   bool locked = false;
 
+  /// Đang mở trình chọn tệp của hệ thống: chỉ khóa nếu đi quá 2 phút.
+  bool pausing = false;
+
   bool get enabled => prefs.getString('passcode_hash') != null;
   int get lockAfter => prefs.getInt('passcode_lock_after') ?? 0;
 

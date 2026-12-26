@@ -15,7 +15,9 @@ import 'remote/remote_client.dart';
 import 'remote/tv_controller.dart';
 import 'screens/mobile/browser_screen.dart';
 import 'screens/mobile/login_screen.dart';
+import 'screens/mobile/share_screen.dart';
 import 'screens/tv/tv_shell.dart';
+import 'share/share_service.dart';
 import 'widgets/common.dart';
 import 'widgets/passcode.dart';
 
@@ -29,6 +31,8 @@ Future<void> main() async {
   Bookmarks.instance.load();
   History.instance.load();
   Native.onDownload = (name) => toast(name == null ? 'Không tải được tệp này' : 'Đang tải $name');
+  await ShareService.instance.init();
+  ShareService.instance.start();
   if (Native.isTv) {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
     TvController.instance.start();
@@ -37,6 +41,11 @@ Future<void> main() async {
     Tabs.instance.load();
     RemoteClient.instance.start();
     unawaited(Bookmarks.instance.sync());
+    ShareService.instance.onIncoming = () {
+      if (!ShareScreen.visible) {
+        navigatorKey.currentState?.push(MaterialPageRoute<void>(builder: (_) => const ShareScreen()));
+      }
+    };
     Native.onOpenUrl = (url) {
       navigatorKey.currentState?.popUntil((r) => r.isFirst);
       Tabs.instance.open(url);

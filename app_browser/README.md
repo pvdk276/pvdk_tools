@@ -1,17 +1,36 @@
-# app_browser
+# KP Browser (app_browser)
 
-A new Flutter project.
+Trình duyệt cho **Android TV, điện thoại Android và iOS** — một mã nguồn, một APK; app tự nhận biết TV.
 
-## Getting Started
+- Android / Android TV: nhân **Chromium** (Android System WebView). iOS: WebKit (Apple bắt buộc).
+- TV: trang web toàn màn hình, không thanh công cụ. Remote: mũi tên = con trỏ, OK = chọn, Back = lùi,
+  Menu = trang bắt đầu; video toàn màn hình: OK = phát / dừng, trái / phải = tua 10 giây.
+- Điện thoại: trình duyệt nhiều tab + màn **Điều khiển TV** (vùng cảm ứng, bàn phím, mở trang, âm lượng).
+- Trackpad dùng được cả khi cầm dọc và xoay ngang.
+- **Gửi tệp** trực tiếp (WebRTC) giữa các máy cùng tài khoản đang mở app; không nối thẳng được
+  (khác mạng) thì tự chuyển qua backend_tools: mã hóa đầu cuối, máy chủ chỉ giữ tạm từng khúc rồi xóa.
+- Đăng nhập bằng tài khoản backend_tools. TV đăng nhập bằng mã 6 số nhập trên điện thoại.
+- Mã khóa 4 số riêng cho từng máy; mở khóa / đặt mã TV được từ điện thoại.
 
-This project is a starting point for a Flutter application.
+## Cài đặt máy chủ (backend_tools)
 
-A few resources to get you started if this is your first Flutter project:
+1. `.env`: `PUSHER_APP_KEY`, `PUSHER_APP_SECRET`, `PUSHER_APP_CLUSTER`.
+2. dashboard.pusher.com → App Settings → bật **Enable client events** (bắt buộc).
+3. nginx: `client_max_body_size` từ `1m` trở lên (mặc định đã đủ); cron `php artisan schedule:run` để dọn lượt gửi dở dang.
+4. `php artisan migrate`; nếu có cache cấu hình thì `php artisan config:cache`.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Build
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```
+flutter build apk --release --split-per-abi --dart-define=API_URL=https://host/api
+```
+
+Nhiều TV box chỉ chạy bản `armeabi-v7a`. iOS cần build trên máy Mac.
+
+## Cấu trúc
+
+- `lib/browser`: tab, yêu thích, lịch sử. `lib/core`: API, tài khoản, mã khóa, cầu nối native.
+- `lib/remote`: `pusher.dart` (giao thức), `link.dart` (gộp lô + mã hóa AES-GCM), `tv_controller.dart` (phía TV),
+  `remote_client.dart` (phía điện thoại).
+- `lib/share`: gửi tệp P2P (Pusher chỉ chở phần bắt tay), `relay.dart` chuyển qua máy chủ.
+- `MainActivity.kt`: chạm / cuộn / phím thật vào WebView, chọn / lưu / tải tệp, nhận link từ app khác.

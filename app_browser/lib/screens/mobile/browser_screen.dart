@@ -16,6 +16,7 @@ import 'library_screen.dart';
 import 'remote_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
+import 'share_screen.dart';
 import 'tabs_screen.dart';
 
 /// Màn hình chính trên điện thoại: trang web tràn màn hình, thanh công cụ kính nổi ở dưới
@@ -49,10 +50,9 @@ class _Page extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (tab.fullscreen != null) return _Fullscreen(child: tab.fullscreen!);
     final cs = Theme.of(context).colorScheme;
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: cs.surface,
       body: Stack(
         fit: StackFit.expand,
@@ -87,6 +87,14 @@ class _Page extends StatelessWidget {
             ),
         ],
       ),
+    );
+    // Trang web vẫn nằm bên dưới video toàn màn hình: gỡ WebView ra sẽ làm video dừng.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        page,
+        if (tab.fullscreen != null) _Fullscreen(child: tab.fullscreen!),
+      ],
     );
   }
 }
@@ -155,6 +163,7 @@ class _BottomBar extends StatelessWidget {
                   child: SizedBox(
                     height: 50,
                     child: Stack(
+                      alignment: Alignment.center,
                       children: [
                         Row(
                           children: [
@@ -303,6 +312,7 @@ void _showMenu(BuildContext context, WebTab tab) {
       (Icons.home_rounded, 'Trang bắt đầu', tab.goHome),
     ],
     (Icons.settings_remote_rounded, 'Điều khiển TV', () => push(const RemoteScreen())),
+    (Icons.send_rounded, 'Gửi tệp', () => push(const ShareScreen())),
     (Icons.history_rounded, 'Lịch sử', () => push(const LibraryScreen())),
     (Icons.settings_rounded, 'Cài đặt', () => push(const SettingsScreen())),
   ];
@@ -316,8 +326,8 @@ void _showMenu(BuildContext context, WebTab tab) {
       child: Glass(
         borderRadius: BorderRadius.circular(34),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
             if (page)
               Padding(

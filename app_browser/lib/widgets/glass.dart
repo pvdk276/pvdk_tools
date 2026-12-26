@@ -14,7 +14,7 @@ class Glass extends StatelessWidget {
     this.tint,
     this.blur = 22,
     this.padding,
-    this.shadow = true,
+    this.shadow = false,
   });
 
   final Widget child;
