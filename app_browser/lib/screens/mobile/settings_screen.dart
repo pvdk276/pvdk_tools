@@ -1,0 +1,141 @@
+import 'package:flutter/material.dart';
+
+import '../../browser/browsing_data.dart';
+import '../../core/account.dart';
+import '../../core/passcode.dart';
+import '../../widgets/common.dart';
+import '../../widgets/passcode.dart';
+import 'login_screen.dart';
+import 'remote_screen.dart';
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([Account.instance, Passcode.instance]),
+    builder: (context, _) {
+      final account = Account.instance;
+      final passcode = Passcode.instance;
+      const chevron = Icon(Icons.chevron_right_rounded);
+      void push(Widget page) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+      return PageScaffold(
+        title: 'Cài đặt',
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Section(
+              title: 'Tài khoản',
+              footer: 'Dùng chung với các ứng dụng khác trong hệ thống.',
+              children: [
+                if (account.loggedIn) ...[
+                  ListTile(
+                    leading: const Icon(Icons.account_circle_rounded),
+                    title: Text(account.name ?? ''),
+                    subtitle: Text(account.email ?? ''),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.tv_rounded),
+                    title: const Text('TV của tôi'),
+                    trailing: chevron,
+                    onTap: () => push(const DevicesScreen()),
+                  ),
+                  ListTile(
+                    leading: Icon(Icons.logout_rounded, color: Theme.of(context).colorScheme.error),
+                    title: const Text('Đăng xuất'),
+                    onTap: () async {
+                      if (!await confirmDialog(
+                        'Đăng xuất?',
+                        'Trang yêu thích vẫn còn trong tài khoản. Lịch sử và tab trên máy này được giữ lại.',
+                        ok: 'Đăng xuất',
+                      )) {
+                        return;
+                      }
+                      navigatorKey.currentState?.popUntil((r) => r.isFirst);
+                      await signOut();
+                    },
+                  ),
+                ] else
+                  ListTile(
+                    leading: const Icon(Icons.login_rounded),
+                    title: const Text('Đăng nhập'),
+                    subtitle: const Text('Để điều khiển TV và đồng bộ trang yêu thích'),
+                    trailing: chevron,
+                    onTap: () => push(const LoginScreen()),
+                  ),
+              ],
+            ),
+            Section(
+              title: 'Khóa ứng dụng',
+              footer: 'Mã khóa của riêng điện thoại này. Mã của TV đặt trong màn Điều khiển TV.',
+              children: [
+                SwitchListTile(
+                  secondary: Icon(Icons.lock_rounded, color: Theme.of(context).colorScheme.primary),
+                  title: const Text('Khóa bằng mã'),
+                  value: passcode.enabled,
+                  onChanged: (on) async {
+                    if (on) {
+                      if (await setupPasscode(context)) {
+                        toast('Đã bật khóa ứng dụng');
+                      }
+                    } else if (await verifyPasscode(context)) {
+                      await passcode.clear();
+                    }
+                  },
+                ),
+                if (passcode.enabled) ...[
+                  ListTile(
+                    leading: const Icon(Icons.password_rounded),
+                    title: const Text('Đổi mã'),
+                    trailing: chevron,
+                    onTap: () async {
+                      if (await verifyPasscode(context) && context.mounted && await setupPasscode(context)) {
+                        toast('Đã đổi mã khóa');
+                      }
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.timer_rounded),
+                    title: const Text('Tự khóa khi rời app'),
+                    trailing: DropdownButtonHideUnderline(
+                      child: DropdownButton<int>(
+                        value: passcode.lockAfter,
+                        onChanged: (v) => v == null ? null : passcode.setLockAfter(v),
+                        items: [
+                          for (final e in Passcode.lockAfterOptions.entries)
+                            DropdownMenuItem(value: e.key, child: Text(e.value)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            Section(
+              title: 'Quyền riêng tư',
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.cleaning_services_rounded),
+                  title: const Text('Xóa dữ liệu duyệt web'),
+                  subtitle: const Text('Lịch sử, tab, cookie, bộ nhớ đệm'),
+                  onTap: () async {
+                    if (!await confirmDialog(
+                      'Xóa dữ liệu duyệt web?',
+                      'Bạn sẽ bị đăng xuất khỏi các trang web và mọi tab sẽ đóng.',
+                      ok: 'Xóa',
+                      danger: true,
+                    )) {
+                      return;
+                    }
+                    await clearBrowsingData();
+                    toast('Đã xóa dữ liệu duyệt web');
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}

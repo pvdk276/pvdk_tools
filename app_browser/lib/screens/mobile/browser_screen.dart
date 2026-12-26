@@ -1,0 +1,519 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import '../../browser/bookmarks.dart';
+import '../../browser/tabs.dart';
+import '../../browser/web_tab.dart';
+import '../../core/account.dart';
+import '../../core/urls.dart';
+import '../../remote/remote_client.dart';
+import '../../widgets/common.dart';
+import '../../widgets/glass.dart';
+import 'library_screen.dart';
+import 'remote_screen.dart';
+import 'search_screen.dart';
+import 'settings_screen.dart';
+import 'tabs_screen.dart';
+
+/// Màn hình chính trên điện thoại: trang web tràn màn hình, thanh công cụ kính nổi ở dưới
+/// (thu gọn khi cuộn đọc).
+class BrowserScreen extends StatelessWidget {
+  const BrowserScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Tabs.instance,
+    builder: (context, _) {
+      final tab = Tabs.instance.current;
+      return ListenableBuilder(
+        listenable: tab,
+        builder: (context, _) => PopScope(
+          canPop: tab.home,
+          onPopInvokedWithResult: (popped, _) {
+            if (!popped) unawaited(tab.back());
+          },
+          child: _Page(tab),
+        ),
+      );
+    },
+  );
+}
+
+class _Page extends StatelessWidget {
+  const _Page(this.tab);
+
+  final WebTab tab;
+
+  @override
+  Widget build(BuildContext context) {
+    if (tab.fullscreen != null) return _Fullscreen(child: tab.fullscreen!);
+    final cs = Theme.of(context).colorScheme;
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    return Scaffold(
+      backgroundColor: cs.surface,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (tab.home)
+            const _StartPage()
+          else
+            SafeArea(
+              bottom: false,
+              child: tab.error == null
+                  ? WebViewWidget(key: ValueKey(tab.id), controller: tab.controller)
+                  : _ErrorView(tab),
+            ),
+          if (!typing)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: SafeArea(
+                minimum: const EdgeInsets.only(bottom: 10),
+                child: Center(
+                  heightFactor: 1,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      child: tab.reading && !tab.home ? _MiniBar(tab) : _BottomBar(tab),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Video toàn màn hình: ẩn thanh hệ thống khi vào, hiện lại khi thoát.
+class _Fullscreen extends StatefulWidget {
+  const _Fullscreen({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_Fullscreen> createState() => _FullscreenState();
+}
+
+class _FullscreenState extends State<_Fullscreen> {
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
+  @override
+  void dispose() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(color: Colors.black, child: widget.child);
+}
+
+Future<void> _search(BuildContext context, WebTab tab) async {
+  final url = await openSearch(context, initial: tab.home ? '' : tab.url);
+  if (url != null) await tab.load(url);
+}
+
+class _BottomBar extends StatelessWidget {
+  const _BottomBar(this.tab);
+
+  final WebTab tab;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final count = Tabs.instance.tabs.length;
+    return Padding(
+      key: const ValueKey('bar'),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          GlassIconButton(
+            size: 50,
+            icon: Icons.arrow_back_ios_new_rounded,
+            tooltip: 'Quay lại',
+            iconColor: tab.home ? cs.outline.withValues(alpha: .5) : cs.onSurface,
+            onPressed: tab.home ? null : tab.back,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Glass(
+              borderRadius: BorderRadius.circular(25),
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: () => _search(context, tab),
+                  child: SizedBox(
+                    height: 50,
+                    child: Stack(
+                      children: [
+                        Row(
+                          children: [
+                            const SizedBox(width: 14),
+                            Icon(
+                              tab.home
+                                  ? Icons.search_rounded
+                                  : tab.url.startsWith('https')
+                                  ? Icons.lock_rounded
+                                  : Icons.lock_open_rounded,
+                              size: 16,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                tab.home ? 'Tìm hoặc nhập địa chỉ' : hostOf(tab.url),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: tab.home ? cs.onSurfaceVariant : cs.onSurface, fontSize: 16),
+                              ),
+                            ),
+                            if (!tab.home)
+                              IconButton(
+                                tooltip: 'Tải lại',
+                                icon: const Icon(Icons.refresh_rounded, size: 20),
+                                onPressed: tab.reload,
+                              ),
+                          ],
+                        ),
+                        if (tab.loading && !tab.home)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: LinearProgressIndicator(
+                              value: tab.progress == 0 ? null : tab.progress / 100,
+                              minHeight: 2.5,
+                              backgroundColor: Colors.transparent,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Glass(
+            borderRadius: BorderRadius.circular(25),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Tab',
+                    constraints: const BoxConstraints.tightFor(width: 46, height: 50),
+                    icon: Container(
+                      width: 23,
+                      height: 23,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(color: cs.onSurface, width: 1.8),
+                      ),
+                      child: Text(
+                        count > 99 ? '∞' : '$count',
+                        style: TextStyle(fontSize: 11, height: 1, fontWeight: FontWeight.w700, color: cs.onSurface),
+                      ),
+                    ),
+                    onPressed: () =>
+                        Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const TabsScreen())),
+                  ),
+                  IconButton(
+                    tooltip: 'Thêm',
+                    constraints: const BoxConstraints.tightFor(width: 46, height: 50),
+                    icon: Icon(Icons.more_horiz_rounded, color: cs.onSurface),
+                    onPressed: () => _showMenu(context, tab),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Thanh thu gọn khi đang đọc: chỉ còn tên miền, chạm để mở lại.
+class _MiniBar extends StatelessWidget {
+  const _MiniBar(this.tab);
+
+  final WebTab tab;
+
+  @override
+  Widget build(BuildContext context) => Glass(
+    key: const ValueKey('mini'),
+    borderRadius: BorderRadius.circular(18),
+    child: Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: () => _search(context, tab),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+          child: Text(
+            hostOf(tab.url),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+void _showMenu(BuildContext context, WebTab tab) {
+  void push(Widget page) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+
+  final page = !tab.home;
+  final saved = Bookmarks.instance.has(tab.url);
+  final items = <(IconData, String, VoidCallback)>[
+    if (page) ...[
+      (
+        saved ? Icons.star_rounded : Icons.star_border_rounded,
+        saved ? 'Bỏ yêu thích' : 'Yêu thích',
+        () => Bookmarks.instance.toggle(tab.url, tab.title),
+      ),
+      (Icons.cast_rounded, 'Gửi lên TV', () => sendToTv(context, tab.url)),
+      (
+        Icons.copy_rounded,
+        'Chép liên kết',
+        () async {
+          await Clipboard.setData(ClipboardData(text: tab.url));
+          toast('Đã chép liên kết');
+        },
+      ),
+      (Icons.arrow_forward_ios_rounded, 'Tiến tới', tab.forward),
+      (
+        tab.desktop ? Icons.smartphone_rounded : Icons.desktop_windows_rounded,
+        tab.desktop ? 'Bản di động' : 'Bản máy tính',
+        () => tab.setDesktop(!tab.desktop),
+      ),
+      (Icons.home_rounded, 'Trang bắt đầu', tab.goHome),
+    ],
+    (Icons.settings_remote_rounded, 'Điều khiển TV', () => push(const RemoteScreen())),
+    (Icons.history_rounded, 'Lịch sử', () => push(const LibraryScreen())),
+    (Icons.settings_rounded, 'Cài đặt', () => push(const SettingsScreen())),
+  ];
+  showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    showDragHandle: false,
+    isScrollControlled: true,
+    builder: (c) => SafeArea(
+      minimum: const EdgeInsets.all(12),
+      child: Glass(
+        borderRadius: BorderRadius.circular(34),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (page)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                child: Row(
+                  children: [
+                    SiteIcon(tab.url, size: 40),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tab.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(c).textTheme.titleMedium,
+                          ),
+                          Text(hostOf(tab.url), style: TextStyle(color: Theme.of(c).colorScheme.onSurfaceVariant)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            LayoutBuilder(
+              builder: (c, box) => Wrap(
+                children: [
+                  for (final (icon, label, action) in items)
+                    SizedBox(
+                      width: box.maxWidth / 3,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () {
+                          Navigator.pop(c);
+                          action();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                          child: Column(
+                            children: [
+                              Icon(icon, size: 27, color: Theme.of(c).colorScheme.primary),
+                              const SizedBox(height: 8),
+                              Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _ErrorView extends StatelessWidget {
+  const _ErrorView(this.tab);
+
+  final WebTab tab;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.cloud_off_rounded, size: 56, color: Theme.of(context).colorScheme.outline),
+          const SizedBox(height: 16),
+          Text(
+            'Không mở được ${hostOf(tab.url)}',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            tab.error!,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 20),
+          FilledButton(onPressed: tab.reload, child: const Text('Thử lại')),
+        ],
+      ),
+    ),
+  );
+}
+
+class _StartPage extends StatelessWidget {
+  const _StartPage();
+
+  @override
+  Widget build(BuildContext context) => Ambient(
+    child: SafeArea(
+      bottom: false,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([Bookmarks.instance, History.instance, Account.instance, RemoteClient.instance]),
+        builder: (context, _) {
+          final tt = Theme.of(context).textTheme;
+          final cs = Theme.of(context).colorScheme;
+          final name = Account.instance.name ?? '';
+          final remote = RemoteClient.instance;
+          final recent = History.instance.items.take(5).toList();
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 28, 20, 120),
+                children: [
+                  Text(name.isEmpty ? 'Xin chào' : 'Chào $name', style: tt.headlineLarge),
+                  const SizedBox(height: 20),
+                  Glass(
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                        leading: const Icon(Icons.settings_remote_rounded, size: 30),
+                        title: const Text('Điều khiển TV', style: TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(
+                          remote.connected
+                              ? 'Đang kết nối ${remote.device?.name}'
+                              : 'Rê chuột, gõ chữ, mở trang từ điện thoại',
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () =>
+                            Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const RemoteScreen())),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  Text('Yêu thích', style: tt.titleLarge),
+                  const SizedBox(height: 14),
+                  GridView.extent(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: EdgeInsets.zero,
+                    maxCrossAxisExtent: 96,
+                    mainAxisExtent: 100,
+                    crossAxisSpacing: 8,
+                    children: [
+                      for (final b in Bookmarks.instance.shown)
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => Tabs.instance.current.load(b.url),
+                          onLongPress: Bookmarks.instance.items.isEmpty
+                              ? null
+                              : () async {
+                                  if (await confirmDialog('Bỏ yêu thích?', b.label, ok: 'Bỏ', danger: true)) {
+                                    await Bookmarks.instance.toggle(b.url, b.title);
+                                  }
+                                },
+                          child: Column(
+                            children: [
+                              SiteIcon(b.url, size: 60),
+                              const SizedBox(height: 7),
+                              Text(
+                                b.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (recent.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Text('Gần đây', style: tt.titleLarge),
+                    const SizedBox(height: 14),
+                    Card(
+                      child: Column(
+                        children: [
+                          for (final (i, h) in recent.indexed) ...[
+                            if (i > 0) const Divider(indent: 64),
+                            ListTile(
+                              leading: SiteIcon(h.url, size: 32),
+                              title: Text(h.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: Text(hostOf(h.url), style: TextStyle(color: cs.onSurfaceVariant)),
+                              onTap: () => Tabs.instance.current.load(h.url),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}

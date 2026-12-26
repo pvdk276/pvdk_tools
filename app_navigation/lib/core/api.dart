@@ -65,6 +65,8 @@ class NavApi {
     if (res.statusCode >= 200 && res.statusCode < 300) return body;
     if (res.statusCode == 429) throw ApiException('Bạn thao tác hơi nhanh, đợi vài giây rồi thử lại nhé.', status: 429);
     if (res.statusCode == 401) throw ApiException('Phiên đăng nhập đã hết hạn, hãy đăng nhập lại.', status: 401);
+    // 500: lỗi ngoài dự kiến, message có thể chứa câu SQL / chi tiết nội bộ — không hiện cho người dùng.
+    if (res.statusCode == 500) throw ApiException('Máy chủ đang gặp lỗi, thử lại sau ít phút.', status: 500);
     var msg = body is Map && body['message'] is String ? body['message'] as String : 'Lỗi máy chủ (${res.statusCode}).';
     // Lỗi kiểm tra dữ liệu (422): lấy câu đầu tiên trong errors.
     if (body is Map && body['errors'] is Map) {

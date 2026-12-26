@@ -1,0 +1,40 @@
+import 'package:webview_flutter/webview_flutter.dart';
+
+import '../core/account.dart';
+import '../core/native.dart';
+import '../core/passcode.dart';
+import '../remote/remote_client.dart';
+import '../remote/tv_controller.dart';
+import 'bookmarks.dart';
+import 'tabs.dart';
+
+/// Xóa lịch sử, tab, cookie, bộ nhớ đệm của các trang web trên máy này.
+Future<void> clearBrowsingData() async {
+  if (Native.isTv) {
+    await TvController.instance.tab.goHome();
+  } else {
+    Tabs.instance.closeAll();
+  }
+  History.instance.clear();
+  await WebViewCookieManager().clearCookies();
+  final c = WebViewController();
+  await c.clearCache();
+  await c.clearLocalStorage();
+}
+
+/// Đăng xuất máy này (TV thì gỡ luôn khỏi danh sách điều khiển).
+Future<void> signOut() async {
+  if (Native.isTv) {
+    await TvController.instance.unregister();
+  } else {
+    await RemoteClient.instance.disconnect();
+  }
+  await Account.instance.logout();
+}
+
+/// Quên mã khóa: xóa sạch dữ liệu trước rồi mới mở khóa, để không ai vào xem được bằng cách này.
+Future<void> resetApp() async {
+  await clearBrowsingData();
+  await signOut();
+  await Passcode.instance.clear();
+}

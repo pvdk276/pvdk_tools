@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\Browser\BrowserController;
 use App\Http\Controllers\Finance\AccountController;
 use App\Http\Controllers\Finance\AiController;
 use App\Http\Controllers\Finance\AssetController;
@@ -85,6 +86,28 @@ Route::prefix('vietlott')->middleware(['auth:sanctum', 'app:vietlott'])->group(f
     Route::middleware('throttle:10,1,vietlott-ai')->group(function () {
         Route::post('fortune', [VietlottController::class, 'generateFortune']);
         Route::post('schedule', [VietlottController::class, 'generateSchedule']);
+    });
+});
+
+/*
+| Tool: KP Browser (app_browser: Android TV + điện thoại). TV đăng nhập bằng mã 6 số duyệt trên điện thoại;
+| máy chủ giữ danh sách TV + trang yêu thích và ký quyền kênh Pusher dùng để điều khiển TV.
+*/
+Route::prefix('browser')->middleware('app:browser')->group(function () {
+    Route::post('pair', [BrowserController::class, 'pairStart'])->middleware('throttle:10,1,browser-pair');
+    Route::post('pair/poll', [BrowserController::class, 'pairPoll'])->middleware('throttle:60,1,browser-poll');
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::post('pair/approve', [BrowserController::class, 'pairApprove'])->middleware('throttle:10,1,browser-approve');
+        Route::middleware('throttle:120,1,browser')->group(function () {
+            Route::get('devices', [BrowserController::class, 'devices']);
+            Route::put('devices/{uid}', [BrowserController::class, 'saveDevice'])->whereUuid('uid');
+            Route::delete('devices/{uid}', [BrowserController::class, 'destroyDevice'])->whereUuid('uid');
+            Route::get('realtime', [BrowserController::class, 'realtime']);
+            Route::post('realtime/auth', [BrowserController::class, 'realtimeAuth']);
+            Route::get('bookmarks', [BrowserController::class, 'bookmarks']);
+            Route::post('bookmarks', [BrowserController::class, 'saveBookmark']);
+            Route::delete('bookmarks', [BrowserController::class, 'destroyBookmark']);
+        });
     });
 });
 

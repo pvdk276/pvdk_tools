@@ -1,0 +1,409 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import '../../browser/bookmarks.dart';
+import '../../browser/browsing_data.dart';
+import '../../core/account.dart';
+import '../../core/passcode.dart';
+import '../../core/urls.dart';
+import '../../remote/tv_controller.dart';
+import '../../widgets/common.dart';
+import '../../widgets/glass.dart';
+import '../../widgets/passcode.dart';
+import 'tv_pair_screen.dart';
+
+/// Giao diện TV: khi xem web chỉ có trang web và con trỏ, không thanh công cụ.
+class TvShell extends StatefulWidget {
+  const TvShell({super.key});
+
+  @override
+  State<TvShell> createState() => _TvShellState();
+}
+
+class _TvShellState extends State<TvShell> with SingleTickerProviderStateMixin {
+  final _tv = TvController.instance;
+  late final Ticker _ticker = createTicker(_tick);
+  Duration _last = Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _tv.active.addListener(_toggle);
+  }
+
+  @override
+  void dispose() {
+    _tv.active.removeListener(_toggle);
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  void _toggle() {
+    if (_tv.active.value == _ticker.isActive) return;
+    if (_tv.active.value) {
+      _last = Duration.zero;
+      _ticker.start();
+    } else {
+      _ticker.stop();
+    }
+  }
+
+  void _tick(Duration now) {
+    final dt = (now - _last).inMicroseconds / 1e6;
+    _last = now;
+    _tv.tick(dt.clamp(0, .05));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _tv
+      ..screen = MediaQuery.sizeOf(context)
+      ..pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([_tv, Account.instance]),
+      builder: (context, _) {
+        final tab = _tv.tab;
+        // Link mở từ app khác vẫn xem được khi chưa đăng nhập.
+        if (tab.home) {
+          return Account.instance.needsLogin ? const TvPairScreen() : const _TvHome();
+        }
+        return Scaffold(
+          backgroundColor: Colors.black,
+          resizeToAvoidBottomInset: false,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (tab.fullscreen != null)
+                tab.fullscreen!
+              else if (tab.error == null)
+                ExcludeFocus(child: WebViewWidget(controller: tab.controller))
+              else
+                _TvError(tab.url),
+              if (tab.loading && tab.fullscreen == null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: LinearProgressIndicator(
+                    value: tab.progress == 0 ? null : tab.progress / 100,
+                    minHeight: 3,
+                    backgroundColor: Colors.transparent,
+                  ),
+                ),
+              // IgnorePointer: lệnh chạm đi xuyên qua con trỏ vào trang web.
+              const Positioned.fill(child: IgnorePointer(child: _Cursor())),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Cursor extends StatelessWidget {
+  const _Cursor();
+
+  @override
+  Widget build(BuildContext context) {
+    final tv = TvController.instance;
+    return RepaintBoundary(
+      child: ListenableBuilder(
+        listenable: Listenable.merge([tv.cursor, tv.cursorVisible]),
+        builder: (context, _) => AnimatedOpacity(
+          opacity: tv.cursorVisible.value ? 1 : 0,
+          duration: const Duration(milliseconds: 250),
+          child: CustomPaint(painter: _CursorPainter(tv.cursor.value)),
+        ),
+      ),
+    );
+  }
+}
+
+class _CursorPainter extends CustomPainter {
+  _CursorPainter(this.at);
+
+  final Offset at;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Offset(at.dx * size.width, at.dy * size.height);
+    final arrow = Path()
+      ..moveTo(p.dx, p.dy)
+      ..relativeLineTo(0, 23)
+      ..relativeLineTo(6, -5.5)
+      ..relativeLineTo(10, -1)
+      ..close();
+    canvas
+      ..drawShadow(arrow, Colors.black, 4, true)
+      ..drawPath(arrow, Paint()..color = Colors.white)
+      ..drawPath(
+        arrow,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..strokeJoin = StrokeJoin.round
+          ..color = const Color(0xFF1C1C1E),
+      );
+  }
+
+  @override
+  bool shouldRepaint(_CursorPainter old) => old.at != at;
+}
+
+class _TvError extends StatelessWidget {
+  const _TvError(this.url);
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) => Ambient(
+    child: Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.cloud_off_rounded, size: 64),
+          const SizedBox(height: 16),
+          Text('Không mở được ${hostOf(url)}', style: Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height: 8),
+          const Text('Bấm Back để quay lại, hoặc tải lại từ điện thoại.'),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Trang bắt đầu trên TV: giờ, trang yêu thích, và hai nút nhỏ (khóa, tài khoản).
+class _TvHome extends StatelessWidget {
+  const _TvHome();
+
+  @override
+  Widget build(BuildContext context) {
+    final tv = TvController.instance;
+    final cs = Theme.of(context).colorScheme;
+    final loggedIn = Account.instance.loggedIn;
+    final hint = !loggedIn
+        ? 'Đăng nhập để điều khiển bằng điện thoại'
+        : tv.phoneConnected
+        ? 'Điện thoại đang điều khiển'
+        : tv.linkError ?? 'Mở KP Browser trên điện thoại → Điều khiển TV';
+    return Ambient(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(56, 40, 56, 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const _Clock(),
+                  const Spacer(),
+                  _TvButton(
+                    icon: Icons.lock_rounded,
+                    label: Passcode.instance.enabled ? 'Khóa' : 'Đặt mã khóa',
+                    onTap: () => Passcode.instance.enabled ? Passcode.instance.lock() : setupPasscode(context),
+                  ),
+                  const SizedBox(width: 12),
+                  _TvButton(
+                    icon: loggedIn ? Icons.logout_rounded : Icons.login_rounded,
+                    label: loggedIn ? 'Đăng xuất' : 'Đăng nhập',
+                    onTap: () async {
+                      if (!loggedIn) return Account.instance.unskip();
+                      if (await confirmDialog(
+                        'Đăng xuất khỏi TV?',
+                        'Tài khoản ${Account.instance.email ?? ''}. Lịch sử và cookie của các trang web trên TV cũng bị xóa.',
+                        ok: 'Đăng xuất',
+                      )) {
+                        await clearBrowsingData();
+                        await signOut();
+                      }
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 28),
+              Expanded(
+                child: ListenableBuilder(
+                  listenable: Bookmarks.instance,
+                  builder: (context, _) => GridView.extent(
+                    clipBehavior: Clip.none,
+                    maxCrossAxisExtent: 170,
+                    mainAxisExtent: 142,
+                    mainAxisSpacing: 16,
+                    crossAxisSpacing: 16,
+                    children: [
+                      for (final (i, b) in Bookmarks.instance.shown.indexed)
+                        _TvTile(b, key: ValueKey(b.url), autofocus: i == 0),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Icon(
+                    tv.phoneConnected ? Icons.phonelink_rounded : Icons.phone_android_rounded,
+                    size: 18,
+                    color: tv.phoneConnected ? const Color(0xFF30D158) : cs.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      hint,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TvTile extends StatefulWidget {
+  const _TvTile(this.link, {super.key, this.autofocus = false});
+
+  final PageLink link;
+  final bool autofocus;
+
+  @override
+  State<_TvTile> createState() => _TvTileState();
+}
+
+class _TvTileState extends State<_TvTile> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) => AnimatedScale(
+    scale: _focused ? 1.08 : 1,
+    duration: const Duration(milliseconds: 160),
+    curve: Curves.easeOut,
+    // Không dùng BackdropFilter cho từng ô: GPU của nhiều TV box yếu.
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(26),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(alpha: _focused ? .34 : .14),
+            Colors.white.withValues(alpha: _focused ? .2 : .06),
+          ],
+        ),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: _focused ? .9 : .16),
+          width: _focused ? 2 : 1,
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          autofocus: widget.autofocus,
+          borderRadius: BorderRadius.circular(26),
+          focusColor: Colors.transparent,
+          onFocusChange: (f) {
+            setState(() => _focused = f);
+            if (f) {
+              unawaited(Scrollable.ensureVisible(context, alignment: .5, duration: const Duration(milliseconds: 200)));
+            }
+          },
+          onTap: () => TvController.instance.tab.load(widget.link.url),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SiteIcon(widget.link.url, size: 60),
+                const SizedBox(height: 12),
+                Text(
+                  widget.link.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _TvButton extends StatelessWidget {
+  const _TvButton({required this.icon, required this.label, required this.onTap});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Glass(
+    borderRadius: BorderRadius.circular(24),
+    shadow: false,
+    child: Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        focusColor: Colors.white.withValues(alpha: .3),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          child: Row(children: [Icon(icon, size: 18), const SizedBox(width: 8), Text(label)]),
+        ),
+      ),
+    ),
+  );
+}
+
+class _Clock extends StatefulWidget {
+  const _Clock();
+
+  @override
+  State<_Clock> createState() => _ClockState();
+}
+
+class _ClockState extends State<_Clock> {
+  late final Timer _timer = Timer.periodic(const Duration(seconds: 5), (_) => setState(() {}));
+
+  @override
+  void initState() {
+    super.initState();
+    _timer;
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    const days = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật'];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${two(now.hour)}:${two(now.minute)}',
+          style: const TextStyle(fontSize: 54, height: 1, fontWeight: FontWeight.w700, letterSpacing: -2),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          '${days[now.weekday - 1]}, ${now.day} tháng ${now.month}',
+          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+}

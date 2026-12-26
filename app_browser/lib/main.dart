@@ -1,0 +1,75 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'browser/bookmarks.dart';
+import 'browser/tabs.dart';
+import 'core/account.dart';
+import 'core/config.dart';
+import 'core/native.dart';
+import 'core/passcode.dart';
+import 'core/store.dart';
+import 'core/theme.dart';
+import 'remote/remote_client.dart';
+import 'remote/tv_controller.dart';
+import 'screens/mobile/browser_screen.dart';
+import 'screens/mobile/login_screen.dart';
+import 'screens/tv/tv_shell.dart';
+import 'widgets/common.dart';
+import 'widgets/passcode.dart';
+
+/// Một app cho cả Android TV, điện thoại Android và iOS: tự nhận biết TV để đổi giao diện.
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await initStore();
+  await Native.init();
+  Account.instance.load();
+  Passcode.instance.load();
+  Bookmarks.instance.load();
+  History.instance.load();
+  Native.onDownload = (name) => toast(name == null ? 'Không tải được tệp này' : 'Đang tải $name');
+  if (Native.isTv) {
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
+    TvController.instance.start();
+  } else {
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    Tabs.instance.load();
+    RemoteClient.instance.start();
+    unawaited(Bookmarks.instance.sync());
+    Native.onOpenUrl = (url) {
+      navigatorKey.currentState?.popUntil((r) => r.isFirst);
+      Tabs.instance.open(url);
+    };
+    if (Native.initialUrl != null) Tabs.instance.open(Native.initialUrl);
+  }
+  runApp(const BrowserApp());
+}
+
+class BrowserApp extends StatelessWidget {
+  const BrowserApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: AppConfig.appName,
+    debugShowCheckedModeBanner: false,
+    navigatorKey: navigatorKey,
+    scaffoldMessengerKey: messengerKey,
+    theme: buildTheme(Brightness.light),
+    darkTheme: buildTheme(Brightness.dark),
+    // TV đặt trong phòng tối, xem từ xa: luôn dùng nền tối.
+    themeMode: Native.isTv ? ThemeMode.dark : ThemeMode.system,
+    builder: (context, child) => AppLock(child: child!),
+    home: Native.isTv ? const TvShell() : const _MobileRoot(),
+  );
+}
+
+class _MobileRoot extends StatelessWidget {
+  const _MobileRoot();
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Account.instance,
+    builder: (context, _) => Account.instance.needsLogin ? const LoginScreen(first: true) : const BrowserScreen(),
+  );
+}

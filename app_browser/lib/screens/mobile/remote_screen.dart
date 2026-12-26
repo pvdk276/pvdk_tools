@@ -1,0 +1,673 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../browser/bookmarks.dart';
+import '../../core/account.dart';
+import '../../core/urls.dart';
+import '../../remote/remote_client.dart';
+import '../../widgets/common.dart';
+import '../../widgets/glass.dart';
+import '../../widgets/passcode.dart';
+import 'login_screen.dart';
+import 'search_screen.dart';
+
+/// Mở [url] trên TV: nối TV gần nhất nếu cần rồi chuyển sang màn điều khiển.
+Future<void> sendToTv(BuildContext context, String url) =>
+    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => RemoteScreen(open: url)));
+
+/// Điện thoại làm remote: vùng cảm ứng, bàn phím, địa chỉ web, âm lượng, phát / dừng.
+class RemoteScreen extends StatefulWidget {
+  const RemoteScreen({super.key, this.open});
+
+  /// Trang cần mở ngay khi kết nối xong.
+  final String? open;
+
+  @override
+  State<RemoteScreen> createState() => _RemoteScreenState();
+}
+
+class _RemoteScreenState extends State<RemoteScreen> {
+  final _tv = RemoteClient.instance;
+  final _text = TextEditingController();
+  final _focus = FocusNode();
+  late String? _open = widget.open;
+  bool _typing = false;
+  bool _password = false;
+  bool _hadInput = false;
+  bool _twoFingers = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _tv.addListener(_changed);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _connect());
+  }
+
+  @override
+  void dispose() {
+    _tv.removeListener(_changed);
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _connect() async {
+    if (!Account.instance.loggedIn) {
+      final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
+      if (!mounted) return;
+      if (ok != true) return Navigator.pop(context);
+    }
+    try {
+      if (!await _tv.ensure() && mounted) await _pickDevice();
+    } catch (e) {
+      toast('$e');
+    }
+    _changed();
+  }
+
+  Future<void> _pickDevice() => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const DevicesScreen()));
+
+  void _changed() {
+    if (!mounted) return;
+    if (_open != null && _tv.connected && !_tv.locked) {
+      _tv.open(_open!);
+      _open = null;
+    }
+    // Chọn ô nhập trên TV → bật bàn phím điện thoại với nội dung sẵn có; rời ô → cất bàn phím.
+    final input = _tv.input;
+    if ((input != null) != _hadInput) {
+      _hadInput = input != null;
+      _hadInput ? _startTyping(input) : _stopTyping();
+    }
+    setState(() {});
+  }
+
+  void _startTyping([Map<String, dynamic>? input]) {
+    _text.text = input?['value'] as String? ?? '';
+    setState(() {
+      _password = input?['type'] == 'password';
+      _typing = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  void _stopTyping() {
+    _focus.unfocus();
+    setState(() => _typing = false);
+  }
+
+  void _send(String type, [Map<String, Object?> args = const {}]) {
+    HapticFeedback.selectionClick();
+    _tv.send(type, args);
+  }
+
+  Future<void> _search() async {
+    final url = await openSearch(context, initial: _tv.url, forTv: true);
+    if (url != null) _tv.open(url);
+  }
+
+  @override
+  Widget build(BuildContext context) => Ambient(
+    child: Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        title: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: Account.instance.loggedIn ? _pickDevice : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _tv.connected ? const Color(0xFF30D158) : Theme.of(context).colorScheme.outline,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(child: Text(_tv.device?.name ?? 'Chọn TV', overflow: TextOverflow.ellipsis)),
+                const Icon(Icons.expand_more_rounded, size: 20),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          if (_tv.connected && !_tv.locked)
+            IconButton(tooltip: 'Tùy chọn TV', icon: const Icon(Icons.tune_rounded), onPressed: _options),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: !_tv.connected
+                  ? _Waiting(onRetry: _connect, onPick: _pickDevice)
+                  : _tv.locked
+                  ? Center(
+                      child: SingleChildScrollView(
+                        child: PasscodePad(
+                          title: 'TV đang khóa',
+                          subtitle: 'Nhập mã khóa của TV',
+                          onSubmit: (code) => _tv.ask('unlock', {'code': code}),
+                        ),
+                      ),
+                    )
+                  : _controls(context),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _controls(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final home = _tv.url.isEmpty;
+    Widget button(IconData icon, String tip, VoidCallback onTap) =>
+        GlassIconButton(size: 54, icon: icon, tooltip: tip, iconColor: cs.onSurface, onPressed: onTap);
+    return Column(
+      children: [
+        Glass(
+          borderRadius: BorderRadius.circular(24),
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListTile(
+              dense: true,
+              leading: home ? const Icon(Icons.search_rounded) : SiteIcon(_tv.url, size: 32),
+              title: Text(
+                home ? 'Tìm hoặc mở trang trên TV' : (_tv.title.isEmpty ? hostOf(_tv.url) : _tv.title),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              subtitle: home ? null : Text(hostOf(_tv.url), maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: home
+                  ? null
+                  : IconButton(
+                      tooltip: 'Tải lại',
+                      icon: _tv.state?['loading'] == true
+                          ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.refresh_rounded),
+                      onPressed: () => _send('reload'),
+                    ),
+              onTap: _search,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(child: home ? _favorites(context) : _trackpad(context)),
+        const SizedBox(height: 12),
+        if (_typing)
+          Row(
+            children: [
+              Expanded(
+                child: Glass(
+                  borderRadius: BorderRadius.circular(26),
+                  child: TextField(
+                    controller: _text,
+                    focusNode: _focus,
+                    obscureText: _password,
+                    autocorrect: !_password,
+                    enableSuggestions: !_password,
+                    maxLength: 1000,
+                    textInputAction: TextInputAction.go,
+                    // Giữ bàn phím mở sau khi gửi (tìm kiếm tiếp, chat…).
+                    onEditingComplete: () {},
+                    onChanged: (v) => _tv.send('text', {'v': v}),
+                    onSubmitted: (_) => _send('enter'),
+                    decoration: const InputDecoration(
+                      filled: false,
+                      counterText: '',
+                      hintText: 'Gõ vào ô đang chọn trên TV',
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Đóng bàn phím',
+                icon: const Icon(Icons.keyboard_hide_rounded),
+                onPressed: _stopTyping,
+              ),
+            ],
+          )
+        else ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              button(Icons.arrow_back_ios_new_rounded, 'Quay lại', () => _send('back')),
+              button(Icons.home_rounded, 'Trang bắt đầu', () => _send('home')),
+              GlassIconButton(
+                size: 64,
+                icon: Icons.play_arrow_rounded,
+                tooltip: 'Phát / dừng',
+                tint: cs.primary,
+                onPressed: () => _send('media'),
+              ),
+              button(Icons.keyboard_rounded, 'Bàn phím', () => _startTyping(_tv.input)),
+              button(Icons.arrow_forward_ios_rounded, 'Tiến tới', () => _send('forward')),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Glass(
+            borderRadius: BorderRadius.circular(26),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  for (final (icon, tip, type, args) in const [
+                    (Icons.replay_10_rounded, 'Lùi 10 giây', 'media', {'seek': -10}),
+                    (Icons.volume_down_rounded, 'Giảm âm lượng', 'volume', {'d': -1}),
+                    (Icons.volume_off_rounded, 'Tắt / bật tiếng', 'volume', {'d': 0}),
+                    (Icons.volume_up_rounded, 'Tăng âm lượng', 'volume', {'d': 1}),
+                    (Icons.forward_10_rounded, 'Tới 10 giây', 'media', {'seek': 10}),
+                  ])
+                    IconButton(
+                      tooltip: tip,
+                      constraints: const BoxConstraints.tightFor(width: 52, height: 52),
+                      icon: Icon(icon, color: cs.onSurface),
+                      onPressed: () => _send(type, args),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _trackpad(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Semantics(
+      label: 'Vùng cảm ứng điều khiển con trỏ trên TV',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _send('tap'),
+        onScaleStart: (d) => _twoFingers = d.pointerCount > 1,
+        onScaleUpdate: (d) {
+          final p = d.focalPointDelta;
+          if (d.pointerCount > 1) _twoFingers = true;
+          if (_twoFingers) {
+            // Nhấc một ngón giữa chừng: không để con trỏ nhảy theo ngón còn lại.
+            if (d.pointerCount > 1) {
+              _tv.send('scroll', {'x': p.dx * 1.6, 'y': p.dy * 1.6});
+            }
+            return;
+          }
+          // Vuốt nhanh đi xa hơn, vuốt chậm để nhắm chính xác.
+          final gain = 1.3 + (p.distance / 9).clamp(0, 1.9);
+          _tv.send('move', {'x': p.dx * gain, 'y': p.dy * gain});
+        },
+        child: Glass(
+          borderRadius: BorderRadius.circular(34),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.touch_app_rounded, size: 34, color: cs.outline.withValues(alpha: .6)),
+                const SizedBox(height: 8),
+                Text(
+                  'Một ngón: con trỏ  ·  Chạm: chọn\nHai ngón: cuộn trang',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// TV đang ở trang bắt đầu: chọn thẳng trang yêu thích thay cho rê con trỏ.
+  Widget _favorites(BuildContext context) => Glass(
+    borderRadius: BorderRadius.circular(34),
+    child: GridView.extent(
+      padding: const EdgeInsets.all(18),
+      maxCrossAxisExtent: 96,
+      mainAxisExtent: 100,
+      crossAxisSpacing: 8,
+      children: [
+        for (final b in Bookmarks.instance.shown)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              HapticFeedback.selectionClick();
+              _tv.open(b.url);
+            },
+            child: Column(
+              children: [
+                SiteIcon(b.url),
+                const SizedBox(height: 7),
+                Text(b.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+
+  void _options() {
+    final url = _tv.url;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        minimum: const EdgeInsets.all(16),
+        child: ListenableBuilder(
+          listenable: _tv,
+          builder: (c, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Section(
+                children: [
+                  if (url.isNotEmpty) ...[
+                    ListTile(
+                      leading: const Icon(Icons.text_fields_rounded),
+                      title: const Text('Cỡ trang'),
+                      subtitle: Text('${(((_tv.state?['zoom'] as num?) ?? 1) * 100).round()}%'),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Nhỏ hơn',
+                            icon: const Icon(Icons.remove_rounded),
+                            onPressed: () => _send('zoom', {'d': -.1}),
+                          ),
+                          IconButton(
+                            tooltip: 'Lớn hơn',
+                            icon: const Icon(Icons.add_rounded),
+                            onPressed: () => _send('zoom', {'d': .1}),
+                          ),
+                        ],
+                      ),
+                    ),
+                    ListTile(
+                      leading: Icon(Bookmarks.instance.has(url) ? Icons.star_rounded : Icons.star_border_rounded),
+                      title: Text(Bookmarks.instance.has(url) ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích'),
+                      onTap: () async {
+                        Navigator.pop(c);
+                        await Bookmarks.instance.toggle(url, _tv.title);
+                        await Bookmarks.instance.sync();
+                        _tv.send('bookmarks');
+                      },
+                    ),
+                  ],
+                  if (_tv.hasPasscode)
+                    ListTile(
+                      leading: const Icon(Icons.lock_rounded),
+                      title: const Text('Khóa TV ngay'),
+                      onTap: () {
+                        Navigator.pop(c);
+                        _send('lock');
+                      },
+                    ),
+                  ListTile(
+                    leading: const Icon(Icons.password_rounded),
+                    title: Text(_tv.hasPasscode ? 'Đổi mã khóa TV' : 'Đặt mã khóa TV'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      _setTvPasscode();
+                    },
+                  ),
+                  if (_tv.hasPasscode)
+                    ListTile(
+                      leading: const Icon(Icons.lock_open_rounded),
+                      title: const Text('Tắt mã khóa TV'),
+                      onTap: () {
+                        Navigator.pop(c);
+                        _clearTvPasscode();
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _setTvPasscode() async {
+    String? old;
+    if (_tv.hasPasscode) {
+      final ok = await openPad(
+        context,
+        'Mã khóa TV',
+        (c) => PasscodePad(
+          title: 'Nhập mã hiện tại của TV',
+          onSubmit: (code) async {
+            old = code;
+            Navigator.pop(c, true);
+            return null;
+          },
+        ),
+      );
+      if (!ok || !mounted) return;
+    }
+    final ok = await openPad(
+      context,
+      'Mã khóa TV',
+      (c) => NewPasscodePad(
+        onDone: (code) async {
+          final error = await _tv.ask('passcode', {'old': old, 'new': code});
+          if (error == null && c.mounted) Navigator.pop(c, true);
+          return error;
+        },
+      ),
+    );
+    if (ok) toast('Đã đặt mã khóa cho TV');
+  }
+
+  Future<void> _clearTvPasscode() async {
+    final ok = await openPad(
+      context,
+      'Mã khóa TV',
+      (c) => PasscodePad(
+        title: 'Nhập mã hiện tại của TV',
+        onSubmit: (code) async {
+          final error = await _tv.ask('passcode', {'old': code, 'new': null});
+          if (error == null && c.mounted) Navigator.pop(c, true);
+          return error;
+        },
+      ),
+    );
+    if (ok) toast('Đã tắt mã khóa TV');
+  }
+}
+
+class _Waiting extends StatelessWidget {
+  const _Waiting({required this.onRetry, required this.onPick});
+
+  final VoidCallback onRetry;
+  final VoidCallback onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final tv = RemoteClient.instance;
+    final cs = Theme.of(context).colorScheme;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.tv_rounded, size: 64, color: cs.outline),
+          const SizedBox(height: 16),
+          Text(
+            tv.device == null ? 'Chưa chọn TV' : 'Đang chờ ${tv.device!.name}',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            tv.error ?? 'Mở KP Browser trên TV và kiểm tra cả hai máy đều có mạng.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: tv.error != null ? cs.error : cs.onSurfaceVariant),
+          ),
+          const SizedBox(height: 24),
+          FilledButton(
+            onPressed: tv.device == null ? onRetry : () => tv.connect(tv.device!),
+            child: const Text('Kết nối lại'),
+          ),
+          TextButton(onPressed: onPick, child: const Text('Chọn hoặc thêm TV')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Danh sách TV cùng tài khoản + thêm TV bằng mã 6 số.
+class DevicesScreen extends StatefulWidget {
+  const DevicesScreen({super.key});
+
+  @override
+  State<DevicesScreen> createState() => _DevicesScreenState();
+}
+
+class _DevicesScreenState extends State<DevicesScreen> {
+  final _tv = RemoteClient.instance;
+  final _code = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      await _tv.refresh();
+    } catch (e) {
+      toast('$e');
+    }
+  }
+
+  Future<void> _add() async {
+    if (_busy || _code.text.length != 6) return;
+    setState(() => _busy = true);
+    try {
+      final before = {for (final d in _tv.devices) d.uid: d.secret};
+      final name = await _tv.approve(_code.text);
+      _code.clear();
+      toast('Đã thêm $name');
+      // TV nhận mã sau vài giây rồi mới tự đăng ký; đăng nhập lại TV cũ thì khóa sẽ đổi.
+      for (var i = 0; i < 8 && mounted; i++) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        await _tv.refresh();
+        final fresh = _tv.devices.where((d) => before[d.uid] != d.secret).firstOrNull;
+        if (fresh == null) continue;
+        _tv.connect(fresh);
+        if (mounted) Navigator.pop(context);
+        return;
+      }
+    } catch (e) {
+      toast('$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _seen(DateTime? at) {
+    if (at == null) return '';
+    final d = DateTime.now().difference(at);
+    if (d.inMinutes < 7) return 'Đang mở';
+    if (d.inHours < 1) return 'Mở ${d.inMinutes} phút trước';
+    return d.inDays < 1 ? 'Mở ${d.inHours} giờ trước' : 'Mở ${d.inDays} ngày trước';
+  }
+
+  @override
+  Widget build(BuildContext context) => PageScaffold(
+    title: 'TV của tôi',
+    body: ListenableBuilder(
+      listenable: _tv,
+      builder: (context, _) => RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Glass(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Thêm TV', style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 4),
+                  const Text('Mở KP Browser trên TV rồi nhập mã 6 số đang hiện.'),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _code,
+                    keyboardType: TextInputType.number,
+                    textAlign: TextAlign.center,
+                    maxLength: 6,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    style: const TextStyle(fontSize: 26, letterSpacing: 10, fontWeight: FontWeight.w700),
+                    decoration: const InputDecoration(hintText: '000000', counterText: ''),
+                    onChanged: (_) => setState(() {}),
+                    onSubmitted: (_) => _add(),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    onPressed: _busy || _code.text.length != 6 ? null : _add,
+                    child: Text(_busy ? 'Đang kết nối TV…' : 'Thêm TV'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 28),
+            if (_tv.devices.isNotEmpty)
+              Section(
+                title: 'Đã đăng nhập',
+                children: [
+                  for (final d in _tv.devices)
+                    ListTile(
+                      leading: const Icon(Icons.tv_rounded),
+                      title: Text(d.name),
+                      subtitle: Text(_seen(d.lastSeen)),
+                      trailing: IconButton(
+                        tooltip: 'Gỡ TV',
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        onPressed: () async {
+                          if (!await confirmDialog(
+                            'Gỡ ${d.name}?',
+                            'TV sẽ đăng xuất và không điều khiển được từ tài khoản này nữa.',
+                            ok: 'Gỡ',
+                            danger: true,
+                          )) {
+                            return;
+                          }
+                          try {
+                            await _tv.remove(d);
+                          } catch (e) {
+                            toast('$e');
+                          }
+                        },
+                      ),
+                      onTap: () {
+                        _tv.connect(d);
+                        Navigator.pop(context);
+                      },
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}

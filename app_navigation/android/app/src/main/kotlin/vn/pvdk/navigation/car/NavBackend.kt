@@ -227,6 +227,8 @@ object NavBackend {
             conn.setRequestProperty("Accept", "application/json")
             val code = conn.responseCode
             val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            // 500: message có thể chứa câu SQL / chi tiết nội bộ — không hiện lên màn hình xe.
+            if (code == 500) throw IllegalStateException("Máy chủ đang gặp lỗi, thử lại sau.")
             if (code !in 200..299) {
                 val msg = runCatching { JSONObject(body).optString("message") }.getOrNull()
                 throw IllegalStateException(if (msg.isNullOrBlank()) "Lỗi máy chủ ($code)" else msg)

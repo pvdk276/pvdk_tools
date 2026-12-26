@@ -1,0 +1,157 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/api.dart';
+import '../core/store.dart';
+import '../core/urls.dart';
+
+class PageLink {
+  const PageLink(this.url, this.title, {this.pending = false, this.at = 0});
+
+  factory PageLink.fromJson(Map<String, dynamic> j) => PageLink(
+    j['url'] as String,
+    j['title'] as String? ?? '',
+    pending: j['pending'] == true,
+    at: j['at'] as int? ?? 0,
+  );
+
+  final String url;
+  final String title;
+
+  /// Chưa gửi được lên tài khoản.
+  final bool pending;
+
+  /// Thời điểm xem (mili giây), chỉ dùng cho lịch sử.
+  final int at;
+
+  String get label => title.isEmpty ? hostOf(url) : title;
+
+  Map<String, Object?> toJson() => {'url': url, 'title': title, if (pending) 'pending': true, if (at > 0) 'at': at};
+}
+
+List<PageLink> _read(String key) => [
+  for (final e in jsonDecode(prefs.getString(key) ?? '[]') as List) PageLink.fromJson(e as Map<String, dynamic>),
+];
+
+/// Trang yêu thích: lưu trên máy, đăng nhập thì đồng bộ theo tài khoản (điện thoại và TV thấy như nhau).
+class Bookmarks extends ChangeNotifier {
+  Bookmarks._();
+
+  static final instance = Bookmarks._();
+
+  /// Gợi ý khi chưa có trang yêu thích nào.
+  static const suggestions = [
+    PageLink('https://www.google.com', 'Google'),
+    PageLink('https://www.youtube.com', 'YouTube'),
+    PageLink('https://vnexpress.net', 'VnExpress'),
+    PageLink('https://tuoitre.vn', 'Tuổi Trẻ'),
+    PageLink('https://vi.wikipedia.org', 'Wikipedia'),
+    PageLink('https://www.facebook.com', 'Facebook'),
+  ];
+
+  List<PageLink> items = [];
+  Set<String> _deleted = {};
+  Future<void>? _syncing;
+
+  List<PageLink> get shown => items.isEmpty ? suggestions : items;
+
+  void load() {
+    items = _read('bookmarks');
+    _deleted = (prefs.getStringList('bookmarks_deleted') ?? const []).toSet();
+  }
+
+  bool has(String url) => items.any((b) => b.url == url);
+
+  Future<void> toggle(String url, String title) async {
+    if (has(url)) {
+      items = items.where((b) => b.url != url).toList();
+      _deleted.add(url);
+    } else {
+      items = [...items, PageLink(url, clip(title.trim().isEmpty ? hostOf(url) : title.trim(), 200), pending: true)];
+      _deleted.remove(url);
+    }
+    await _save();
+    unawaited(sync());
+  }
+
+  Future<void> sync() => _syncing ??= _sync().whenComplete(() => _syncing = null);
+
+  Future<void> _sync() async {
+    if (Api.instance.token == null) return;
+    try {
+      for (final url in _deleted.toList()) {
+        await Api.instance.delete('browser/bookmarks', {'url': url});
+        _deleted.remove(url);
+      }
+      for (final b in items.where((b) => b.pending).toList()) {
+        try {
+          await Api.instance.post('browser/bookmarks', {'url': b.url, 'title': b.title});
+        } on ApiException catch (e) {
+          // 422: máy chủ không nhận trang này (URL quá dài…), chỉ giữ trên máy; không chặn các trang khác.
+          if (e.status != 422) rethrow;
+          continue;
+        }
+        items = [for (final x in items) x.url == b.url ? PageLink(x.url, x.title) : x];
+      }
+      final res = await Api.instance.get('browser/bookmarks');
+      final remote = [for (final e in res['bookmarks'] as List) PageLink.fromJson(e as Map<String, dynamic>)]
+          .where((b) => isWeb(b.url) && !_deleted.contains(b.url))
+          .toList();
+      final urls = {for (final b in remote) b.url};
+      items = [...remote, ...items.where((b) => b.pending && !urls.contains(b.url))];
+      await _save();
+    } on ApiException {
+      // Mất mạng: giữ bản trên máy, lần sau gửi tiếp.
+    }
+  }
+
+  Future<void> clear() async {
+    items = [];
+    _deleted = {};
+    await _save();
+  }
+
+  Future<void> _save() async {
+    notifyListeners();
+    await prefs.setString('bookmarks', jsonEncode(items));
+    await prefs.setStringList('bookmarks_deleted', _deleted.toList());
+  }
+}
+
+/// Lịch sử duyệt web, chỉ lưu trên máy.
+class History extends ChangeNotifier {
+  History._();
+
+  static final instance = History._();
+
+  static const _max = 500;
+  List<PageLink> items = [];
+
+  void load() => items = _read('history');
+
+  void add(String url, String title) {
+    if (!isWeb(url)) return;
+    items = [
+      PageLink(url, clip(title, 200), at: DateTime.now().millisecondsSinceEpoch),
+      ...items.where((h) => h.url != url).take(_max - 1),
+    ];
+    _save();
+  }
+
+  void remove(String url) {
+    items = items.where((h) => h.url != url).toList();
+    _save();
+  }
+
+  void clear() {
+    items = [];
+    _save();
+  }
+
+  void _save() {
+    notifyListeners();
+    unawaited(prefs.setString('history', jsonEncode(items)));
+  }
+}

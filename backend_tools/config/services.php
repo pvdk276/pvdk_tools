@@ -72,4 +72,15 @@ return [
         ],
     ],
 
+    // Pusher (hoặc máy chủ tương thích như Laravel Reverb): app_browser điều khiển TV bằng điện thoại.
+    // Phải bật "Enable client events" trong App Settings của Pusher.
+    'pusher' => [
+        'key' => env('PUSHER_APP_KEY'),
+        'secret' => env('PUSHER_APP_SECRET'),
+        'cluster' => env('PUSHER_APP_CLUSTER', 'ap1'),
+        'host' => env('PUSHER_HOST'),
+        'port' => env('PUSHER_PORT', 443),
+        'scheme' => env('PUSHER_SCHEME', 'https'),
+    ],
+
 ];

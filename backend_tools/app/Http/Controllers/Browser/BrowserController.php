@@ -1,0 +1,180 @@
+<?php
+
+namespace App\Http\Controllers\Browser;
+
+use App\Http\Controllers\Controller;
+use App\Models\Browser\BrowserBookmark;
+use App\Models\Browser\BrowserDevice;
+use App\Models\User;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
+
+/**
+ * API cho app_browser: đăng nhập TV bằng mã (duyệt trên điện thoại), danh sách TV và trang yêu thích.
+ * Lệnh điều khiển TV là client event trên kênh presence của Pusher; máy chủ chỉ ký quyền vào kênh.
+ */
+class BrowserController extends Controller
+{
+    private const PAIR_MINUTES = 10;
+
+    /** TV: xin mã 6 số để hiện lên màn hình. `device_code` chỉ TV giữ, dùng để hỏi kết quả. */
+    public function pairStart(Request $request)
+    {
+        $data = $request->validate(['device_name' => 'required|string|max:100']);
+        $deviceCode = Str::random(48);
+        $expires = now()->addMinutes(self::PAIR_MINUTES);
+        $pair = ['device' => hash('sha256', $deviceCode), 'name' => $data['device_name'], 'expires' => $expires->timestamp];
+
+        // add() chỉ ghi khi mã chưa có ai dùng.
+        for ($i = 0; $i < 20; $i++) {
+            $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+            if (Cache::add("browser:pair:$code", $pair, $expires)) {
+                Cache::put('browser:poll:'.$pair['device'], ['user_id' => null], $expires);
+
+                return ['code' => $code, 'device_code' => $deviceCode, 'expires_in' => self::PAIR_MINUTES * 60];
+            }
+        }
+        abort(503, 'Chưa tạo được mã, thử lại sau.');
+    }
+
+    /** Điện thoại (đã đăng nhập): nhập mã trên TV để TV đăng nhập cùng tài khoản. */
+    public function pairApprove(Request $request)
+    {
+        $data = $request->validate(['code' => 'required|digits:6']);
+        $pair = Cache::pull("browser:pair:{$data['code']}");
+        abort_unless($pair && $pair['expires'] > now()->timestamp, 404, 'Mã không đúng hoặc đã hết hạn.');
+        Cache::put('browser:poll:'.$pair['device'], ['user_id' => $request->user()->id], now()->addMinutes(2));
+
+        return ['device_name' => $pair['name']];
+    }
+
+    /** TV: hỏi mã đã được duyệt chưa; duyệt rồi thì nhận token (một lần duy nhất). */
+    public function pairPoll(Request $request)
+    {
+        $data = $request->validate([
+            'device_code' => 'required|string|size:48',
+            'device_name' => 'nullable|string|max:80',
+        ]);
+        $key = 'browser:poll:'.hash('sha256', $data['device_code']);
+        $state = Cache::get($key);
+        abort_unless($state, 410, 'Mã đã hết hạn.');
+        if (! $state['user_id']) {
+            return ['status' => 'pending'];
+        }
+        Cache::forget($key);
+        $user = User::findOrFail($state['user_id']);
+
+        return [
+            'status' => 'approved',
+            'user' => $user,
+            'token' => $user->createToken('app_browser TV: '.($data['device_name'] ?? 'TV'))->plainTextToken,
+        ];
+    }
+
+    public function devices(Request $request)
+    {
+        return [
+            'devices' => BrowserDevice::where('user_id', $request->user()->id)->orderByDesc('last_seen_at')
+                ->get()->map->toApi()->values(),
+        ];
+    }
+
+    /** TV: đăng ký / báo còn hoạt động (khi mở app và định kỳ). */
+    public function saveDevice(Request $request, string $uid)
+    {
+        $data = $request->validate([
+            'name' => 'required|string|max:100',
+            'secret' => 'required|string|size:44',
+        ]);
+        $d = BrowserDevice::firstOrNew(['uid' => $uid, 'user_id' => $request->user()->id]);
+        $d->fill($data);
+        $d->user_id = $request->user()->id;
+        $d->token_id = $request->user()->currentAccessToken()?->id;
+        $d->last_seen_at = now();
+        $d->save();
+
+        return response()->noContent();
+    }
+
+    /** Gỡ TV khỏi tài khoản: TV bị đăng xuất ở lần báo hoạt động kế tiếp. */
+    public function destroyDevice(Request $request, string $uid)
+    {
+        $d = BrowserDevice::where('user_id', $request->user()->id)->where('uid', $uid)->firstOrFail();
+        if ($d->token_id) {
+            $request->user()->tokens()->whereKey($d->token_id)->delete();
+        }
+        $d->delete();
+
+        return response()->noContent();
+    }
+
+    /** Thông tin kết nối Pusher (khóa công khai, không gồm secret). */
+    public function realtime()
+    {
+        $c = config('services.pusher');
+        abort_if(blank($c['key']) || blank($c['secret']), 503, 'Máy chủ chưa cấu hình Pusher.');
+
+        return ['key' => $c['key'], 'host' => $c['host'] ?: "ws-{$c['cluster']}.pusher.com", 'port' => (int) $c['port'], 'tls' => $c['scheme'] === 'https'];
+    }
+
+    /** Ký quyền vào kênh `presence-browser.{uid}`: chỉ chủ tài khoản của TV đó. */
+    public function realtimeAuth(Request $request)
+    {
+        $data = $request->validate([
+            'socket_id' => ['required', 'string', 'regex:/^\\d+\\.\\d+$/'],
+            'uid' => 'required|uuid',
+            'client_id' => 'required|string|alpha_dash|max:64',
+        ]);
+        abort_unless(
+            BrowserDevice::where('user_id', $request->user()->id)->where('uid', $data['uid'])->exists(),
+            403, 'TV không thuộc tài khoản này.',
+        );
+        $c = config('services.pusher');
+        abort_if(blank($c['key']) || blank($c['secret']), 503, 'Máy chủ chưa cấu hình Pusher.');
+        $channel = "presence-browser.{$data['uid']}";
+        $member = json_encode(['user_id' => $data['client_id']]);
+
+        return [
+            'channel' => $channel,
+            'auth' => $c['key'].':'.hash_hmac('sha256', "{$data['socket_id']}:$channel:$member", $c['secret']),
+            'channel_data' => $member,
+        ];
+    }
+
+    public function bookmarks(Request $request)
+    {
+        return [
+            'bookmarks' => BrowserBookmark::where('user_id', $request->user()->id)->orderBy('id')
+                ->get()->map->toApi()->values(),
+        ];
+    }
+
+    public function saveBookmark(Request $request)
+    {
+        $data = $request->validate([
+            'url' => 'required|string|max:2048|url:http,https',
+            'title' => 'required|string|max:255',
+        ]);
+        $hash = BrowserBookmark::hashOf($data['url']);
+        $userId = $request->user()->id;
+        $b = BrowserBookmark::firstOrNew(['user_id' => $userId, 'url_hash' => $hash]);
+        if (! $b->exists) {
+            abort_if(BrowserBookmark::where('user_id', $userId)->count() >= 500, 422, 'Tối đa 500 trang yêu thích.');
+        }
+        $b->fill($data);
+        $b->user_id = $userId;
+        $b->save();
+
+        return ['bookmark' => $b->toApi()];
+    }
+
+    public function destroyBookmark(Request $request)
+    {
+        $data = $request->validate(['url' => 'required|string|max:2048']);
+        BrowserBookmark::where('user_id', $request->user()->id)
+            ->where('url_hash', BrowserBookmark::hashOf($data['url']))->delete();
+
+        return response()->noContent();
+    }
+}
