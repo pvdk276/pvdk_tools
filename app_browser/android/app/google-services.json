@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "739847379637",
+    "project_id": "pvdktool",
+    "storage_bucket": "pvdktool.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:739847379637:android:6478c7f7d835f61b4b3cfc",
+        "android_client_info": {
+          "package_name": "vn.pvdk.browser"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBoR9b09YpsKCFB3sRPj9m70Tpvr498XJI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
