@@ -140,7 +140,7 @@ class ChatScreen extends StatelessWidget {
       thread,
       onOpenUrl: (url) {
         Navigator.popUntil(context, (r) => r.isFirst);
-        Tabs.instance.open(url);
+        Tabs.instance.open(url: url);
       },
     ),
   );

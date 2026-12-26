@@ -25,12 +25,19 @@ import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.WebView
 import androidx.core.content.FileProvider
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.webviewflutter.WebViewFlutterAndroidExternalApi
 import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.concurrent.thread
 
 /**
@@ -86,7 +93,25 @@ class MainActivity : FlutterActivity() {
 
         return when (call.method) {
             "info" -> mapOf("tv" to isTv(), "name" to deviceName(), "url" to initialUrl.also { initialUrl = null })
-            "attach" -> web()?.let { attachDownloads(it) }
+            "attach" -> web()?.let { attachDownloads(it, call.argument<String>("privateFolder")) }
+            "privateSupported" -> privateSupported()
+            "usePrivate" -> {
+                val web = web()
+                if (web == null || !privateSupported()) false
+                else {
+                    WebViewCompat.setProfile(web, call.argument<String>("profile")!!)
+                    true
+                }
+            }
+            "endPrivate" -> clearProfile(call.arguments as String)
+            "sweepPrivate" -> sweepPrivate()
+            "secure" -> {
+                val flag = WindowManager.LayoutParams.FLAG_SECURE
+                if (call.arguments as Boolean) window.addFlags(flag) else window.clearFlags(flag)
+                null
+            }
+            "openPrivateFile" ->
+                openFile(FileProvider.getUriForFile(this, "$packageName.files", File(call.arguments as String)).toString())
             "captureKeys" -> {
                 captureKeys = call.arguments as Boolean
                 // Trả focus cho giao diện Flutter để remote chọn được nút.
@@ -322,10 +347,14 @@ class MainActivity : FlutterActivity() {
 
     // ---- Tải tệp ----
 
-    private fun attachDownloads(web: WebView) {
+    private fun attachDownloads(web: WebView, privateFolder: String?) {
         web.setDownloadListener { url, userAgent, disposition, mime, _ ->
             if (!URLUtil.isNetworkUrl(url)) {
                 channel.invokeMethod("download", null)
+                return@setDownloadListener
+            }
+            if (privateFolder != null) {
+                downloadPrivate(web, url, userAgent, disposition, mime, File(privateFolder))
                 return@setDownloadListener
             }
             try {
@@ -350,7 +379,107 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // ---- Chế độ riêng tư ----
+
+    private fun privateSupported() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+    /** WebView không cho xóa hẳn kho đang nạp: xóa sạch nội dung ngay, kho rỗng được bỏ ở lần mở app sau. */
+    private fun clearProfile(name: String) {
+        val profile = ProfileStore.getInstance().getProfile(name) ?: return
+        profile.cookieManager.removeAllCookies(null)
+        profile.cookieManager.flush()
+        profile.geolocationPermissions.clearAll()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+            WebStorageCompat.deleteBrowsingData(profile.webStorage) {}
+        } else {
+            profile.webStorage.deleteAllData()
+        }
+    }
+
+    private fun sweepPrivate(): Boolean {
+        if (!privateSupported()) return true
+        val store = ProfileStore.getInstance()
+        var clean = true
+        for (name in store.allProfileNames.filter { it.startsWith("private-") }) {
+            try {
+                store.deleteProfile(name)
+            } catch (e: IllegalStateException) {
+                // Tiến trình cũ còn sống (dịch vụ nền) nên kho vẫn đang nạp.
+                clearProfile(name)
+                clean = false
+            }
+        }
+        return clean
+    }
+
+    /** Tự tải vào thư mục riêng của app: DownloadManager chỉ ghi được ra bộ nhớ chung và để lại dấu vết trong hệ thống. */
+    private fun downloadPrivate(
+        web: WebView, url: String, userAgent: String, disposition: String?, mime: String?, dir: File,
+    ) {
+        val name = URLUtil.guessFileName(url, disposition, mime).replace(Regex("[/\\\\\\x00-\\x1f]"), "_")
+        val cookies = WebViewCompat.getProfile(web).cookieManager
+        val referer = web.url
+        fun report(state: String) =
+            runOnUiThread { channel.invokeMethod("privateDownload", mapOf("name" to name, "state" to state)) }
+        report("start")
+        thread {
+            var part: File? = null
+            try {
+                dir.mkdirs()
+                part = File.createTempFile("tai", ".part", dir)
+                fetch(url, userAgent, referer, cookies, part)
+                synchronized(PRIVATE_LOCK) {
+                    var target = File(dir, name)
+                    val ext = name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+                    var i = 1
+                    while (target.exists()) target = File(dir, "${name.removeSuffix(ext)} (${i++})$ext")
+                    if (!part.renameTo(target)) throw IOException("rename")
+                }
+                report("done")
+            } catch (e: Exception) {
+                part?.delete()
+                report("failed")
+            }
+        }
+    }
+
+    private fun fetch(first: String, userAgent: String, referer: String?, cookies: CookieManager, target: File) {
+        var url = first
+        repeat(10) {
+            if (!URLUtil.isNetworkUrl(url)) throw IOException("url")
+            val c = URL(url).openConnection() as HttpURLConnection
+            try {
+                // Tự đi theo chuyển hướng để gửi đúng cookie của từng trang.
+                c.instanceFollowRedirects = false
+                c.connectTimeout = 20_000
+                c.readTimeout = 60_000
+                c.setRequestProperty("User-Agent", userAgent)
+                c.setRequestProperty("Accept-Encoding", "identity")
+                // Không gửi địa chỉ trang https sang http.
+                if (referer != null && !(URLUtil.isHttpsUrl(referer) && URLUtil.isHttpUrl(url))) {
+                    val r = Uri.parse(referer)
+                    c.setRequestProperty("Referer", if (r.host == Uri.parse(url).host) referer.substringBefore('#') else "${r.scheme}://${r.authority}/")
+                }
+                cookies.getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
+                val code = c.responseCode
+                if (code in 300..399) {
+                    url = URL(URL(url), c.getHeaderField("Location") ?: throw IOException("location")).toString()
+                    return@repeat
+                }
+                if (code !in 200..299) throw IOException("HTTP $code")
+                val size = c.contentLengthLong
+                val copied = c.inputStream.use { input -> target.outputStream().use { input.copyTo(it, 256 * 1024) } }
+                if (size >= 0 && copied != size) throw IOException("thiếu dữ liệu")
+                return
+            } finally {
+                c.disconnect()
+            }
+        }
+        throw IOException("chuyển hướng quá nhiều")
+    }
+
     private companion object {
+        val PRIVATE_LOCK = Any()
         const val PICK_FILES = 4107
     }
 }

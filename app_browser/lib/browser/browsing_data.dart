@@ -7,6 +7,7 @@ import '../core/passcode.dart';
 import '../remote/remote_client.dart';
 import '../remote/tv_controller.dart';
 import 'bookmarks.dart';
+import 'private_mode.dart';
 import 'tabs.dart';
 
 /// Xóa lịch sử, tab, cookie, bộ nhớ đệm của các trang web trên máy này.
@@ -36,6 +37,7 @@ Future<void> signOut() async {
 /// Quên mã khóa: xóa sạch dữ liệu trước rồi mới mở khóa, để không ai vào xem được bằng cách này.
 Future<void> resetApp() async {
   await clearBrowsingData();
+  await PrivateFiles.instance.clear();
   await signOut();
   await HomeBackground.instance.forget();
   await Passcode.instance.clear();

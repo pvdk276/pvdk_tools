@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'browser/bookmarks.dart';
+import 'browser/private_mode.dart';
 import 'browser/tabs.dart';
 import 'chat/chat_banner.dart';
 import 'chat/chat_service.dart';
@@ -36,6 +37,7 @@ Future<void> main() async {
   Account.instance.load();
   Passcode.instance.load();
   Bookmarks.instance.load();
+  Bookmarks.private.load();
   History.instance.load();
   Native.onDownload = (name) => toast(name == null ? 'Không tải được tệp này' : 'Đang tải $name');
   await HomeBackground.instance.load();
@@ -53,8 +55,11 @@ Future<void> main() async {
   } else {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     Tabs.instance.load();
+    Native.onPrivateDownload = PrivateFiles.instance.onDownload;
+    unawaited(PrivateFiles.instance.cleanPartial());
     RemoteClient.instance.start();
     unawaited(Bookmarks.instance.sync());
+    unawaited(Bookmarks.private.sync());
     unawaited(Settings.instance.sync());
     ShareService.instance.onIncoming = () {
       if (!ShareScreen.visible) {
@@ -63,9 +68,9 @@ Future<void> main() async {
     };
     Native.onOpenUrl = (url) {
       navigatorKey.currentState?.popUntil((r) => r.isFirst);
-      Tabs.instance.open(url);
+      Tabs.instance.open(url: url);
     };
-    if (Native.initialUrl != null) Tabs.instance.open(Native.initialUrl);
+    if (Native.initialUrl != null) Tabs.instance.open(url: Native.initialUrl);
   }
   runApp(const BrowserApp());
   // TV đang mở app thì đã có thông báo nổi; hệ thống Android TV không hiện thông báo của Firebase.

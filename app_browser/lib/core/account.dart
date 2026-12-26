@@ -61,6 +61,7 @@ class Account extends ChangeNotifier {
     // TV đồng bộ khi đăng ký xong với máy chủ (TvController).
     if (Native.isTv) return;
     unawaited(Bookmarks.instance.sync());
+    unawaited(Bookmarks.private.sync());
     unawaited(Settings.instance.sync());
   }
 
@@ -85,6 +86,7 @@ class Account extends ChangeNotifier {
     }
     await expire();
     await Bookmarks.instance.clear();
+    await Bookmarks.private.clear();
   }
 
   /// Token bị thu hồi: về trạng thái chưa đăng nhập.

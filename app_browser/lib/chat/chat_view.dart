@@ -20,7 +20,15 @@ import 'chat_media.dart';
 import 'chat_models.dart';
 import 'chat_service.dart';
 
-final _url = RegExp(r'https?://[^\s<>"]+', caseSensitive: false);
+/// Liên kết đầy đủ, hoặc gõ tắt: www.… / tên miền có đuôi phổ biến (bỏ qua địa chỉ email, tên tệp).
+final _url = RegExp(
+  r'https?://[^\s<>"]+'
+  r'|(?<![\w@.\-/])(?:www\.(?:[a-z0-9-]+\.)+[a-z]{2,}|(?:[a-z0-9-]+\.)+(?:com|net|org|edu|gov|info|vn|io|app|dev|me|tv|co|ai|be|gl|ly|shop|store|online|site|xyz))'
+  r'(?!\.?[\w@-])(?::\d+)?(?:[/?#][^\s<>"]*)?',
+  caseSensitive: false,
+);
+
+String _address(String text) => text.toLowerCase().startsWith(RegExp('https?://')) ? text : 'https://$text';
 
 /// Khung tin nhắn của một cuộc trò chuyện + ô soạn tin.
 class ChatView extends StatefulWidget {
@@ -207,7 +215,7 @@ class _BubbleState extends State<_Bubble> {
     var at = 0;
     for (final x in _url.allMatches(m.body)) {
       final url = _trim(x.group(0)!);
-      final tap = TapGestureRecognizer()..onTap = () => widget.onOpenUrl(url);
+      final tap = TapGestureRecognizer()..onTap = () => widget.onOpenUrl(_address(url));
       _links.add(tap);
       spans
         ..add(TextSpan(text: m.body.substring(at, x.start)))
@@ -231,7 +239,7 @@ class _BubbleState extends State<_Bubble> {
       unawaited(openChatFile(context, m));
     } else {
       final url = _url.firstMatch(m.body)?.group(0);
-      if (url != null) widget.onOpenUrl(_trim(url));
+      if (url != null) widget.onOpenUrl(_address(_trim(url)));
     }
   }
 

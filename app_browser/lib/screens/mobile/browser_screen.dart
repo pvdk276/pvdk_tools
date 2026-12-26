@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../browser/bookmarks.dart';
+import '../../browser/private_mode.dart';
 import '../../browser/tabs.dart';
 import '../../browser/web_tab.dart';
 import '../../chat/chat_service.dart';
@@ -21,14 +24,15 @@ import 'chat_screen.dart';
 import 'crop_screen.dart';
 import 'family_screen.dart';
 import 'library_screen.dart';
+import 'private_screen.dart';
 import 'remote_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'share_screen.dart';
 import 'tabs_screen.dart';
 
-/// Màn hình chính trên điện thoại: trang web tràn màn hình, thanh công cụ kính nổi ở dưới
-/// (thu gọn khi cuộn đọc).
+/// Màn hình chính trên điện thoại: thanh công cụ kính ở dưới (thu gọn khi cuộn đọc), trang web nằm trọn phía trên
+/// thanh để nút hay menu ở đáy trang không bị che.
 class BrowserScreen extends StatelessWidget {
   const BrowserScreen({super.key});
 
@@ -40,16 +44,29 @@ class BrowserScreen extends StatelessWidget {
       return ListenableBuilder(
         listenable: tab,
         builder: (context, _) => PopScope(
-          canPop: tab.home,
+          canPop: tab.home && !tab.private,
           onPopInvokedWithResult: (popped, _) {
-            if (!popped) unawaited(tab.back());
+            if (popped) return;
+            if (tab.private && (tab.home || PrivateMode.instance.locked)) {
+              Tabs.instance.leavePrivate();
+            } else {
+              unawaited(tab.back());
+            }
           },
-          child: _Page(tab),
+          child: tab.private
+              ? PrivateGate(onLeave: Tabs.instance.leavePrivate, builder: (_) => _Page(tab))
+              : _Page(tab),
         ),
       );
     },
   );
 }
+
+const _barHeight = 50.0;
+const _miniHeight = 28.0;
+
+/// Khoảng cách tối thiểu từ thanh công cụ tới mép dưới màn hình.
+const _barBottom = 10.0;
 
 class _Page extends StatelessWidget {
   const _Page(this.tab);
@@ -60,19 +77,26 @@ class _Page extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final mini = tab.reading && !tab.home;
+    final covered = typing
+        ? 0.0
+        : max(MediaQuery.paddingOf(context).bottom, _barBottom) + (mini ? _miniHeight + 4 : _barHeight + 8);
     final page = Scaffold(
       backgroundColor: cs.surface,
       body: Stack(
         fit: StackFit.expand,
         children: [
           if (tab.home)
-            const _StartPage()
+            tab.private ? PrivateHome(tab) : const _StartPage()
           else
             SafeArea(
               bottom: false,
-              child: tab.error == null
-                  ? WebViewWidget(key: ValueKey(tab.id), controller: tab.controller)
-                  : _ErrorView(tab),
+              child: Padding(
+                padding: EdgeInsets.only(bottom: covered),
+                child: tab.error == null
+                    ? WebViewWidget(key: ValueKey(tab.id), controller: tab.controller)
+                    : _ErrorView(tab),
+              ),
             ),
           if (!typing)
             Positioned(
@@ -80,14 +104,16 @@ class _Page extends StatelessWidget {
               right: 0,
               bottom: 0,
               child: SafeArea(
-                minimum: const EdgeInsets.only(bottom: 10),
+                minimum: const EdgeInsets.only(bottom: _barBottom),
                 child: Center(
                   heightFactor: 1,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 560),
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 220),
-                      child: tab.reading && !tab.home ? _MiniBar(tab) : _BottomBar(tab),
+                      layoutBuilder: (current, previous) =>
+                          Stack(alignment: Alignment.bottomCenter, children: [...previous, ?current]),
+                      child: mini ? _MiniBar(tab) : _BottomBar(tab),
                     ),
                   ),
                 ),
@@ -135,7 +161,7 @@ class _FullscreenState extends State<_Fullscreen> {
 }
 
 Future<void> _search(BuildContext context, WebTab tab) async {
-  final url = await openSearch(context, initial: tab.home ? '' : tab.url);
+  final url = await openSearch(context, initial: tab.home ? '' : tab.url, private: tab.private);
   if (url != null) await tab.load(url);
 }
 
@@ -177,7 +203,9 @@ class _BottomBar extends StatelessWidget {
                           children: [
                             const SizedBox(width: 14),
                             Icon(
-                              tab.home
+                              tab.private
+                                  ? Icons.visibility_off_rounded
+                                  : tab.home
                                   ? Icons.search_rounded
                                   : tab.url.startsWith('https')
                                   ? Icons.lock_rounded
@@ -271,18 +299,24 @@ class _MiniBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Glass(
     key: const ValueKey('mini'),
-    borderRadius: BorderRadius.circular(18),
+    borderRadius: BorderRadius.circular(_miniHeight / 2),
     child: Material(
       type: MaterialType.transparency,
       child: InkWell(
         onTap: () => _search(context, tab),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-          child: Text(
-            hostOf(tab.url),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        child: SizedBox(
+          height: _miniHeight,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                hostOf(tab.url),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
           ),
         ),
       ),
@@ -291,16 +325,27 @@ class _MiniBar extends StatelessWidget {
 }
 
 void _showMenu(BuildContext context, WebTab tab) {
-  void push(Widget page) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => page));
+  void push(Widget page) => Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      settings: page is BookmarksScreen && page.private ? const RouteSettings(name: PrivateMode.route) : null,
+      builder: (_) => page,
+    ),
+  );
 
   final page = !tab.home;
-  final saved = Bookmarks.instance.has(tab.url);
+  final bookmarks = tab.private ? Bookmarks.private : Bookmarks.instance;
+  final saved = bookmarks.has(tab.url);
   final items = <(IconData, String, VoidCallback)>[
     if (page) ...[
       (
         saved ? Icons.star_rounded : Icons.star_border_rounded,
-        saved ? 'Bỏ yêu thích' : 'Yêu thích',
-        () => Bookmarks.instance.toggle(tab.url, tab.title),
+        saved ? 'Bỏ yêu thích' : 'Thêm yêu thích',
+        () async {
+          await bookmarks.toggle(tab.url, tab.title);
+          final list = tab.private ? 'Yêu thích riêng tư' : 'Yêu thích';
+          toast(saved ? 'Đã bỏ khỏi $list' : 'Đã thêm vào $list');
+        },
       ),
       (Icons.cast_rounded, 'Gửi lên TV', () => sendToTv(context, tab.url)),
       (
@@ -319,9 +364,18 @@ void _showMenu(BuildContext context, WebTab tab) {
       ),
       (Icons.home_rounded, 'Trang bắt đầu', tab.goHome),
     ],
+    (Icons.bookmarks_rounded, 'Yêu thích', () => push(BookmarksScreen(private: tab.private))),
+    (Icons.history_rounded, 'Lịch sử', () => push(const LibraryScreen())),
     (Icons.settings_remote_rounded, 'Điều khiển TV', () => push(const RemoteScreen())),
     (Icons.send_rounded, 'Gửi tệp', () => push(const ShareScreen())),
-    (Icons.history_rounded, 'Lịch sử', () => push(const LibraryScreen())),
+    if (tab.private) ...[
+      (Icons.tab_rounded, 'Về tab thường', Tabs.instance.leavePrivate),
+      (Icons.delete_sweep_rounded, 'Đóng riêng tư', Tabs.instance.closePrivate),
+    ],
+    if (Platform.isAndroid) ...[
+      (Icons.visibility_off_rounded, 'Tab riêng tư', openPrivateTab),
+      (Icons.folder_special_rounded, 'Tệp riêng tư', () => push(const PrivateFilesScreen())),
+    ],
     (Icons.settings_rounded, 'Cài đặt', () => push(const SettingsScreen())),
   ];
   showModalBottomSheet<void>(
@@ -329,6 +383,7 @@ void _showMenu(BuildContext context, WebTab tab) {
     backgroundColor: Colors.transparent,
     showDragHandle: false,
     isScrollControlled: true,
+    routeSettings: tab.private ? const RouteSettings(name: PrivateMode.route) : null,
     builder: (c) => SafeArea(
       minimum: const EdgeInsets.all(12),
       child: Glass(

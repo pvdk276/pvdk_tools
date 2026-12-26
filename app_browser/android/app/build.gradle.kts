@@ -55,4 +55,6 @@ flutter {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
+    // Kho dữ liệu riêng cho tab riêng tư; cùng bản với webview_flutter_android.
+    implementation("androidx.webkit:webkit:1.15.0")
 }

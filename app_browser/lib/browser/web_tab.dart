@@ -12,14 +12,22 @@ import '../core/native.dart';
 import '../core/urls.dart';
 import '../widgets/common.dart';
 import 'bookmarks.dart';
+import 'private_mode.dart';
 
 /// Một tab trình duyệt. Android / Android TV chạy Chromium (Android System WebView);
 /// iOS chạy WebKit vì Apple không cho app dùng nhân Chromium.
 class WebTab extends ChangeNotifier {
-  WebTab({String? url, this.title = '', this.desktop = false}) : _pendingUrl = url, url = url ?? '', home = url == null;
+  WebTab({String? url, this.title = '', this.desktop = false, this.profile})
+    : _pendingUrl = url,
+      url = url ?? '',
+      home = url == null;
 
   static int _nextId = 0;
   final int id = _nextId++;
+
+  /// Kho dữ liệu riêng của tab riêng tư; null = tab thường.
+  final String? profile;
+  bool get private => profile != null;
 
   String url;
   String title;
@@ -48,6 +56,7 @@ class WebTab extends ChangeNotifier {
   WebViewController? _controller;
   Timer? _refresh;
   double _lastY = 0;
+  DateTime _barChanged = DateTime(2000);
   bool _disposed = false;
 
   String get label => home ? 'Trang bắt đầu' : (title.isEmpty ? hostOf(url) : title);
@@ -74,6 +83,13 @@ class WebTab extends ChangeNotifier {
   }
 
   Future<void> _setup(WebViewController c) async {
+    // Phải tách kho dữ liệu trước mọi thao tác khác; không tách được thì không tải gì, tránh dùng cookie của tab thường.
+    if (private && !await Native.usePrivate((c.platform as AndroidWebViewController).webViewIdentifier, profile!)) {
+      loading = false;
+      error = 'WebView trên máy này không hỗ trợ chế độ riêng tư';
+      _notify();
+      return;
+    }
     await c.setJavaScriptMode(JavaScriptMode.unrestricted);
     await c.setNavigationDelegate(
       NavigationDelegate(
@@ -116,9 +132,12 @@ class WebTab extends ChangeNotifier {
       final d = p.y - _lastY;
       if (d.abs() < 12) return;
       _lastY = p.y;
+      // Đổi cỡ thanh làm đổi chiều cao trang, ở cuối trang vị trí cuộn bị kéo lại: không coi là người dùng cuộn.
+      if (DateTime.now().difference(_barChanged) < const Duration(milliseconds: 400)) return;
       final r = d > 0 && p.y > 80;
       if (r == reading) return;
       reading = r;
+      _barChanged = DateTime.now();
       _notify();
     });
     if (onInput != null) {
@@ -140,7 +159,7 @@ class WebTab extends ChangeNotifier {
           _notify();
         },
       );
-      await Native.attach(p.webViewIdentifier);
+      await Native.attach(p.webViewIdentifier, privateFolder: private ? (await PrivateFiles.folder()).path : null);
     } else if (p is WebKitWebViewController) {
       await p.setAllowsBackForwardNavigationGestures(true);
     }
@@ -233,7 +252,7 @@ class WebTab extends ChangeNotifier {
     canBack = await c.canGoBack();
     canForward = await c.canGoForward();
     if (_disposed || home) return;
-    if (!loading && error == null) History.instance.add(url, title);
+    if (!private && !loading && error == null) History.instance.add(url, title);
     _notify();
   }
 

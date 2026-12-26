@@ -19,6 +19,9 @@ Trình duyệt cho **Android TV, điện thoại Android và iOS** — một mã
   hoặc vị trí trực tiếp 15 / 60 phút (máy chủ chỉ giữ vị trí mới nhất; bản đồ OpenStreetMap). Lưu ở backend_tools, tự
   xóa sau 6 tháng. TV và màn hình lớn hiện chat ở cột trái trang bắt đầu; TV chỉ hiện tin cả nhà. Đang xem web thì tin
   mới hiện thành thông báo nổi (Pusher chỉ chở mã tin, không chở nội dung).
+- **Chế độ riêng tư** (điện thoại Android): hỏi mã khóa mỗi lần vào, cookie tách khỏi tab thường, không lưu lịch sử,
+  chặn chụp màn hình. Tệp tải về nằm trong bộ nhớ riêng của app (mục Tệp riêng tư). Yêu thích riêng tư đồng bộ qua
+  `browser/private-bookmarks`, TV không tải. iOS chưa có vì plugin WebView không cho tách kho dữ liệu.
 - Lịch sử truy cập: điện thoại lưu trên máy, TV lưu ở backend_tools.
 - Mã khóa 4 số riêng cho từng máy; mở khóa / đặt mã TV được từ điện thoại.
 

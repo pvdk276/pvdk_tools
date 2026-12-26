@@ -3,10 +3,11 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/native.dart';
 import '../core/store.dart';
 import 'web_tab.dart';
 
-/// Các tab trên điện thoại; nhớ lại sau khi đóng app.
+/// Các tab trên điện thoại; tab thường được nhớ lại sau khi đóng app, tab riêng tư thì không.
 class Tabs extends ChangeNotifier {
   Tabs._();
 
@@ -15,6 +16,9 @@ class Tabs extends ChangeNotifier {
   List<WebTab> tabs = [];
   int _index = 0;
   Timer? _save;
+
+  /// Kho cookie / dữ liệu riêng cho lượt riêng tư đang mở; đóng hết tab riêng tư là bỏ.
+  String? _profile;
 
   WebTab get current => tabs[_index];
 
@@ -25,6 +29,12 @@ class Tabs extends ChangeNotifier {
     }
     if (tabs.isEmpty) _add(WebTab());
     _index = (prefs.getInt('tab_index') ?? 0).clamp(0, tabs.length - 1);
+    // App bị tắt khi còn tab riêng tư: dọn dữ liệu còn sót.
+    if (prefs.getBool('private_used') == true) unawaited(_sweep());
+  }
+
+  static Future<void> _sweep() async {
+    if (await Native.sweepPrivate()) await prefs.remove('private_used');
   }
 
   void _add(WebTab t) {
@@ -32,13 +42,17 @@ class Tabs extends ChangeNotifier {
     t.addListener(_scheduleSave);
   }
 
-  void open([String? url]) {
-    // Đang ở trang bắt đầu trống thì dùng luôn tab đó.
-    if (url != null && tabs.isNotEmpty && current.home) {
+  void open({String? url, bool private = false}) {
+    // Đang ở trang bắt đầu trống cùng loại thì dùng luôn tab đó.
+    if (url != null && tabs.isNotEmpty && current.home && current.private == private) {
       unawaited(current.load(url));
       return;
     }
-    _add(WebTab(url: url));
+    if (private && _profile == null) {
+      _profile = 'private-${DateTime.now().microsecondsSinceEpoch}';
+      unawaited(prefs.setBool('private_used', true));
+    }
+    _add(WebTab(url: url, profile: private ? _profile : null));
     _index = tabs.length - 1;
     _changed();
   }
@@ -48,15 +62,48 @@ class Tabs extends ChangeNotifier {
     _changed();
   }
 
+  /// Về tab thường gần nhất, giữ nguyên các tab riêng tư.
+  void leavePrivate() {
+    final i = tabs.lastIndexWhere((t) => !t.private);
+    if (i < 0) return open();
+    _index = i;
+    _changed();
+  }
+
   void close(WebTab t) {
     final i = tabs.indexOf(t);
     if (i < 0) return;
+    var next = current;
     tabs.removeAt(i);
-    if (tabs.isEmpty) _add(WebTab());
-    if (i < _index || _index >= tabs.length) _index--;
-    if (_index < 0) _index = 0;
+    if (next == t) {
+      // Ưu tiên tab liền kề cùng loại; không tự nhảy từ tab thường vào tab riêng tư.
+      final same = tabs.where((x) => x.private == t.private).toList();
+      final pool = same.isNotEmpty ? same : tabs.where((x) => !x.private).toList();
+      if (pool.isEmpty) {
+        _add(WebTab());
+        next = tabs.last;
+      } else {
+        next = pool.lastWhere((x) => tabs.indexOf(x) < i, orElse: () => pool.first);
+      }
+    }
+    _index = tabs.indexOf(next);
     _changed();
     t.dispose();
+    _endPrivate();
+  }
+
+  void closePrivate() {
+    final old = tabs.where((t) => t.private).toList();
+    if (old.isEmpty) return;
+    if (current.private) leavePrivate();
+    final next = current;
+    tabs.removeWhere((t) => t.private);
+    _index = tabs.indexOf(next);
+    _changed();
+    for (final t in old) {
+      t.dispose();
+    }
+    _endPrivate();
   }
 
   void closeAll() {
@@ -68,6 +115,15 @@ class Tabs extends ChangeNotifier {
     for (final t in old) {
       t.dispose();
     }
+    _endPrivate();
+  }
+
+  void _endPrivate() {
+    final name = _profile;
+    if (name == null || tabs.any((t) => t.private)) return;
+    _profile = null;
+    // Chờ trang vừa đóng dừng hẳn, tránh ghi lại sau khi xóa. Lượt sau dùng kho khác nên không ảnh hưởng.
+    Timer(const Duration(seconds: 1), () => unawaited(Native.endPrivate(name)));
   }
 
   void _changed() {
@@ -78,11 +134,12 @@ class Tabs extends ChangeNotifier {
   void _scheduleSave() {
     _save?.cancel();
     _save = Timer(const Duration(seconds: 1), () async {
-      await prefs.setInt('tab_index', _index);
+      final normal = tabs.where((t) => !t.private).toList();
+      if (!current.private) await prefs.setInt('tab_index', normal.indexOf(current));
       await prefs.setString(
         'tabs',
         jsonEncode([
-          for (final t in tabs) {'url': t.home ? null : t.url, 'title': t.title, 'desktop': t.desktop},
+          for (final t in normal) {'url': t.home ? null : t.url, 'title': t.title, 'desktop': t.desktop},
         ]),
       );
     });

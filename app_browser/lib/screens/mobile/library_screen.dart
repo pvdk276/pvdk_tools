@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../browser/bookmarks.dart';
@@ -67,7 +69,7 @@ class LibraryScreen extends StatelessWidget {
                           onPressed: () => History.instance.remove(h.url),
                         ),
                         onTap: () {
-                          Tabs.instance.open(h.url);
+                          Tabs.instance.open(url: h.url, private: Tabs.instance.current.private);
                           Navigator.pop(context);
                         },
                       ),
@@ -77,5 +79,72 @@ class LibraryScreen extends StatelessWidget {
               ),
       );
     },
+  );
+}
+
+/// Các trang yêu thích đã lưu (đồng bộ theo tài khoản).
+class BookmarksScreen extends StatefulWidget {
+  const BookmarksScreen({super.key, this.private = false});
+
+  /// Danh sách của chế độ riêng tư.
+  final bool private;
+
+  @override
+  State<BookmarksScreen> createState() => _BookmarksScreenState();
+}
+
+class _BookmarksScreenState extends State<BookmarksScreen> {
+  late final _store = widget.private ? Bookmarks.private : Bookmarks.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_store.sync());
+  }
+
+  @override
+  Widget build(BuildContext context) => PageScaffold(
+    title: widget.private ? 'Yêu thích riêng tư' : 'Yêu thích',
+    body: ListenableBuilder(
+      listenable: _store,
+      builder: (context, _) {
+        final items = _store.items;
+        return RefreshIndicator(
+          onRefresh: _store.sync,
+          child: ListView(
+            children: [
+              if (items.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(32, 80, 32, 0),
+                  child: Text(
+                    'Chưa có trang nào. Khi đang xem một trang, mở menu ⋯ và chọn "Thêm yêu thích".',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                ),
+              for (final b in items)
+                ListTile(
+                  key: ValueKey(b.url),
+                  leading: SiteIcon(b.url, size: 34),
+                  title: Text(b.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(hostOf(b.url), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: IconButton(
+                    tooltip: 'Bỏ yêu thích',
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: () async {
+                      final ok = await confirmDialog('Bỏ yêu thích?', b.label, ok: 'Bỏ', danger: true);
+                      if (ok && _store.has(b.url)) await _store.toggle(b.url, b.title);
+                    },
+                  ),
+                  onTap: () {
+                    Tabs.instance.open(url: b.url, private: widget.private);
+                    Navigator.pop(context);
+                  },
+                ),
+            ],
+          ),
+        );
+      },
+    ),
   );
 }

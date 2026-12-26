@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Browser;
 use App\Http\Controllers\Controller;
 use App\Models\Browser\BrowserBookmark;
 use App\Models\Browser\BrowserDevice;
+use App\Models\Browser\BrowserPrivateBookmark;
 use App\Models\Finance\Family;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -217,23 +218,26 @@ class BrowserController extends Controller
 
     public function bookmarks(Request $request)
     {
+        $model = self::bookmarkModel($request);
+
         return [
-            'bookmarks' => BrowserBookmark::where('user_id', $request->user()->id)->orderBy('id')
+            'bookmarks' => $model::where('user_id', $request->user()->id)->orderBy('id')
                 ->get()->map->toApi()->values(),
         ];
     }
 
     public function saveBookmark(Request $request)
     {
+        $model = self::bookmarkModel($request);
         $data = $request->validate([
             'url' => 'required|string|max:2048|url:http,https',
             'title' => 'required|string|max:255',
         ]);
-        $hash = BrowserBookmark::hashOf($data['url']);
+        $hash = $model::hashOf($data['url']);
         $userId = $request->user()->id;
-        $b = BrowserBookmark::firstOrNew(['user_id' => $userId, 'url_hash' => $hash]);
+        $b = $model::firstOrNew(['user_id' => $userId, 'url_hash' => $hash]);
         if (! $b->exists) {
-            abort_if(BrowserBookmark::where('user_id', $userId)->count() >= 500, 422, 'Tối đa 500 trang yêu thích.');
+            abort_if($model::where('user_id', $userId)->count() >= 500, 422, 'Tối đa 500 trang yêu thích.');
         }
         $b->fill($data);
         $b->user_id = $userId;
@@ -244,10 +248,17 @@ class BrowserController extends Controller
 
     public function destroyBookmark(Request $request)
     {
+        $model = self::bookmarkModel($request);
         $data = $request->validate(['url' => 'required|string|max:2048']);
-        BrowserBookmark::where('user_id', $request->user()->id)
-            ->where('url_hash', BrowserBookmark::hashOf($data['url']))->delete();
+        $model::where('user_id', $request->user()->id)
+            ->where('url_hash', $model::hashOf($data['url']))->delete();
 
         return response()->noContent();
+    }
+
+    /** Yêu thích thường, hoặc của chế độ riêng tư (route private-bookmarks). */
+    private static function bookmarkModel(Request $request): string
+    {
+        return ($request->route()->defaults['private'] ?? false) ? BrowserPrivateBookmark::class : BrowserBookmark::class;
     }
 }

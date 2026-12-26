@@ -148,6 +148,10 @@ Route::prefix('browser')->middleware('app:browser')->group(function () {
             Route::get('bookmarks', [BrowserController::class, 'bookmarks']);
             Route::post('bookmarks', [BrowserController::class, 'saveBookmark']);
             Route::delete('bookmarks', [BrowserController::class, 'destroyBookmark']);
+            // Yêu thích của chế độ riêng tư: danh sách tách hẳn, TV không tải.
+            Route::get('private-bookmarks', [BrowserController::class, 'bookmarks'])->defaults('private', true);
+            Route::post('private-bookmarks', [BrowserController::class, 'saveBookmark'])->defaults('private', true);
+            Route::delete('private-bookmarks', [BrowserController::class, 'destroyBookmark'])->defaults('private', true);
             // Cài đặt + ảnh nền theo tài khoản: TV nạp từ đây, không lưu trên máy.
             Route::prefix('settings/{scope}')->whereIn('scope', ['tv', 'phone'])->group(function () {
                 Route::get('/', [SettingController::class, 'show']);

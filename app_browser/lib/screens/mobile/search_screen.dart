@@ -1,25 +1,29 @@
 import 'package:flutter/material.dart';
 
 import '../../browser/bookmarks.dart';
+import '../../browser/private_mode.dart';
 import '../../core/urls.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 
 /// Ô địa chỉ / tìm kiếm toàn màn hình. Trả về URL cần mở, null nếu hủy.
-Future<String?> openSearch(BuildContext context, {String initial = '', bool forTv = false}) => Navigator.push<String>(
-  context,
-  PageRouteBuilder(
-    transitionDuration: const Duration(milliseconds: 200),
-    pageBuilder: (_, _, _) => _SearchScreen(initial: initial, forTv: forTv),
-    transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
-  ),
-);
+Future<String?> openSearch(BuildContext context, {String initial = '', bool forTv = false, bool private = false}) =>
+    Navigator.push<String>(
+      context,
+      PageRouteBuilder(
+        settings: private ? const RouteSettings(name: PrivateMode.route) : null,
+        transitionDuration: const Duration(milliseconds: 200),
+        pageBuilder: (_, _, _) => _SearchScreen(initial: initial, forTv: forTv, private: private),
+        transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
+      ),
+    );
 
 class _SearchScreen extends StatefulWidget {
-  const _SearchScreen({required this.initial, required this.forTv});
+  const _SearchScreen({required this.initial, required this.forTv, required this.private});
 
   final String initial;
   final bool forTv;
+  final bool private;
 
   @override
   State<_SearchScreen> createState() => _SearchScreenState();
@@ -45,7 +49,7 @@ class _SearchScreenState extends State<_SearchScreen> {
       return History.instance.items.take(20).toList();
     }
     final seen = <String>{};
-    return [...Bookmarks.instance.items, ...History.instance.items]
+    return [if (widget.private) ...Bookmarks.private.items, ...Bookmarks.instance.items, ...History.instance.items]
         .where((p) => (p.url.toLowerCase().contains(q) || p.title.toLowerCase().contains(q)) && seen.add(p.url))
         .take(20)
         .toList();

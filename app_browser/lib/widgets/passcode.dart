@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../browser/browsing_data.dart';
+import '../browser/private_mode.dart';
 import '../core/native.dart';
 import '../core/passcode.dart';
 import 'common.dart';
@@ -43,6 +44,8 @@ class _AppLockState extends State<AppLock> with WidgetsBindingObserver {
         _left ??= DateTime.now();
         // Khóa luôn để ảnh xem trước trong trình chuyển app cũng bị che.
         if (p.lockAfter == 0 && !p.pausing) p.lock();
+        // Chế độ riêng tư luôn khóa ngay khi rời app, không theo thời gian chờ ở trên.
+        if (!Native.isTv && !p.pausing) PrivateMode.instance.lock();
       case AppLifecycleState.resumed:
         final at = _left;
         _left = null;
@@ -108,7 +111,8 @@ class _LockScreenState extends State<_LockScreen> {
                           Text('Quên mã khóa?', style: Theme.of(context).textTheme.titleLarge),
                           const SizedBox(height: 8),
                           const Text(
-                            'Mã sẽ được gỡ, đồng thời máy này đăng xuất và xóa lịch sử, tab, cookie của các trang web. '
+                            'Mã sẽ được gỡ, đồng thời máy này đăng xuất và xóa lịch sử, tab, cookie của các trang web, '
+                            'cùng các tệp riêng tư. '
                             'Trang yêu thích đã đồng bộ vẫn còn trong tài khoản.',
                             textAlign: TextAlign.center,
                           ),

@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../../browser/private_mode.dart';
 import '../../browser/tabs.dart';
 import '../../core/urls.dart';
 import '../../widgets/common.dart';
+import 'private_screen.dart';
 
 class TabsScreen extends StatelessWidget {
   const TabsScreen({super.key});
@@ -11,9 +16,11 @@ class TabsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: Tabs.instance,
+      listenable: Listenable.merge([Tabs.instance, PrivateMode.instance]),
       builder: (context, _) {
         final tabs = Tabs.instance.tabs;
+        // Chưa nhập mã khóa thì không lộ tên trang của tab riêng tư.
+        final hidden = PrivateMode.instance.locked;
         return PageScaffold(
           title: '${tabs.length} tab',
           actions: [
@@ -58,7 +65,11 @@ class TabsScreen extends StatelessWidget {
                               children: [
                                 Row(
                                   children: [
-                                    t.home ? Icon(Icons.home_rounded, color: cs.primary) : SiteIcon(t.url, size: 30),
+                                    t.private
+                                        ? Icon(Icons.visibility_off_rounded, color: cs.primary)
+                                        : t.home
+                                        ? Icon(Icons.home_rounded, color: cs.primary)
+                                        : SiteIcon(t.url, size: 30),
                                     const Spacer(),
                                     IconButton(
                                       tooltip: 'Đóng tab',
@@ -69,12 +80,12 @@ class TabsScreen extends StatelessWidget {
                                 ),
                                 const Spacer(),
                                 Text(
-                                  t.label,
+                                  t.private && (hidden || t.home) ? 'Tab riêng tư' : t.label,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontWeight: FontWeight.w600),
                                 ),
-                                if (!t.home)
+                                if (!t.home && !(t.private && hidden))
                                   Text(
                                     hostOf(t.url),
                                     maxLines: 1,
@@ -91,13 +102,27 @@ class TabsScreen extends StatelessWidget {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                child: FilledButton.icon(
-                  onPressed: () {
-                    Tabs.instance.open();
-                    Navigator.pop(context);
-                  },
-                  icon: const Icon(Icons.add_rounded),
-                  label: const Text('Tab mới'),
+                child: Wrap(
+                  spacing: 12,
+                  children: [
+                    if (Platform.isAndroid)
+                      FilledButton.tonalIcon(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          unawaited(openPrivateTab());
+                        },
+                        icon: const Icon(Icons.visibility_off_rounded),
+                        label: const Text('Riêng tư'),
+                      ),
+                    FilledButton.icon(
+                      onPressed: () {
+                        Tabs.instance.open();
+                        Navigator.pop(context);
+                      },
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('Tab mới'),
+                    ),
+                  ],
                 ),
               ),
             ],

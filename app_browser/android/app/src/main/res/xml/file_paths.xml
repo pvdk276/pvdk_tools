@@ -2,4 +2,6 @@
 <paths>
     <!-- Tệp nhận được trên Android 9 trở xuống. -->
     <external-files-path name="downloads" path="Download/"/>
+    <!-- Tệp tải trong chế độ riêng tư, chỉ chia sẻ khi người dùng chọn mở bằng app khác. -->
+    <files-path name="private" path="private_downloads/"/>
 </paths>

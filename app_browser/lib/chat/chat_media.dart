@@ -66,7 +66,11 @@ class _Viewer extends StatelessWidget {
               ),
             ],
           ),
-    body: m.file!.kind == 'image' ? _Photo(m) : _Video(m),
+    body: m.file!.kind == 'image'
+        ? _Photo(m)
+        : VideoView(
+            () => VideoPlayerController.networkUrl(Uri.parse(ChatService.fileUrl(m)), httpHeaders: ChatService.headers),
+          ),
   );
 }
 
@@ -104,20 +108,18 @@ class _Photo extends StatelessWidget {
   }
 }
 
-class _Video extends StatefulWidget {
-  const _Video(this.m);
+/// Trình phát video toàn màn hình; tự hủy bộ phát do [create] tạo.
+class VideoView extends StatefulWidget {
+  const VideoView(this.create, {super.key});
 
-  final ChatMessage m;
+  final VideoPlayerController Function() create;
 
   @override
-  State<_Video> createState() => _VideoState();
+  State<VideoView> createState() => _VideoViewState();
 }
 
-class _VideoState extends State<_Video> {
-  late final _c = VideoPlayerController.networkUrl(
-    Uri.parse(ChatService.fileUrl(widget.m)),
-    httpHeaders: ChatService.headers,
-  );
+class _VideoViewState extends State<VideoView> {
+  late final _c = widget.create();
   bool _failed = false;
 
   @override
@@ -162,7 +164,7 @@ class _VideoState extends State<_Video> {
   Widget build(BuildContext context) {
     if (_failed) {
       return const Center(
-        child: Text('Không phát được video này. Hãy tải về để xem.', style: TextStyle(color: Colors.white)),
+        child: Text('Không phát được video này.', style: TextStyle(color: Colors.white)),
       );
     }
     if (!_c.value.isInitialized) return const Center(child: CircularProgressIndicator());

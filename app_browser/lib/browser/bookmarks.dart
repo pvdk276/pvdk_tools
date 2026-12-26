@@ -39,9 +39,15 @@ List<PageLink> _read(String key) => [
 /// Trang yêu thích: đồng bộ theo tài khoản (điện thoại và TV thấy như nhau). Điện thoại lưu một bản trên máy,
 /// TV chỉ giữ trong RAM.
 class Bookmarks extends ChangeNotifier {
-  Bookmarks._();
+  Bookmarks._(this._key, this._path);
 
-  static final instance = Bookmarks._();
+  static final instance = Bookmarks._('bookmarks', 'browser/bookmarks');
+
+  /// Yêu thích của chế độ riêng tư: danh sách tách hẳn, cũng đồng bộ theo tài khoản nhưng TV không tải.
+  static final private = Bookmarks._('private_bookmarks', 'browser/private-bookmarks');
+
+  final String _key;
+  final String _path;
 
   /// Gợi ý khi chưa có trang yêu thích nào.
   static const suggestions = [
@@ -61,8 +67,8 @@ class Bookmarks extends ChangeNotifier {
 
   void load() {
     if (Native.isTv) return;
-    items = _read('bookmarks');
-    _deleted = (prefs.getStringList('bookmarks_deleted') ?? const []).toSet();
+    items = _read(_key);
+    _deleted = (prefs.getStringList('${_key}_deleted') ?? const []).toSet();
   }
 
   bool has(String url) => items.any((b) => b.url == url);
@@ -85,12 +91,12 @@ class Bookmarks extends ChangeNotifier {
     if (Api.instance.token == null) return;
     try {
       for (final url in _deleted.toList()) {
-        await Api.instance.delete('browser/bookmarks', {'url': url});
+        await Api.instance.delete(_path, {'url': url});
         _deleted.remove(url);
       }
       for (final b in items.where((b) => b.pending).toList()) {
         try {
-          await Api.instance.post('browser/bookmarks', {'url': b.url, 'title': b.title});
+          await Api.instance.post(_path, {'url': b.url, 'title': b.title});
         } on ApiException catch (e) {
           // 422: máy chủ không nhận trang này (URL quá dài…), chỉ giữ trên máy; không chặn các trang khác.
           if (e.status != 422) rethrow;
@@ -98,7 +104,7 @@ class Bookmarks extends ChangeNotifier {
         }
         items = [for (final x in items) x.url == b.url ? PageLink(x.url, x.title) : x];
       }
-      final res = await Api.instance.get('browser/bookmarks');
+      final res = await Api.instance.get(_path);
       final remote = [for (final e in res['bookmarks'] as List) PageLink.fromJson(e as Map<String, dynamic>)]
           .where((b) => isWeb(b.url) && !_deleted.contains(b.url))
           .toList();
@@ -119,8 +125,8 @@ class Bookmarks extends ChangeNotifier {
   Future<void> _save() async {
     notifyListeners();
     if (Native.isTv) return;
-    await prefs.setString('bookmarks', jsonEncode(items));
-    await prefs.setStringList('bookmarks_deleted', _deleted.toList());
+    await prefs.setString(_key, jsonEncode(items));
+    await prefs.setStringList('${_key}_deleted', _deleted.toList());
   }
 }
 

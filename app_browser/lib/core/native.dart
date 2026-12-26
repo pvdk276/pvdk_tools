@@ -27,6 +27,9 @@ class Native {
   /// Tên tệp bắt đầu tải; null = không tải được.
   static void Function(String? name)? onDownload;
 
+  /// Tải trong chế độ riêng tư; state: start, done, failed.
+  static void Function(String name, String state)? onPrivateDownload;
+
   static Future<void> init() async {
     if (!Platform.isAndroid) {
       deviceName = 'iPhone';
@@ -41,6 +44,9 @@ class Native {
           onOpenUrl?.call(call.arguments as String);
         case 'download':
           onDownload?.call(call.arguments as String?);
+        case 'privateDownload':
+          final a = call.arguments as Map;
+          onPrivateDownload?.call(a['name'] as String, a['state'] as String);
       }
     });
     final info = await _channel.invokeMapMethod<String, dynamic>('info') ?? const {};
@@ -53,7 +59,25 @@ class Native {
     if (Platform.isAndroid) await _channel.invokeMethod<void>(method, args);
   }
 
-  static Future<void> attach(int id) => _call('attach', {'id': id});
+  /// [privateFolder]: tab riêng tư, tệp tải về nằm trong thư mục này của app.
+  static Future<void> attach(int id, {String? privateFolder}) =>
+      _call('attach', {'id': id, 'privateFolder': privateFolder});
+
+  static Future<bool> _ask(String method, [Object? args]) async =>
+      Platform.isAndroid && await _channel.invokeMethod<bool>(method, args) == true;
+
+  static Future<bool> privateSupported() => _ask('privateSupported');
+
+  /// Cho WebView (chưa tải gì) dùng kho cookie / dữ liệu [profile].
+  static Future<bool> usePrivate(int id, String profile) => _ask('usePrivate', {'id': id, 'profile': profile});
+  static Future<void> endPrivate(String profile) => _call('endPrivate', profile);
+
+  /// Xóa các kho riêng tư còn sót từ lần chạy trước. true = đã sạch.
+  static Future<bool> sweepPrivate() => _ask('sweepPrivate');
+
+  /// Chặn chụp màn hình và ảnh xem trước trong trình chuyển app.
+  static Future<void> secure(bool on) => _call('secure', on);
+  static Future<bool> openPrivateFile(String path) => _ask('openPrivateFile', path);
   static Future<void> captureKeys(bool on) => _call('captureKeys', on);
   static Future<void> suppressIme(bool on) => _call('suppressIme', on);
 
