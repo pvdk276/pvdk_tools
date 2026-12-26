@@ -27,8 +27,8 @@ Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS
   Windows có, dữ liệu tự xóa khi đóng tab riêng tư cuối cùng.
 - **Xem phim trên TV**: phim bắt đầu phát thì tự phóng toàn màn hình; điện thoại có thanh tua, tốc độ, phụ đề. Chạy được
   cả với trình phát nhúng từ trang khác (`lib/remote/tv_media_script.dart`). YouTube mở được bằng app riêng để xem 4K.
-- **Chặn quảng cáo** 4 mức (tắt, nhẹ, vừa, mạnh), Android; TV mặc định Vừa, điện thoại mặc định Tắt. Danh sách máy chủ
-  nằm trong `TvWeb.kt`.
+- **Chặn quảng cáo** 4 mức (tắt, nhẹ, vừa, mạnh), Android, Windows, macOS; TV mặc định Vừa, điện thoại mặc định Tắt. Danh sách máy chủ
+  nằm trong `TvWeb.kt` (Android) và `ad_hosts.dart` (Windows, macOS).
 - Lịch sử truy cập: điện thoại lưu trên máy, TV lưu ở backend_tools.
 - Mã khóa 4 số riêng cho từng máy; mở khóa / đặt mã TV được từ điện thoại.
 
@@ -70,8 +70,10 @@ Kết quả: `build/macos/Build/Products/Release/KP Browser.app`. Không có má
 vào Cài đặt hệ thống → Quyền riêng tư & Bảo mật → **Vẫn mở**.
 
 - Dùng giao diện màn hình lớn như Windows (cửa sổ hẹp hơn 600 thì về giao diện điện thoại).
-- Chưa có: tab riêng tư, chặn quảng cáo, tải tệp từ trang web, chọn tệp tải lên trang web, video toàn màn hình, thông
-  báo khi đã đóng app. Gửi / nhận tệp giữa các máy vẫn dùng được.
+- Cần Xcode 16 trở lên. Video toàn màn hình cần macOS 12.3 trở lên.
+- `macos/Runner/WebTools.swift` làm phần webview_flutter còn thiếu: tải tệp, chọn tệp tải lên, video toàn màn hình, mở
+  tab mới, chặn quảng cáo.
+- Chưa có: tab riêng tư (plugin không cho tách kho dữ liệu), thông báo khi đã đóng app.
 
 ### Windows
 

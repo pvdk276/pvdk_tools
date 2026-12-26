@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../browser/mac_web.dart';
 import '../browser/windows_web.dart';
 import '../share/share_service.dart' show SharedFile;
 
@@ -13,7 +14,7 @@ class Keys {
   static const numpadEnter = 160, play = 126, pause = 127;
 }
 
-/// Cầu nối tới MainActivity.kt (Android). Windows: vài việc chuyển sang windows_web.dart; iOS, macOS không cần.
+/// Cầu nối tới MainActivity.kt (Android). Windows: vài việc chuyển sang windows_web.dart; macOS: mac_web.dart; iOS không cần.
 class Native {
   Native._();
 
@@ -24,8 +25,11 @@ class Native {
   /// Chạy trong cửa sổ trên máy tính.
   static final isDesktop = Platform.isWindows || Platform.isMacOS;
 
-  /// Máy có tab riêng tư, chặn quảng cáo (iOS, macOS chưa có).
-  static final fullFeatures = Platform.isAndroid || Platform.isWindows;
+  /// Máy có tab riêng tư (iOS, macOS chưa có).
+  static final hasPrivate = Platform.isAndroid || Platform.isWindows;
+
+  /// Máy chặn được quảng cáo (iOS chưa có).
+  static final hasAdBlock = Platform.isAndroid || isDesktop;
   static String deviceName = 'Điện thoại';
   static String? initialUrl;
 
@@ -43,6 +47,7 @@ class Native {
 
   static Future<void> init() async {
     if (!Platform.isAndroid) {
+      if (Platform.isMacOS) MacWeb.init();
       deviceName = isDesktop ? Platform.localHostname.replaceFirst(RegExp(r'\.local$'), '') : 'iPhone';
       return;
     }
@@ -99,8 +104,11 @@ class Native {
   static Future<void> mediaSend(String? frame, String json) => _call('mediaSend', {'frame': frame, 'data': json});
 
   /// [level]: mức chặn quảng cáo 0–3. [config]: gửi cho mọi khung của trang, cả khung mở sau này.
-  static Future<void> configurePages(int level, String config) =>
-      Platform.isWindows ? WindowsWeb.setAdLevel(level) : _call('configurePages', {'level': level, 'config': config});
+  static Future<void> configurePages(int level, String config) => Platform.isWindows
+      ? WindowsWeb.setAdLevel(level)
+      : Platform.isMacOS
+      ? MacWeb.setAdLevel(level)
+      : _call('configurePages', {'level': level, 'config': config});
 
   /// Cho trang nghỉ khi không nhìn thấy (đỡ tốn CPU / RAM của TV).
   static Future<void> webActive(int id, bool on) => _call('webActive', {'id': id, 'on': on});

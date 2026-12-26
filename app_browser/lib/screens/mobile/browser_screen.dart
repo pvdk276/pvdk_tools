@@ -419,7 +419,7 @@ void _showMenu(BuildContext context, WebTab tab) {
       (Icons.tab_rounded, 'Về tab thường', Tabs.instance.leavePrivate),
       (Icons.delete_sweep_rounded, 'Đóng riêng tư', Tabs.instance.closePrivate),
     ],
-    if (Native.fullFeatures) ...[
+    if (Native.hasPrivate) ...[
       (Icons.visibility_off_rounded, 'Tab riêng tư', openPrivateTab),
       (Icons.folder_special_rounded, 'Tệp riêng tư', () => push(const PrivateFilesScreen())),
     ],

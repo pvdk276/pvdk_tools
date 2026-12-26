@@ -1,4 +1,9 @@
-/// Máy chủ quảng cáo / theo dõi, dùng cho bản Windows. Android có bản riêng trong TvWeb.kt: sửa một nơi thì sửa cả hai.
+import 'dart:convert';
+
+import '../remote/tv_media_script.dart';
+
+/// Máy chủ quảng cáo / theo dõi, dùng cho bản Windows, macOS.
+/// Android có bản riêng trong TvWeb.kt: sửa một nơi thì sửa cả hai.
 /// Không gồm imasdk.googleapis.com: thiếu nó nhiều trình phát không chạy.
 const adHosts = '''
   doubleclick.net googlesyndication.com googleadservices.com adservice.google.com googletagservices.com
@@ -25,3 +30,16 @@ const trackerHosts = '''
   chartbeat.com chartbeat.net connect.facebook.net analytics.tiktok.com mc.yandex.ru newrelic.com nr-data.net
   crwdcntrl.net bluekai.com demdex.net krxd.net
 ''';
+
+/// Máy chủ bị chặn ở [level] (0–3, xem Settings.adLevels).
+List<String> blockedHosts(int level) => [
+  for (final s in [if (level >= 2) adHosts, if (level >= 3) trackerHosts]) ...s.trim().split(RegExp(r'\s+')),
+];
+
+/// Mã chạy trong trang để chặn cửa sổ bật ra và ẩn ô quảng cáo; null khi tắt.
+String? adScript(int level) {
+  if (level <= 0) return null;
+  final config = jsonEncode(jsonEncode({'c': 'cfg', 'auto': false, 'block': level, 'full': true}));
+  // tv_media_script nhận cấu hình qua KPMedia; ở đây đưa thẳng cấu hình, không mở kênh nào cho trang gọi vào app.
+  return 'window.KPMedia={postMessage:function(){},addEventListener:function(n,f){f({data:$config})}};$tvMediaScript';
+}

@@ -13,6 +13,7 @@ import '../core/urls.dart';
 import '../remote/tv_media_script.dart';
 import '../widgets/common.dart';
 import 'bookmarks.dart';
+import 'mac_web.dart';
 import 'private_mode.dart';
 import 'windows_web.dart';
 
@@ -57,7 +58,7 @@ class WebTab extends ChangeNotifier {
   /// Windows: trang tự vẽ toàn màn hình, app chỉ cần ẩn thanh công cụ.
   bool immersive = false;
 
-  /// Trang muốn mở cửa sổ mới (chỉ Windows).
+  /// Trang muốn mở cửa sổ mới (Windows, macOS).
   static void Function(String url, bool private)? onNewTab;
 
   /// TV: ô nhập đang được chọn trên trang (JSON), null khi rời ô.
@@ -97,6 +98,8 @@ class WebTab extends ChangeNotifier {
           ? WebKitWebViewControllerCreationParams(
               allowsInlineMediaPlayback: true,
               mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{},
+              // macOS mặc định cho trang tự bật cửa sổ; chỉ cho khi người dùng bấm.
+              javaScriptCanOpenWindowsAutomatically: Platform.isMacOS ? false : null,
             )
           : const PlatformWebViewControllerCreationParams(),
     );
@@ -143,6 +146,8 @@ class WebTab extends ChangeNotifier {
           // -999: iOS báo hủy khi chuyển trang giữa chừng.
           if (e.isForMainFrame != true || e.errorCode == -999) return;
           loading = false;
+          // 102: WebKit dừng tải trang vì liên kết hóa ra là tệp tải về.
+          if (Platform.isMacOS && e.errorCode == 102) return _notify();
           error = e.description;
           _notify();
         },
@@ -176,6 +181,7 @@ class WebTab extends ChangeNotifier {
       await Native.attach(p.webViewIdentifier, privateFolder: private ? (await PrivateFiles.folder()).path : null);
     } else if (p is WebKitWebViewController) {
       await p.setAllowsBackForwardNavigationGestures(true);
+      if (Platform.isMacOS) await MacWeb.attach(p.webViewIdentifier);
     }
     if (p is AndroidWebViewController) {
       await Native.attachMedia(p.webViewIdentifier, tvMediaScript);

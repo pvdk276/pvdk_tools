@@ -2,6 +2,8 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
+  private var webTools: WebTools?
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     self.contentViewController = flutterViewController
@@ -13,6 +15,7 @@ class MainFlutterWindow: NSWindow {
     self.setFrameAutosaveName("KPBrowser")
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    webTools = WebTools(flutterViewController)
 
     super.awakeFromNib()
   }

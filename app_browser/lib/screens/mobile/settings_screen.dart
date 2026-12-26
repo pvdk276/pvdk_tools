@@ -133,7 +133,7 @@ class SettingsScreen extends StatelessWidget {
             Section(
               title: 'Quyền riêng tư',
               children: [
-                if (Native.fullFeatures)
+                if (Native.hasAdBlock)
                   StatefulBuilder(
                     builder: (context, setState) => AdLevelTile(
                       value: Settings.instance.adLevel ?? 0,

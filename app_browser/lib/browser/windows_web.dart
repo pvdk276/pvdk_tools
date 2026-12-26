@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -11,7 +10,6 @@ import 'package:window_manager/window_manager.dart';
 
 import '../core/files.dart';
 import '../core/native.dart';
-import '../remote/tv_media_script.dart';
 import '../widgets/common.dart';
 import 'ad_hosts.dart';
 import 'private_mode.dart';
@@ -151,23 +149,14 @@ class WindowsWebController extends PlatformWebViewController {
     final old = _script;
     _script = null;
     if (old != null) await _c.removeUserScript(old);
-    if (level > 0) {
-      final config = jsonEncode(jsonEncode({'c': 'cfg', 'auto': false, 'block': level, 'full': true}));
-      _script = await _c.addUserScript(
-        w.WebViewUserScript(
-          // tv_media_script nhận cấu hình qua KPMedia; ở đây đưa thẳng cấu hình, không mở kênh nào cho trang gọi vào app.
-          source:
-              'window.KPMedia={postMessage:function(){},addEventListener:function(n,f){f({data:$config})}};'
-              '$tvMediaScript',
-          forMainFrameOnly: false,
-        ),
-      );
+    final source = adScript(level);
+    if (source != null) {
+      _script = await _c.addUserScript(w.WebViewUserScript(source: source, forMainFrameOnly: false));
     }
-    List<String> words(String s) => s.trim().split(RegExp(r'\s+'));
     // Thư viện nhận tối đa 256 mẫu (mỗi máy chủ 2 mẫu); quá số đó nó bỏ cả danh sách.
     await _c.setContentRules(
       [
-        for (final host in [if (level >= 2) ...words(adHosts), if (level >= 3) ...words(trackerHosts)])
+        for (final host in blockedHosts(level))
           for (final pattern in ['*://$host/*', '*://*.$host/*'])
             w.WebViewContentRule(
               urlPattern: pattern,

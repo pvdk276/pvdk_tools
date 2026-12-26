@@ -105,7 +105,7 @@ class TabsScreen extends StatelessWidget {
                 child: Wrap(
                   spacing: 12,
                   children: [
-                    if (Native.fullFeatures)
+                    if (Native.hasPrivate)
                       FilledButton.tonalIcon(
                         onPressed: () {
                           Navigator.pop(context);
