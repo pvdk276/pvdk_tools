@@ -13,18 +13,37 @@ class WebTools: NSObject {
   private let proxies = NSMapTable<WKWebView, WebProxy>.weakToStrongObjects()
   private var script = ""
   private var rules: WKContentRuleList?
+  var onClose: (() -> Void)?
 
-  init(_ controller: FlutterViewController) {
+  private let chrome: WindowChrome
+
+  init(_ controller: FlutterViewController, _ window: NSWindow) {
     self.controller = controller
     channel = FlutterMethodChannel(
       name: "vn.pvdk.browser/mac", binaryMessenger: controller.engine.binaryMessenger)
     downloads = Downloads(channel)
+    chrome = WindowChrome(window, channel)
     super.init()
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
       case "attach":
-        self?.attach((call.arguments as? NSNumber)?.int64Value ?? -1)
+        let args = call.arguments as? [String: Any]
+        result(
+          self?.attach(
+            (args?["id"] as? NSNumber)?.int64Value ?? -1, privateFolder: args?["privateFolder"] as? String)
+            ?? false)
+      case "move":
+        self?.chrome.move()
         result(nil)
+      case "zoom":
+        self?.chrome.zoom()
+        result(nil)
+      case "openPrivate":
+        result(nil)
+        DispatchQueue.main.async { PrivateWindow.show() }
+      case "close":
+        result(nil)
+        DispatchQueue.main.async { self?.onClose?() }
       case "ads":
         let args = call.arguments as? [String: Any]
         self?.setAds(
@@ -36,12 +55,17 @@ class WebTools: NSObject {
   }
 
   /// Gọi sau khi plugin đã gắn delegate của nó, trước khi tải trang đầu tiên.
-  private func attach(_ id: Int64) {
+  /// `privateFolder`: tab riêng tư, tệp tải về nằm ở đây. Trả false nếu kho dữ liệu chưa tách khỏi tab thường.
+  private func attach(_ id: Int64, privateFolder: String?) -> Bool {
     guard let controller = controller,
       let web = FWFWebViewFlutterWKWebViewExternalAPI.webView(
-        forIdentifier: id, withPluginRegistry: controller),
-      proxies.object(forKey: web) == nil
-    else { return }
+        forIdentifier: id, withPluginRegistry: controller)
+    else { return false }
+    if let folder = privateFolder {
+      if web.configuration.websiteDataStore.isPersistent { return false }
+      downloads.folder = URL(fileURLWithPath: folder, isDirectory: true)
+    }
+    if proxies.object(forKey: web) != nil { return true }
     if #available(macOS 12.3, *) {
       web.configuration.preferences.isElementFullscreenEnabled = true
     }
@@ -51,6 +75,23 @@ class WebTools: NSObject {
     web.navigationDelegate = proxy
     web.uiDelegate = proxy
     applyAds(web.configuration.userContentController, old: nil)
+    return true
+  }
+
+  func pauseMedia() {
+    for case let web as WKWebView in proxies.keyEnumerator().allObjects {
+      web.pauseAllMediaPlayback {}
+    }
+  }
+
+  /// Đóng cửa sổ: dừng tiếng và mạng ngay, không đợi bộ nhớ được thu hồi.
+  func stopPages() {
+    for case let web as WKWebView in proxies.keyEnumerator().allObjects {
+      web.stopLoading()
+      web.navigationDelegate = nil
+      web.uiDelegate = nil
+      web.loadHTMLString("", baseURL: nil)
+    }
   }
 
   /// `rules`: danh sách chặn của WebKit (JSON), rỗng = không chặn. Trả lời khi danh sách đã sẵn sàng.
@@ -201,6 +242,8 @@ class WebProxy: NSObject, WKNavigationDelegate, WKUIDelegate {
 class Downloads: NSObject, WKDownloadDelegate {
   private let channel: FlutterMethodChannel
   private var names: [ObjectIdentifier: String] = [:]
+  /// Nơi lưu; nil = thư mục Tải về.
+  var folder: URL?
 
   init(_ channel: FlutterMethodChannel) {
     self.channel = channel
@@ -212,7 +255,7 @@ class Downloads: NSObject, WKDownloadDelegate {
     completionHandler: @escaping @MainActor (URL?) -> Void
   ) {
     guard let target = free(suggestedFilename) else {
-      channel.invokeMethod("download", arguments: nil)
+      channel.invokeMethod("failed", arguments: nil)
       completionHandler(nil)
       return
     }
@@ -228,17 +271,17 @@ class Downloads: NSObject, WKDownloadDelegate {
 
   func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
     // Không có tên: đã báo lỗi lúc chọn chỗ lưu.
-    if names.removeValue(forKey: ObjectIdentifier(download)) != nil {
-      channel.invokeMethod("download", arguments: nil)
+    if let name = names.removeValue(forKey: ObjectIdentifier(download)) {
+      channel.invokeMethod("failed", arguments: name)
     }
   }
 
   /// Trùng tên thì thêm (1), (2)… WebKit không ghi đè tệp đã có.
   private func free(_ suggested: String) -> URL? {
     let files = FileManager.default
-    guard let folder = files.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
-      return nil
-    }
+    guard
+      let folder = folder ?? files.urls(for: .downloadsDirectory, in: .userDomainMask).first
+    else { return nil }
     var name = suggested.replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: ":", with: "_")
     while name.hasPrefix(".") { name.removeFirst() }

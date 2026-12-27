@@ -13,6 +13,7 @@ import 'chat/chat_service.dart';
 import 'chat/live_location.dart';
 import 'chat/push.dart';
 import 'core/account.dart';
+import 'core/api.dart';
 import 'core/config.dart';
 import 'core/home_background.dart';
 import 'core/native.dart';
@@ -30,10 +31,12 @@ import 'screens/tv/tv_shell.dart';
 import 'share/share_service.dart';
 import 'widgets/common.dart';
 import 'widgets/passcode.dart';
+import 'widgets/window_frame.dart';
 
 /// Một app cho cả Android TV, điện thoại Android, iOS, Windows và macOS: tự nhận biết TV để đổi giao diện.
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  Native.privateWindow = Native.isDesktop && args.contains('--private');
   await initStore();
   if (Platform.isWindows) await WindowsWeb.init();
   await Native.init();
@@ -43,6 +46,7 @@ Future<void> main() async {
   Bookmarks.private.load();
   History.instance.load();
   Native.onDownload = (name) => toast(name == null ? 'Không tải được tệp này' : 'Đang tải $name');
+  if (Native.privateWindow) return _startPrivate();
   await HomeBackground.instance.load();
   await ShareService.instance.init();
   ChatService.instance.start();
@@ -84,6 +88,17 @@ Future<void> main() async {
   if (!Native.isTv && !Native.isDesktop) unawaited(Push.start(_openChat));
 }
 
+/// Cửa sổ riêng tư trên máy tính: chỉ duyệt web. Tin nhắn, gửi tệp, điều khiển TV do cửa sổ chính lo.
+void _startPrivate() {
+  // Hết phiên đăng nhập: cửa sổ chính tự xử lý, ở đây chỉ ngừng đồng bộ.
+  Api.instance.onUnauthorized = () => Api.instance.token = null;
+  if (prefs.getInt('ad_level') case final level?) unawaited(Settings.instance.applyAdLevel(level));
+  Native.onPrivateDownload = PrivateFiles.instance.onDownload;
+  Tabs.instance.load();
+  unawaited(Bookmarks.private.sync());
+  runApp(const BrowserApp());
+}
+
 /// Mở cuộc trò chuyện từ thông báo.
 void _openChat(String thread) => WidgetsBinding.instance.addPostFrameCallback((_) {
   if (Native.isTv || !Account.instance.loggedIn) return;
@@ -104,10 +119,14 @@ class BrowserApp extends StatelessWidget {
     theme: buildTheme(Brightness.light),
     darkTheme: buildTheme(Brightness.dark),
     // TV đặt trong phòng tối, xem từ xa: luôn dùng nền tối.
-    themeMode: Native.isTv ? ThemeMode.dark : ThemeMode.system,
-    builder: (context, child) => AppLock(
-      child: ChatBanner(onOpen: _openChat, child: child!),
-    ),
+    // Cửa sổ riêng tư luôn tối để phân biệt với cửa sổ thường.
+    themeMode: Native.isTv || Native.privateWindow ? ThemeMode.dark : ThemeMode.system,
+    builder: (context, child) {
+      final app = AppLock(
+        child: Native.privateWindow ? child! : ChatBanner(onOpen: _openChat, child: child!),
+      );
+      return Native.isDesktop ? WindowFrame(child: app) : app;
+    },
     home: Native.isTv ? const TvShell() : const _MobileRoot(),
   );
 }
@@ -118,6 +137,7 @@ class _MobileRoot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Account.instance,
-    builder: (context, _) => Account.instance.needsLogin ? const LoginScreen(first: true) : const BrowserScreen(),
+    builder: (context, _) =>
+        Account.instance.needsLogin && !Native.privateWindow ? const LoginScreen(first: true) : const BrowserScreen(),
   );
 }

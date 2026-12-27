@@ -73,7 +73,15 @@ class Bookmarks extends ChangeNotifier {
 
   bool has(String url) => items.any((b) => b.url == url);
 
+  /// Máy tính: yêu thích riêng tư có thể vừa được sửa ở cửa sổ khác.
+  Future<void> _reload() async {
+    if (!Native.isDesktop || this != private) return;
+    await refreshShared();
+    load();
+  }
+
   Future<void> toggle(String url, String title) async {
+    await _reload();
     if (has(url)) {
       items = items.where((b) => b.url != url).toList();
       _deleted.add(url);
@@ -89,6 +97,7 @@ class Bookmarks extends ChangeNotifier {
 
   Future<void> _sync() async {
     if (Api.instance.token == null) return;
+    await _reload();
     try {
       for (final url in _deleted.toList()) {
         await Api.instance.delete(_path, {'url': url});

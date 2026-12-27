@@ -9,7 +9,6 @@ import '../../browser/bookmarks.dart';
 import '../../browser/private_mode.dart';
 import '../../browser/tabs.dart';
 import '../../browser/web_tab.dart';
-import '../../browser/windows_web.dart' show showInExplorer;
 import '../../chat/chat_media.dart';
 import '../../core/files.dart';
 import '../../core/native.dart';
@@ -62,7 +61,10 @@ class _PrivateGateState extends State<PrivateGate> {
                     title: 'Chế độ riêng tư',
                     subtitle: 'Nhập mã khóa để tiếp tục',
                     onSubmit: PrivateMode.instance.unlock,
-                    footer: TextButton(onPressed: widget.onLeave, child: const Text('Quay lại')),
+                    footer: TextButton(
+                      onPressed: widget.onLeave,
+                      child: Text(Native.privateWindow ? 'Đóng cửa sổ' : 'Quay lại'),
+                    ),
                   ),
                 ),
               ),
@@ -100,7 +102,8 @@ class PrivateHome extends StatelessWidget {
                   Text('Chế độ riêng tư', style: tt.headlineSmall),
                   const SizedBox(height: 12),
                   Text(
-                    'Không lưu lịch sử. Cookie và đăng nhập tách khỏi tab thường, được xóa khi đóng hết tab riêng tư.\n\n'
+                    'Không lưu lịch sử. Cookie và đăng nhập tách khỏi tab thường, được xóa khi đóng hết '
+                    '${Native.isDesktop ? 'cửa sổ' : 'tab'} riêng tư.\n\n'
                     'Tệp tải về chỉ nằm trong app, ở mục Tệp riêng tư.\n\n'
                     'Trang web và nhà mạng vẫn có thể biết bạn truy cập.',
                     textAlign: TextAlign.center,
@@ -149,7 +152,7 @@ class PrivateHome extends StatelessWidget {
   }
 }
 
-/// Mở tab riêng tư mới.
+/// Mở tab riêng tư mới; trên máy tính thì mở cửa sổ riêng tư.
 Future<void> openPrivateTab() async {
   if (!await Native.privateSupported()) {
     toast(
@@ -159,7 +162,13 @@ Future<void> openPrivateTab() async {
     );
     return;
   }
-  Tabs.instance.open(private: true);
+  if (!Native.isDesktop || Native.privateWindow) return Tabs.instance.open(private: true);
+  try {
+    await Native.openPrivateWindow();
+  } catch (e) {
+    debugPrint('PrivateWindow: $e');
+    toast('Không mở được cửa sổ riêng tư');
+  }
 }
 
 /// Tệp đã tải trong chế độ riêng tư.
@@ -188,8 +197,8 @@ class _PrivateFilesScreenState extends State<PrivateFilesScreen> {
           builder: (_) => _Preview(f),
         ),
       );
-    } else if (Platform.isWindows) {
-      await showInExplorer(f.file.path);
+    } else if (Native.isDesktop) {
+      await openReceived(f.file.path);
     } else if (await confirmDialog('Mở bằng ứng dụng khác?', 'Ứng dụng đó sẽ đọc được ${f.name}.', ok: 'Mở')) {
       if (!await Native.openPrivateFile(f.file.path)) toast('Không có ứng dụng nào mở được tệp này');
     }

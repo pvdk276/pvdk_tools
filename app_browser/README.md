@@ -24,7 +24,8 @@ Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS
 - **Chế độ riêng tư** (điện thoại Android): hỏi mã khóa mỗi lần vào, cookie tách khỏi tab thường, không lưu lịch sử,
   chặn chụp màn hình. Tệp tải về nằm trong bộ nhớ riêng của app (mục Tệp riêng tư). Yêu thích riêng tư đồng bộ qua
   `browser/private-bookmarks`, TV không tải. iOS chưa có vì plugin WebView không cho tách kho dữ liệu.
-  Windows có, dữ liệu tự xóa khi đóng tab riêng tư cuối cùng.
+  Windows, macOS mở **cửa sổ riêng tư** riêng (`main` nhận `--private`), dữ liệu mất khi đóng hết các cửa sổ đó; cửa sổ
+  này chỉ giữ cài đặt trong RAM, trừ vài mục dùng chung với cửa sổ chính (`lib/core/store.dart`).
 - **Xem phim trên TV**: phim bắt đầu phát thì tự phóng toàn màn hình; điện thoại có thanh tua, tốc độ, phụ đề. Chạy được
   cả với trình phát nhúng từ trang khác (`lib/remote/tv_media_script.dart`). YouTube mở được bằng app riêng để xem 4K.
 - **Chặn quảng cáo** 4 mức (tắt, nhẹ, vừa, mạnh), Android, Windows, macOS; TV mặc định Vừa, điện thoại mặc định Tắt. Danh sách máy chủ
@@ -69,11 +70,13 @@ Kết quả: `build/macos/Build/Products/Release/KP Browser.app`. Không có má
 **app_browser macOS** → Run workflow rồi tải tệp zip về. App chưa ký bằng chứng chỉ Apple nên lần đầu macOS sẽ chặn:
 vào Cài đặt hệ thống → Quyền riêng tư & Bảo mật → **Vẫn mở**.
 
-- Dùng giao diện màn hình lớn như Windows (cửa sổ hẹp hơn 600 thì về giao diện điện thoại).
+- Dùng giao diện màn hình lớn như Windows (cửa sổ hẹp hơn 600 thì về giao diện điện thoại). Cả hai không có thanh tiêu
+  đề: hàng tab nằm cùng hàng nút cửa sổ (`lib/widgets/window_frame.dart`, `macos/Runner/WindowChrome.swift`).
 - Cần Xcode 16 trở lên. Video toàn màn hình cần macOS 12.3 trở lên.
 - `macos/Runner/WebTools.swift` làm phần webview_flutter còn thiếu: tải tệp, chọn tệp tải lên, video toàn màn hình, mở
   tab mới, chặn quảng cáo.
-- Chưa có: tab riêng tư (plugin không cho tách kho dữ liệu), thông báo khi đã đóng app.
+- Cửa sổ riêng tư: `macos/Runner/PrivateWindow.swift`.
+- Chưa có: thông báo khi đã đóng app, chặn chụp màn hình ở cửa sổ riêng tư.
 
 ### Windows
 

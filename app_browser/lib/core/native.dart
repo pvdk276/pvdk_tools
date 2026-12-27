@@ -25,8 +25,11 @@ class Native {
   /// Chạy trong cửa sổ trên máy tính.
   static final isDesktop = Platform.isWindows || Platform.isMacOS;
 
-  /// Máy có tab riêng tư (iOS, macOS chưa có).
-  static final hasPrivate = Platform.isAndroid || Platform.isWindows;
+  /// Máy tính: đây là cửa sổ riêng tư, mọi tab trong đó đều riêng tư.
+  static bool privateWindow = false;
+
+  /// Máy có chế độ riêng tư (iOS chưa có).
+  static final hasPrivate = Platform.isAndroid || isDesktop;
 
   /// Máy chặn được quảng cáo (iOS chưa có).
   static final hasAdBlock = Platform.isAndroid || isDesktop;
@@ -84,16 +87,23 @@ class Native {
   static Future<bool> _ask(String method, [Object? args]) async =>
       Platform.isAndroid && await _channel.invokeMethod<bool>(method, args) == true;
 
-  static Future<bool> privateSupported() =>
-      Platform.isWindows ? WindowsWeb.privateSupported() : _ask('privateSupported');
+  static Future<bool> privateSupported() => Platform.isWindows
+      ? WindowsWeb.privateSupported()
+      : Platform.isMacOS
+      ? Future.value(true)
+      : _ask('privateSupported');
+
+  static Future<void> openPrivateWindow() =>
+      Platform.isWindows ? WindowsWeb.openPrivateWindow() : MacWeb.openPrivateWindow();
+  static Future<void> closeWindow() => Platform.isWindows ? WindowsWeb.closeWindow() : MacWeb.closeWindow();
 
   /// Cho WebView (chưa tải gì) dùng kho cookie / dữ liệu [profile].
   static Future<bool> usePrivate(int id, String profile) => _ask('usePrivate', {'id': id, 'profile': profile});
   static Future<void> endPrivate(String profile) => _call('endPrivate', profile);
 
   /// Xóa các kho riêng tư còn sót từ lần chạy trước. true = đã sạch.
-  /// Windows: WebView2 tự xóa khi đóng.
-  static Future<bool> sweepPrivate() async => Platform.isWindows || await _ask('sweepPrivate');
+  /// Máy tính: tự mất khi đóng.
+  static Future<bool> sweepPrivate() async => isDesktop || await _ask('sweepPrivate');
 
   /// Chặn chụp màn hình và ảnh xem trước trong trình chuyển app.
   static Future<void> secure(bool on) => _call('secure', on);

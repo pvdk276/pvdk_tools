@@ -24,6 +24,7 @@ class Tabs extends ChangeNotifier {
 
   void load() {
     WebTab.onNewTab = (url, private) => open(url: url, private: private);
+    if (Native.privateWindow) return open();
     final saved = jsonDecode(prefs.getString('tabs') ?? '[]') as List;
     for (final e in saved.cast<Map<String, dynamic>>()) {
       _add(WebTab(url: e['url'] as String?, title: e['title'] as String? ?? '', desktop: e['desktop'] == true));
@@ -44,6 +45,7 @@ class Tabs extends ChangeNotifier {
   }
 
   void open({String? url, bool private = false}) {
+    private = private || Native.privateWindow;
     // Đang ở trang bắt đầu trống cùng loại thì dùng luôn tab đó.
     if (url != null && tabs.isNotEmpty && current.home && current.private == private) {
       unawaited(current.load(url));
@@ -65,6 +67,7 @@ class Tabs extends ChangeNotifier {
 
   /// Về tab thường gần nhất, giữ nguyên các tab riêng tư.
   void leavePrivate() {
+    if (Native.privateWindow) return unawaited(Native.closeWindow());
     final i = tabs.lastIndexWhere((t) => !t.private);
     if (i < 0) return open();
     _index = i;
@@ -74,6 +77,8 @@ class Tabs extends ChangeNotifier {
   void close(WebTab t) {
     final i = tabs.indexOf(t);
     if (i < 0) return;
+    // Đóng tab cuối của cửa sổ riêng tư là đóng cửa sổ.
+    if (Native.privateWindow && tabs.length == 1) return unawaited(Native.closeWindow());
     var next = current;
     tabs.removeAt(i);
     if (next == t) {
@@ -133,6 +138,7 @@ class Tabs extends ChangeNotifier {
   }
 
   void _scheduleSave() {
+    if (Native.privateWindow) return;
     _save?.cancel();
     _save = Timer(const Duration(seconds: 1), () async {
       final normal = tabs.where((t) => !t.private).toList();

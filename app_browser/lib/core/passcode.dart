@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'native.dart';
 import 'settings.dart';
 import 'store.dart';
 
@@ -33,16 +34,19 @@ class Passcode extends ChangeNotifier {
     return left <= 0 ? 0 : (left / 1000).ceil();
   }
 
-  void load() => locked = enabled;
+  /// Cửa sổ riêng tư có lớp khóa của chế độ riêng tư, không hỏi thêm lần nữa.
+  void load() => locked = enabled && !Native.privateWindow;
 
   void lock() {
-    if (!enabled || locked) return;
+    if (!enabled || locked || Native.privateWindow) return;
     locked = true;
     notifyListeners();
   }
 
   /// Kiểm tra mã. Trả thông báo lỗi, hoặc null nếu đúng.
   Future<String?> check(String code) async {
+    // Cửa sổ khác có thể vừa nhập sai.
+    await refreshShared();
     if (waitLeft > 0) return 'Thử lại sau $waitLeft giây';
     // Ghi lần thử trước khi so sánh: tắt app giữa chừng hay gửi dồn dập vẫn bị tính.
     final failed = (prefs.getInt('passcode_failed') ?? 0) + 1;

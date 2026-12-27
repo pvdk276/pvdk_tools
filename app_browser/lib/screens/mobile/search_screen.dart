@@ -6,7 +6,18 @@ import '../../core/urls.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 
-/// Ô địa chỉ / tìm kiếm toàn màn hình. Trả về URL cần mở, null nếu hủy.
+/// Trang gợi ý khi gõ địa chỉ; [query] trống thì lấy các trang vừa xem.
+List<PageLink> suggestPages(String query, {required bool private, required int limit}) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return History.instance.items.take(limit).toList();
+  final seen = <String>{};
+  return [if (private) ...Bookmarks.private.items, ...Bookmarks.instance.items, ...History.instance.items]
+      .where((p) => (p.url.toLowerCase().contains(q) || p.title.toLowerCase().contains(q)) && seen.add(p.url))
+      .take(limit)
+      .toList();
+}
+
+/// Ô địa chỉ / tìm kiếm toàn màn hình (điện thoại; màn hình lớn dùng address_bar.dart). Trả về URL cần mở, null nếu hủy.
 Future<String?> openSearch(BuildContext context, {String initial = '', bool forTv = false, bool private = false}) =>
     Navigator.push<String>(
       context,
@@ -43,17 +54,8 @@ class _SearchScreenState extends State<_SearchScreen> {
     if (v.trim().isNotEmpty) Navigator.pop(context, toUrl(v));
   }
 
-  List<PageLink> get _matches {
-    final q = _text.text.trim().toLowerCase();
-    if (q.isEmpty || _text.text == widget.initial) {
-      return History.instance.items.take(20).toList();
-    }
-    final seen = <String>{};
-    return [if (widget.private) ...Bookmarks.private.items, ...Bookmarks.instance.items, ...History.instance.items]
-        .where((p) => (p.url.toLowerCase().contains(q) || p.title.toLowerCase().contains(q)) && seen.add(p.url))
-        .take(20)
-        .toList();
-  }
+  List<PageLink> get _matches =>
+      suggestPages(_text.text == widget.initial ? '' : _text.text, private: widget.private, limit: 20);
 
   @override
   Widget build(BuildContext context) {

@@ -100,6 +100,8 @@ class WebTab extends ChangeNotifier {
               mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{},
               // macOS mặc định cho trang tự bật cửa sổ; chỉ cho khi người dùng bấm.
               javaScriptCanOpenWindowsAutomatically: Platform.isMacOS ? false : null,
+              // macOS: dấu hiệu để PrivateWindow.swift gắn kho dữ liệu riêng tư.
+              limitsNavigationsToAppBoundDomains: Platform.isMacOS && private,
             )
           : const PlatformWebViewControllerCreationParams(),
     );
@@ -111,10 +113,7 @@ class WebTab extends ChangeNotifier {
     // Phải tách kho dữ liệu trước mọi thao tác khác; không tách được thì không tải gì, tránh dùng cookie của tab thường.
     final p = c.platform;
     if (private && p is AndroidWebViewController && !await Native.usePrivate(p.webViewIdentifier, profile!)) {
-      loading = false;
-      error = 'WebView trên máy này không hỗ trợ chế độ riêng tư';
-      _notify();
-      return;
+      return _privateFailed();
     }
     await c.setJavaScriptMode(JavaScriptMode.unrestricted);
     await c.setNavigationDelegate(
@@ -181,7 +180,10 @@ class WebTab extends ChangeNotifier {
       await Native.attach(p.webViewIdentifier, privateFolder: private ? (await PrivateFiles.folder()).path : null);
     } else if (p is WebKitWebViewController) {
       await p.setAllowsBackForwardNavigationGestures(true);
-      if (Platform.isMacOS) await MacWeb.attach(p.webViewIdentifier);
+      if (Platform.isMacOS) {
+        final folder = private ? (await PrivateFiles.folder()).path : null;
+        if (!await MacWeb.attach(p.webViewIdentifier, privateFolder: folder) && private) return _privateFailed();
+      }
     }
     if (p is AndroidWebViewController) {
       await Native.attachMedia(p.webViewIdentifier, tvMediaScript);
@@ -194,6 +196,12 @@ class WebTab extends ChangeNotifier {
     _pendingUrl = null;
     _ready = true;
     if (first != null && !_disposed) await c.loadRequest(Uri.parse(first));
+  }
+
+  void _privateFailed() {
+    loading = false;
+    error = 'WebView trên máy này không hỗ trợ chế độ riêng tư';
+    _notify();
   }
 
   void _onScroll(ScrollPositionChange p) {

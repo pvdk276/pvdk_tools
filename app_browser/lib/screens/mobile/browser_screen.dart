@@ -21,6 +21,7 @@ import '../../remote/remote_client.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/home_backdrop.dart';
+import 'address_bar.dart';
 import 'chat_screen.dart';
 import 'crop_screen.dart';
 import 'family_screen.dart';
@@ -40,7 +41,14 @@ class BrowserScreen extends StatelessWidget {
   const BrowserScreen({super.key});
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => MediaQuery.removePadding(
+    context: context,
+    // Máy tính: dải tab nằm ngay trong hàng nút cửa sổ nên không chừa hàng đó.
+    removeTop: Native.isDesktop && isBigScreen(context),
+    child: _browser(),
+  );
+
+  Widget _browser() => ListenableBuilder(
     listenable: Tabs.instance,
     builder: (context, _) {
       final tab = Tabs.instance.current;
@@ -128,10 +136,7 @@ class _Page extends StatelessWidget {
               left: 0,
               right: 0,
               top: 0,
-              child: SafeArea(
-                bottom: false,
-                child: WideBar(tab, onSearch: () => _search(context, tab), onMenu: () => _showMenu(context, tab)),
-              ),
+              child: SafeArea(bottom: false, child: WideBar(tab, onMenu: () => _showMenu(context, tab))),
             )
           else if (!typing && bars)
             Positioned(
@@ -207,6 +212,7 @@ class _FullscreenState extends State<_Fullscreen> {
 }
 
 Future<void> _search(BuildContext context, WebTab tab) async {
+  if (AddressBar.edit case final edit?) return edit();
   final url = await openSearch(context, initial: tab.home ? '' : tab.url, private: tab.private);
   if (url != null) await tab.load(url);
 }
@@ -393,7 +399,7 @@ void _showMenu(BuildContext context, WebTab tab) {
           toast(saved ? 'Đã bỏ khỏi $list' : 'Đã thêm vào $list');
         },
       ),
-      (Icons.cast_rounded, 'Gửi lên TV', () => sendToTv(context, tab.url)),
+      if (!Native.privateWindow) (Icons.cast_rounded, 'Gửi lên TV', () => sendToTv(context, tab.url)),
       (
         Icons.copy_rounded,
         'Chép liên kết',
@@ -412,18 +418,28 @@ void _showMenu(BuildContext context, WebTab tab) {
       (Icons.home_rounded, 'Trang bắt đầu', tab.goHome),
     ],
     (Icons.bookmarks_rounded, 'Yêu thích', () => push(BookmarksScreen(private: tab.private))),
-    (Icons.history_rounded, 'Lịch sử', () => push(const LibraryScreen())),
-    (Icons.settings_remote_rounded, 'Điều khiển TV', () => push(const RemoteScreen())),
-    (Icons.send_rounded, 'Gửi tệp', () => push(const ShareScreen())),
-    if (tab.private) ...[
+    // Cửa sổ riêng tư chỉ để duyệt web; những việc này làm ở cửa sổ chính.
+    if (!Native.privateWindow) ...[
+      (Icons.history_rounded, 'Lịch sử', () => push(const LibraryScreen())),
+      (Icons.settings_remote_rounded, 'Điều khiển TV', () => push(const RemoteScreen())),
+      (Icons.send_rounded, 'Gửi tệp', () => push(const ShareScreen())),
+    ],
+    if (tab.private && !Native.privateWindow) ...[
       (Icons.tab_rounded, 'Về tab thường', Tabs.instance.leavePrivate),
       (Icons.delete_sweep_rounded, 'Đóng riêng tư', Tabs.instance.closePrivate),
     ],
     if (Native.hasPrivate) ...[
-      (Icons.visibility_off_rounded, 'Tab riêng tư', openPrivateTab),
+      (
+        Icons.visibility_off_rounded,
+        Native.isDesktop && !Native.privateWindow ? 'Cửa sổ riêng tư' : 'Tab riêng tư',
+        openPrivateTab,
+      ),
       (Icons.folder_special_rounded, 'Tệp riêng tư', () => push(const PrivateFilesScreen())),
     ],
-    (Icons.settings_rounded, 'Cài đặt', () => push(const SettingsScreen())),
+    if (Native.privateWindow)
+      (Icons.close_rounded, 'Đóng cửa sổ', Tabs.instance.leavePrivate)
+    else
+      (Icons.settings_rounded, 'Cài đặt', () => push(const SettingsScreen())),
   ];
   Widget panel(BuildContext c) => Glass(
     borderRadius: BorderRadius.circular(34),
@@ -495,7 +511,7 @@ void _showMenu(BuildContext context, WebTab tab) {
         child: Align(
           alignment: Alignment.topRight,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, wideBarHeight, 12, 12),
+            padding: EdgeInsets.fromLTRB(12, wideBarHeight, 12, 12),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 380),
               child: Material(type: MaterialType.transparency, child: panel(c)),

@@ -8,6 +8,7 @@ class MainFlutterWindow: NSWindow {
     let flutterViewController = FlutterViewController()
     self.contentViewController = flutterViewController
     self.title = "KP Browser"
+    WindowChrome.hideTitleBar(self)
     self.contentMinSize = NSSize(width: 420, height: 560)
     self.setContentSize(NSSize(width: 1280, height: 800))
     self.center()
@@ -15,8 +16,14 @@ class MainFlutterWindow: NSWindow {
     self.setFrameAutosaveName("KPBrowser")
 
     RegisterGeneratedPlugins(registry: flutterViewController)
-    webTools = WebTools(flutterViewController)
+    webTools = WebTools(flutterViewController, self)
 
     super.awakeFromNib()
+  }
+
+  /// Cửa sổ riêng tư còn mở thì app vẫn chạy: không để video ở cửa sổ đã đóng phát tiếp.
+  override func close() {
+    webTools?.pauseMedia()
+    super.close()
   }
 }

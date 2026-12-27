@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 import '../core/files.dart';
 import '../core/native.dart';
 import '../widgets/common.dart';
+import '../widgets/window_frame.dart';
 import 'ad_hosts.dart';
 import 'private_mode.dart';
 
@@ -24,7 +25,10 @@ class WindowsWeb extends WebViewPlatform {
   static Future<void> init() async {
     WebViewPlatform.instance = WindowsWeb();
     await windowManager.ensureInitialized();
-    await windowManager.setTitle('KP Browser');
+    await windowManager.setTitle(Native.privateWindow ? 'KP Browser – Riêng tư' : 'KP Browser');
+    // Không nằm đè khít lên cửa sổ chính.
+    if (Native.privateWindow) await windowManager.center();
+    await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
     await windowManager.setMinimumSize(const Size(420, 560));
     try {
       // Mặc định WebView2 ghi dữ liệu cạnh tệp exe, nơi thường không có quyền ghi.
@@ -53,7 +57,17 @@ class WindowsWeb extends WebViewPlatform {
   static Future<void> clearData() =>
       WindowsWebViewDataManager(const WindowsWebViewDataManagerCreationParams()).clearAllWebsiteData();
 
-  static Future<void> fullscreen(bool on) => windowManager.setFullScreen(on);
+  /// Cửa sổ riêng tư là một tiến trình khác của app; WebView2 cho hai tiến trình dùng chung thư mục dữ liệu, tab ẩn danh
+  /// không ghi gì vào đó.
+  static Future<void> openPrivateWindow() =>
+      Process.start(Platform.resolvedExecutable, ['--private'], mode: ProcessStartMode.detached);
+
+  static Future<void> closeWindow() => windowManager.close();
+
+  static Future<void> fullscreen(bool on) {
+    windowFullscreen.value = on;
+    return windowManager.setFullScreen(on);
+  }
 
   @override
   PlatformWebViewController createPlatformWebViewController(PlatformWebViewControllerCreationParams params) =>

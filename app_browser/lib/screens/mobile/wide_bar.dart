@@ -5,9 +5,10 @@ import '../../browser/private_mode.dart';
 import '../../browser/tabs.dart';
 import '../../browser/web_tab.dart';
 import '../../core/native.dart';
-import '../../core/urls.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/window_frame.dart';
+import 'address_bar.dart';
 
 /// Máy tính bảng, máy tính: đủ rộng cho dải tab và thanh địa chỉ ở trên. Điện thoại xoay ngang vẫn dùng thanh dưới.
 /// Windows, macOS: chỉ xét bề ngang vì cửa sổ thường thấp.
@@ -16,33 +17,34 @@ bool isBigScreen(BuildContext context) {
   return (Native.isDesktop ? size.width : size.shortestSide) >= 600;
 }
 
-const _tabHeight = 40.0;
+const _tabHeight = windowBarHeight;
 const _toolHeight = 48.0;
-const _margin = 8.0;
+
+/// Máy tính: thanh áp sát mép cửa sổ, hàng tab thay cho thanh tiêu đề.
+final _margin = Native.isDesktop ? 0.0 : 8.0;
 
 /// Chiều cao [WideBar], chưa tính thanh trạng thái.
-const wideBarHeight = _tabHeight + _toolHeight + _margin * 2;
+final wideBarHeight = _tabHeight + _toolHeight + _margin * 2;
 
 /// Thanh trên cùng cho màn hình lớn: dải tab, nút điều hướng và ô địa chỉ.
 class WideBar extends StatelessWidget {
-  const WideBar(this.tab, {super.key, required this.onSearch, required this.onMenu});
+  const WideBar(this.tab, {super.key, required this.onMenu});
 
   final WebTab tab;
-  final VoidCallback onSearch;
   final VoidCallback onMenu;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(_margin),
+    padding: EdgeInsets.all(_margin),
     child: SizedBox(
       height: _tabHeight + _toolHeight,
       child: Glass(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(Native.isDesktop ? 0 : 22),
         child: Material(
           type: MaterialType.transparency,
           child: Column(
             children: [
-              const SizedBox(height: _tabHeight, child: _TabStrip()),
+              const SizedBox(height: _tabHeight, child: _TabRow()),
               Expanded(child: _tools(context)),
             ],
           ),
@@ -65,7 +67,7 @@ class WideBar extends StatelessWidget {
           button(Icons.refresh_rounded, 'Tải lại', tab.home ? null : tab.reload),
           button(Icons.home_rounded, 'Trang bắt đầu', tab.home ? null : tab.goHome),
           const SizedBox(width: 6),
-          Expanded(child: _address(cs)),
+          Expanded(child: AddressBar(tab, key: ValueKey(tab.id))),
           const SizedBox(width: 6),
           if (!tab.home) ...[
             ListenableBuilder(
@@ -91,61 +93,27 @@ class WideBar extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _address(ColorScheme cs) => Material(
-    color: cs.onSurface.withValues(alpha: .08),
-    borderRadius: BorderRadius.circular(18),
-    clipBehavior: Clip.antiAlias,
-    child: InkWell(
-      onTap: onSearch,
-      child: SizedBox(
-        height: 36,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Row(
-                children: [
-                  Icon(
-                    tab.private
-                        ? Icons.visibility_off_rounded
-                        : tab.home
-                        ? Icons.search_rounded
-                        : tab.url.startsWith('https')
-                        ? Icons.lock_rounded
-                        : Icons.lock_open_rounded,
-                    size: 16,
-                    color: cs.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      tab.home ? 'Tìm hoặc nhập địa chỉ' : hostOf(tab.url),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: tab.home ? cs.onSurfaceVariant : cs.onSurface, fontSize: 15),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (tab.loading && !tab.home)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: LinearProgressIndicator(
-                  value: tab.progress == 0 ? null : tab.progress / 100,
-                  minHeight: 2.5,
-                  backgroundColor: Colors.transparent,
-                ),
-              ),
-          ],
+class _TabRow extends StatelessWidget {
+  const _TabRow();
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Native.isDesktop) return const _TabStrip();
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Phần trống sau các tab: bấm đúp như thanh tiêu đề.
+        GestureDetector(behavior: HitTestBehavior.opaque, onDoubleTap: zoomWindow),
+        ValueListenableBuilder(
+          valueListenable: windowFullscreen,
+          builder: (context, fullscreen, child) => Padding(padding: windowButtonInsets(fullscreen), child: child),
+          child: const _TabStrip(),
         ),
-      ),
-    ),
-  );
+      ],
+    );
+  }
 }
 
 class _TabStrip extends StatefulWidget {
@@ -236,7 +204,7 @@ class _TabStripState extends State<_TabStrip> {
     // Chưa nhập mã khóa thì không lộ tên trang của tab riêng tư.
     final label = t.private && (t.home || PrivateMode.instance.locked) ? 'Tab riêng tư' : t.label;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 6, 2, 2),
+      padding: EdgeInsets.fromLTRB(2, Native.isDesktop ? 4 : 6, 2, Native.isDesktop ? 4 : 2),
       child: Tooltip(
         message: label,
         waitDuration: const Duration(milliseconds: 600),

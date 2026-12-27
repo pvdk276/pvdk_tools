@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/native.dart';
 import '../core/urls.dart';
 import '../widgets/common.dart';
+import '../widgets/window_frame.dart';
 import 'ad_hosts.dart';
 import 'web_tab.dart';
 
@@ -18,27 +19,45 @@ class MacWeb {
   static Future<void> _ads = Future.value();
 
   static void init() => _channel.setMethodCallHandler((call) async {
+    if (call.method == 'fullscreen') {
+      windowFullscreen.value = call.arguments == true;
+      return;
+    }
     final value = call.arguments as String?;
     switch (call.method) {
+      case 'download' when Native.privateWindow:
+        Native.onPrivateDownload?.call(value ?? '', 'start');
+      case 'downloaded' when Native.privateWindow:
+        Native.onPrivateDownload?.call(value ?? '', 'done');
+      case 'failed' when Native.privateWindow:
+        Native.onPrivateDownload?.call(value ?? '', 'failed');
       case 'download':
         Native.onDownload?.call(value);
+      case 'failed':
+        Native.onDownload?.call(null);
       case 'downloaded':
         toast('Đã tải xong ${value ?? 'tệp'}');
       case 'newWindow':
-        if (value != null && isWeb(value)) WebTab.onNewTab?.call(value, false);
+        if (value != null && isWeb(value)) WebTab.onNewTab?.call(value, Native.privateWindow);
     }
   });
 
   /// Gọi trước khi tải trang đầu tiên; đợi danh sách chặn sẵn sàng.
-  static Future<void> attach(int id) async {
+  /// [privateFolder]: tab riêng tư. Trả false: kho dữ liệu chưa tách khỏi tab thường, không được tải trang.
+  static Future<bool> attach(int id, {String? privateFolder}) async {
     await _ads;
     try {
-      await _channel.invokeMethod<void>('attach', id);
+      return await _channel.invokeMethod<bool>('attach', {'id': id, 'privateFolder': privateFolder}) == true;
     } catch (e) {
-      // Thiếu phần này vẫn xem web được.
       debugPrint('MacWeb: $e');
+      return false;
     }
   }
+
+  static Future<void> openPrivateWindow() => _channel.invokeMethod<void>('openPrivate');
+  static Future<void> moveWindow() => _channel.invokeMethod<void>('move');
+  static Future<void> zoomWindow() => _channel.invokeMethod<void>('zoom');
+  static Future<void> closeWindow() => _channel.invokeMethod<void>('close');
 
   /// Đổi mức liên tục thì áp dụng lần lượt.
   static Future<void> setAdLevel(int level) => _ads = _ads.then((_) => _setAds(level)).catchError((Object e) {
