@@ -16,6 +16,11 @@ bool isWeb(String url) {
   return u != null && (u.scheme == 'http' || u.scheme == 'https') && u.host.isNotEmpty;
 }
 
+/// Địa chỉ đăng nhập qua Google, Facebook, Microsoft, Apple, GitHub, Firebase…: phải mở thành cửa sổ nối với trang gốc.
+/// Cùng mẫu này ở LoginPopup.kt, WebTools.swift (macOS), AppDelegate.swift (iOS).
+bool isLogin(String url) =>
+    RegExp(r'^https://[^?#]*/(gsi/|__/auth/|[^/?#]*(oauth|authorize))', caseSensitive: false).hasMatch(url);
+
 /// Tên miền gọn để hiển thị (bỏ www.).
 String hostOf(String url) {
   final h = Uri.tryParse(url)?.host ?? '';

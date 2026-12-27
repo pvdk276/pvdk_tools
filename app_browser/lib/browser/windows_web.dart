@@ -10,6 +10,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../core/files.dart';
 import '../core/native.dart';
+import '../core/urls.dart';
 import '../widgets/common.dart';
 import '../widgets/window_frame.dart';
 import 'ad_hosts.dart';
@@ -126,9 +127,12 @@ class WindowsWebController extends PlatformWebViewController {
   }) async {
     await _applyAds();
     await _c.setNewWindowDelegate((r) async {
-      final url = r.url?.toString();
+      final url = r.url?.toString() ?? '';
       // Cửa sổ trang tự bật (không do người dùng bấm) thì bỏ qua.
-      if (url != null && r.isUserGesture != false) onNewWindow(url);
+      if (r.isUserGesture == false) return r.reject();
+      // Có trang mở cửa sổ trống trước, địa chỉ đăng nhập điền sau.
+      if (url.isEmpty || url == 'about:blank' || isLogin(url)) return _openPopup(r);
+      onNewWindow(url);
       await r.reject();
     });
     await _c.setFullscreenDelegate(
@@ -140,6 +144,78 @@ class WindowsWebController extends PlatformWebViewController {
   Future<void> close() async {
     WindowsWeb._live.remove(this);
     await _c.closeWebViewSession();
+  }
+
+  /// Cửa sổ đăng nhập: vẫn nối với trang gốc (window.opener) và chung cookie với nó thì mới trả được kết quả về.
+  static Future<void> _openPopup(w.WebViewNewWindowRequest<w.PlatformWebViewController> r) async {
+    final nav = navigatorKey.currentState;
+    final child = nav == null ? null : await r.createController();
+    if (nav == null || child is! WindowsWebViewController) return r.reject();
+    if (!nav.mounted) {
+      unawaited(child.closeWebViewSession());
+      return r.reject();
+    }
+
+    // Tên miền thật, để người dùng biết đang nhập mật khẩu ở đâu.
+    final host = ValueNotifier('');
+    late final DialogRoute<void> route;
+    var closed = false;
+    void close() {
+      if (closed) return;
+      closed = true;
+      if (route.isActive) nav.removeRoute(route);
+      unawaited(child.closeWebViewSession());
+    }
+
+    route = DialogRoute<void>(
+      context: nav.context,
+      barrierDismissible: false,
+      builder: (c) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: 520,
+          height: 680,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ValueListenableBuilder(
+                        valueListenable: host,
+                        builder: (_, v, _) => Text(v, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                    IconButton(tooltip: 'Đóng', onPressed: close, icon: const Icon(Icons.close_rounded)),
+                  ],
+                ),
+              ),
+              Expanded(child: WindowsWebViewWidget(WindowsWebViewWidgetCreationParams(controller: child)).build(c)),
+            ],
+          ),
+        ),
+      ),
+    );
+    try {
+      final delegate = WindowsNavigationDelegate(const WindowsNavigationDelegateCreationParams());
+      await delegate.setOnUrlChange((c) => host.value = Uri.tryParse(c.url ?? '')?.host ?? '');
+      await child.setPlatformNavigationDelegate(delegate);
+      await child.setJavaScriptMode(w.JavaScriptMode.unrestricted);
+      // Trang tự đóng sau khi đăng nhập xong.
+      await child.setOnWindowCloseRequested(close);
+      await child.setNewWindowDelegate((n) async {
+        final url = n.url;
+        await n.reject();
+        if (url != null && isWeb('$url')) await child.loadRequest(w.LoadRequestParams(uri: url));
+      });
+      if (!await r.attach(child)) return close();
+    } catch (e) {
+      debugPrint('WindowsWeb: $e');
+      close();
+      return r.reject();
+    }
+    if (!closed) unawaited(nav.push(route).whenComplete(close));
   }
 
   // ---- Tải tệp ----

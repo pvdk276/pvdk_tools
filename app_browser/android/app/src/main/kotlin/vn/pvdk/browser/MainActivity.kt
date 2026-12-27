@@ -51,6 +51,9 @@ class MainActivity : FlutterActivity() {
     /** Đang xem web trên TV: phím remote chuyển hết cho Dart (di chuyển con trỏ) thay vì cho WebView. */
     private var captureKeys = false
 
+    /** Trên TV không dùng: con trỏ điều khiển từ xa chỉ bấm được vào cửa sổ chính. */
+    private val popups by lazy { if (Build.VERSION.SDK_INT >= 26 && !isTv()) LoginPopups(this) else null }
+
     private val tvWeb = TvWeb { channel.invokeMethod("media", it) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -78,6 +81,11 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 26) popups?.close()
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         webUrl(intent)?.let { channel.invokeMethod("openUrl", it) }
@@ -95,7 +103,10 @@ class MainActivity : FlutterActivity() {
 
         return when (call.method) {
             "info" -> mapOf("tv" to isTv(), "name" to deviceName(), "url" to initialUrl.also { initialUrl = null })
-            "attach" -> web()?.let { attachDownloads(it, call.argument<String>("privateFolder")) }
+            "attach" -> web()?.let {
+                attachDownloads(it, call.argument<String>("privateFolder"))
+                if (Build.VERSION.SDK_INT >= 26) popups?.attach(it)
+            }
             "privateSupported" -> privateSupported()
             "usePrivate" -> {
                 val web = web()
@@ -105,7 +116,10 @@ class MainActivity : FlutterActivity() {
                     true
                 }
             }
-            "endPrivate" -> clearProfile(call.arguments as String)
+            "endPrivate" -> {
+                if (Build.VERSION.SDK_INT >= 26) popups?.close(call.arguments as String)
+                clearProfile(call.arguments as String)
+            }
             "sweepPrivate" -> sweepPrivate()
             "sweepSpaces" -> sweepSpaces(call.arguments<List<String>>()!!)
             "secure" -> {

@@ -7,6 +7,7 @@ import '../../browser/spaces.dart';
 import '../../browser/tabs.dart';
 import '../../core/urls.dart';
 import '../../widgets/common.dart';
+import 'wide_bar.dart';
 
 /// Lịch sử duyệt web trên máy này.
 class LibraryScreen extends StatelessWidget {
@@ -133,7 +134,9 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(32, 80, 32, 0),
                   child: Text(
-                    'Chưa có trang nào. Khi đang xem một trang, mở menu ⋯ và chọn "Thêm yêu thích".',
+                    isBigScreen(context)
+                        ? 'Chưa có trang nào. Khi đang xem một trang, bấm ngôi sao cạnh ô địa chỉ để thêm.'
+                        : 'Chưa có trang nào. Khi đang xem một trang, mở menu ⋯ và chọn "Thêm yêu thích".',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                   ),

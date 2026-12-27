@@ -84,6 +84,10 @@ class Native {
   static Future<void> attach(int id, {String? privateFolder}) =>
       _call('attach', {'id': id, 'privateFolder': privateFolder});
 
+  /// iOS: trang mở cửa sổ đăng nhập thì hiện thành cửa sổ riêng (AppDelegate.swift).
+  static Future<void> attachPopups(int id) =>
+      const MethodChannel('vn.pvdk.browser/popups').invokeMethod<void>('attach', id);
+
   static Future<bool> _ask(String method, [Object? args]) async =>
       Platform.isAndroid && await _channel.invokeMethod<bool>(method, args) == true;
 

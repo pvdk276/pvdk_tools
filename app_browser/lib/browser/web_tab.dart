@@ -207,6 +207,8 @@ class WebTab extends ChangeNotifier {
       if (Platform.isMacOS) {
         final folder = private ? (await PrivateFiles.folder()).path : null;
         if (!await MacWeb.attach(p.webViewIdentifier, privateFolder: folder) && private) return _setupFailed();
+      } else {
+        await Native.attachPopups(p.webViewIdentifier);
       }
     }
     if (p is AndroidWebViewController) {
@@ -310,13 +312,17 @@ KPScroll.postMessage(y+','+d)},{capture:true,passive:true})})()''';
     // WebView2 đã nhận là trình duyệt Edge trên máy tính.
     if (Platform.isWindows) return;
     if (Platform.isIOS || Platform.isMacOS) {
-      await c.setUserAgent(
-        // macOS: tên mặc định thiếu phần Safari, một số trang coi là trình duyệt lạ.
-        desktop || Platform.isMacOS
-            ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
-            : null,
-      );
-      return;
+      // Tên mặc định thiếu phần Safari, một số trang (đăng nhập Google) coi là trình duyệt lạ.
+      const mac =
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+      if (desktop || Platform.isMacOS) return c.setUserAgent(mac);
+      await c.setUserAgent(null);
+      final ua = await c.getUserAgent() ?? '';
+      final v = RegExp(r' OS (\d+)_(\d+)').firstMatch(ua);
+      // iPad tự nhận là máy Mac.
+      if (v == null || !ua.contains(' Mobile/')) return c.setUserAgent(ua.contains('Macintosh') ? mac : null);
+      if (ua.contains('Safari/')) return;
+      return c.setUserAgent('${ua.replaceFirst(' Mobile/', ' Version/${v[1]}.${v[2]} Mobile/')} Safari/604.1');
     }
     await c.setUserAgent(null);
     final ua = await c.getUserAgent() ?? '';

@@ -19,6 +19,9 @@ import webview_flutter_wkwebview
     SpaceStore.listen(engineBridge.applicationRegistrar.messenger()) { id in
       FWFWebViewFlutterWKWebViewExternalAPI.webView(forIdentifier: id, withPluginRegistry: registry)
     }
+    Popups.listen(engineBridge.applicationRegistrar.messenger()) { id in
+      FWFWebViewFlutterWKWebViewExternalAPI.webView(forIdentifier: id, withPluginRegistry: registry)
+    }
   }
 
   private static func hookDataStore() {
@@ -28,6 +31,120 @@ import webview_flutter_wkwebview
       if on, let store = SpaceStore.take() { config.websiteDataStore = store }
     }
     method_setImplementation(method, imp_implementationWithBlock(replacement))
+  }
+}
+
+/// Cửa sổ nhỏ do trang web mở, thường là đăng nhập (Google, Facebook…). webview_flutter mở nó đè lên trang gốc nên trang
+/// gốc mất, không còn nơi nhận kết quả. Phía Dart: Native.attachPopups.
+enum Popups {
+  /// WKWebView chỉ giữ yếu delegate nên phải giữ hộ ở đây.
+  private static let proxies = NSMapTable<WKWebView, PopupProxy>.weakToStrongObjects()
+
+  /// Passkey trong WKWebView cần quyền do Apple cấp, app chưa có: trang (vd Google) thấy có hỗ trợ thì gọi rồi báo lỗi.
+  /// Ẩn đi để trang chuyển sang hỏi mật khẩu. Có quyền thì bỏ đoạn này.
+  private static let noPasskey =
+    "try{Object.defineProperty(window,'PublicKeyCredential',{value:undefined,configurable:true})}catch(e){}"
+
+  static func listen(_ messenger: FlutterBinaryMessenger, _ web: @escaping (Int64) -> WKWebView?) {
+    let channel = FlutterMethodChannel(name: "vn.pvdk.browser/popups", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "attach" else { return result(FlutterMethodNotImplemented) }
+      if let web = web((call.arguments as? NSNumber)?.int64Value ?? -1), proxies.object(forKey: web) == nil {
+        let proxy = PopupProxy(web.uiDelegate)
+        proxies.setObject(proxy, forKey: web)
+        web.uiDelegate = proxy
+        web.configuration.userContentController.addUserScript(
+          WKUserScript(source: noPasskey, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+      }
+      result(nil)
+    }
+  }
+
+  /// Địa chỉ đăng nhập, giống lib/core/urls.dart. Có trang mở cửa sổ trống trước, địa chỉ điền sau.
+  static func isLogin(_ url: URL?) -> Bool {
+    let url = url?.absoluteString ?? ""
+    return url.isEmpty || url == "about:blank"
+      || url.range(
+        of: "^https://[^?#]*/(gsi/|__/auth/|[^/?#]*(oauth|authorize))",
+        options: [.regularExpression, .caseInsensitive]) != nil
+  }
+}
+
+/// Đứng trước delegate của plugin: chỉ tự lo việc mở cửa sổ mới, còn lại chuyển nguyên cho plugin.
+class PopupProxy: NSObject, WKUIDelegate {
+  nonisolated(unsafe) private let inner: WKUIDelegate?
+
+  init(_ inner: WKUIDelegate?) {
+    self.inner = inner
+    super.init()
+  }
+
+  override func responds(to aSelector: Selector!) -> Bool {
+    super.responds(to: aSelector) || inner?.responds(to: aSelector) == true
+  }
+
+  override func forwardingTarget(for aSelector: Selector!) -> Any? {
+    inner?.responds(to: aSelector) == true ? inner : nil
+  }
+
+  func webView(
+    _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+    for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+  ) -> WKWebView? {
+    if windowFeatures.width != nil || windowFeatures.height != nil
+      || Popups.isLogin(navigationAction.request.url),
+      var top = webView.window?.rootViewController
+    {
+      while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+      let popup = PopupController(configuration, webView.customUserAgent)
+      let nav = UINavigationController(rootViewController: popup)
+      // Vuốt nhầm không làm mất phần đang nhập; đóng bằng nút.
+      nav.isModalInPresentation = true
+      top.present(nav, animated: true)
+      return popup.web
+    }
+    return inner?.webView?(
+      webView, createWebViewWith: configuration, for: navigationAction, windowFeatures: windowFeatures)
+  }
+}
+
+/// Tiêu đề luôn là tên miền thật để người dùng biết đang nhập mật khẩu ở đâu.
+class PopupController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+  let web: WKWebView
+
+  /// `configuration` phải đúng là bản WebKit đưa cho: nhờ nó mà cửa sổ dùng chung cookie với trang gốc.
+  init(_ configuration: WKWebViewConfiguration, _ userAgent: String?) {
+    web = WKWebView(frame: .zero, configuration: configuration)
+    super.init(nibName: nil, bundle: nil)
+    web.customUserAgent = userAgent
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    navigationItem.rightBarButtonItem = UIBarButtonItem(
+      title: "Đóng", style: .plain, target: self, action: #selector(close))
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:)") }
+
+  override func loadView() { view = web }
+
+  @objc private func close() {
+    web.stopLoading()
+    dismiss(animated: true)
+  }
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    title = webView.url?.host
+  }
+
+  /// Trang tự đóng sau khi đăng nhập xong.
+  func webViewDidClose(_ webView: WKWebView) { close() }
+
+  func webView(
+    _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+    for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+  ) -> WKWebView? {
+    webView.load(navigationAction.request)
+    return nil
   }
 }
 

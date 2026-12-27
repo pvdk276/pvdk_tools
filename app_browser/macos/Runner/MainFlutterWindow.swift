@@ -25,6 +25,7 @@ class MainFlutterWindow: NSWindow {
   /// Cửa sổ riêng tư còn mở thì app vẫn chạy: không để video ở cửa sổ đã đóng phát tiếp.
   override func close() {
     webTools?.pauseMedia()
+    webTools?.closePopups()
     super.close()
   }
 }

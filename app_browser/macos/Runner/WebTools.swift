@@ -89,8 +89,14 @@ class WebTools: NSObject {
     }
   }
 
+  /// Đóng các cửa sổ đăng nhập do trang trong cửa sổ này mở.
+  func closePopups() {
+    PopupWindow.close(openedBy: proxies.keyEnumerator().allObjects.compactMap { $0 as? WKWebView })
+  }
+
   /// Đóng cửa sổ: dừng tiếng và mạng ngay, không đợi bộ nhớ được thu hồi.
   func stopPages() {
+    closePopups()
     for case let web as WKWebView in proxies.keyEnumerator().allObjects {
       web.stopLoading()
       web.navigationDelegate = nil
@@ -128,6 +134,12 @@ class WebTools: NSObject {
 
   private static let mark = "/*KP-ads*/"
 
+  /// Passkey trong WKWebView cần quyền com.apple.developer.web-browser.public-key-credential do Apple cấp, app chưa có:
+  /// trang (vd Google) thấy có hỗ trợ thì gọi rồi báo lỗi. Ẩn đi để trang chuyển sang hỏi mật khẩu. Có quyền thì bỏ đoạn này.
+  private static let noPasskey =
+    mark
+    + "try{Object.defineProperty(window,'PublicKeyCredential',{value:undefined,configurable:true})}catch(e){}"
+
   private func applyAds(_ content: WKUserContentController, old: WKContentRuleList?) {
     if let old = old { content.remove(old) }
     if let rules = rules { content.add(rules) }
@@ -135,6 +147,9 @@ class WebTools: NSObject {
     let others = content.userScripts.filter { !$0.source.hasPrefix(WebTools.mark) }
     content.removeAllUserScripts()
     others.forEach { content.addUserScript($0) }
+    content.addUserScript(
+      WKUserScript(
+        source: WebTools.noPasskey, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     if !script.isEmpty {
       content.addUserScript(
         WKUserScript(
@@ -236,10 +251,100 @@ class WebProxy: NSObject, WKNavigationDelegate, WKUIDelegate {
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
+    // Cửa sổ nhỏ có kích thước riêng, thường là đăng nhập (Google, Facebook…): phải giữ liên kết với trang gốc
+    // (window.opener) thì mới trả được kết quả về. Còn lại mở thành tab mới.
+    if windowFeatures.width != nil || windowFeatures.height != nil
+      || PopupWindow.isLogin(navigationAction.request.url)
+    {
+      return PopupWindow.show(configuration, windowFeatures, from: webView)
+    }
     if let url = navigationAction.request.url?.absoluteString {
       channel.invokeMethod("newWindow", arguments: url)
     }
     return nil
+  }
+}
+
+/// Cửa sổ nhỏ do trang web mở. Tiêu đề luôn là tên miền thật để người dùng biết đang nhập mật khẩu ở đâu.
+class PopupWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+  private static var windows: [PopupWindow] = []
+
+  private let window: NSWindow
+  private let web: WKWebView
+  private weak var parent: WKWebView?
+
+  /// Địa chỉ đăng nhập, giống lib/core/urls.dart. Có trang mở cửa sổ trống trước, địa chỉ điền sau.
+  static func isLogin(_ url: URL?) -> Bool {
+    let url = url?.absoluteString ?? ""
+    return url.isEmpty || url == "about:blank"
+      || url.range(
+        of: "^https://[^?#]*/(gsi/|__/auth/|[^/?#]*(oauth|authorize))",
+        options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
+  /// Đóng cả cửa sổ mà trang gốc không còn: để lại thì phiên riêng tư vẫn sống.
+  static func close(openedBy parents: [WKWebView]) {
+    for popup in windows where popup.parent.map({ parents.contains($0) }) ?? true {
+      popup.window.close()
+    }
+  }
+
+  /// `configuration` phải đúng là bản WebKit đưa cho: nhờ nó mà cửa sổ dùng chung cookie với trang gốc.
+  static func show(
+    _ configuration: WKWebViewConfiguration, _ features: WKWindowFeatures, from parent: WKWebView
+  ) -> WKWebView {
+    let popup = PopupWindow(configuration, features, parent)
+    windows.append(popup)
+    return popup.web
+  }
+
+  private init(
+    _ configuration: WKWebViewConfiguration, _ features: WKWindowFeatures, _ parent: WKWebView
+  ) {
+    let width = min(max(features.width?.doubleValue ?? 500, 400), 1000)
+    let height = min(max(features.height?.doubleValue ?? 640, 480), 800)
+    let frame = NSRect(x: 0, y: 0, width: width, height: height)
+    web = WKWebView(frame: frame, configuration: configuration)
+    window = NSWindow(
+      contentRect: frame, styleMask: [.titled, .closable, .resizable], backing: .buffered,
+      defer: false)
+    super.init()
+    self.parent = parent
+    web.customUserAgent = parent.customUserAgent
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    window.isReleasedWhenClosed = false
+    window.isRestorable = false
+    window.title = ""
+    window.contentView = web
+    window.delegate = self
+    window.center()
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    window.title = webView.url?.host ?? ""
+  }
+
+  /// Trang tự đóng sau khi đăng nhập xong.
+  func webViewDidClose(_ webView: WKWebView) {
+    window.close()
+  }
+
+  func webView(
+    _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+    for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+  ) -> WKWebView? {
+    webView.load(navigationAction.request)
+    return nil
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    web.stopLoading()
+    // Đợi lượt sau: lệnh đóng có thể đang được gọi từ chính trang này.
+    DispatchQueue.main.async {
+      PopupWindow.windows.removeAll { $0 === self }
+    }
   }
 }
 
