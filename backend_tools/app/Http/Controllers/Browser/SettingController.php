@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Browser;
 
 use App\Http\Controllers\Controller;
 use App\Models\Browser\BrowserSetting;
+use App\Models\Browser\BrowserSpace;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -28,6 +29,8 @@ class SettingController extends Controller
             // TV, khi xem phim: tự phóng toàn màn hình, vẽ video trực tiếp.
             'auto_fullscreen' => 'sometimes|boolean:strict',
             'direct_video' => 'sometimes|boolean:strict',
+            // Widget ở trang bắt đầu của space Chung.
+            'widget' => ['sometimes', ...BrowserSpace::WIDGET],
         ]);
 
         return DB::transaction(function () use ($request, $scope, $data) {

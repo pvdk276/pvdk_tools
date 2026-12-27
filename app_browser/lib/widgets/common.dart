@@ -123,6 +123,28 @@ class Ambient extends StatelessWidget {
   }
 }
 
+/// Khung lớn ở cột trái trang bắt đầu.
+class PanelFrame extends StatelessWidget {
+  const PanelFrame({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      // Không dùng lớp kính mờ: khung lớn, GPU của nhiều TV box yếu.
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        color: dark ? const Color(0x80101014) : const Color(0xA6FFFFFF),
+        border: Border.all(color: Colors.white.withValues(alpha: dark ? .14 : .8)),
+      ),
+      child: Material(type: MaterialType.transparency, child: child),
+    );
+  }
+}
+
 /// Ô vuông bo góc với chữ cái đầu của trang; màu cố định theo tên miền (không tải favicon từ bên thứ ba).
 class SiteIcon extends StatelessWidget {
   const SiteIcon(this.url, {super.key, this.size = 56});

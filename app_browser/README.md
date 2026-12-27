@@ -10,6 +10,9 @@ Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS
 - Máy tính bảng (cạnh ngắn từ 600dp): dải tab, thanh địa chỉ và nút điều hướng ở trên cùng, menu xổ xuống từ góc phải.
 - Trackpad dùng được cả khi cầm dọc và xoay ngang.
 - Ảnh nền trang bắt đầu: chọn, cắt, phóng to và xem trước, lưu cả khung dọc lẫn ngang; ảnh nền của TV đặt từ điện thoại (Tùy chọn TV).
+- **Widget** ở trang bắt đầu (Cài đặt → Widget, riêng cho từng space hoặc theo space Chung): tin nhắn, AI (ChatGPT, Gemini…),
+  một trang web, hoặc tắt (`lib/browser/home_widget.dart`). Màn hình lớn hiện trong khung ở cột trái; điện thoại là một thẻ,
+  chạm để mở. AI và trang web dùng cookie của space đó. TV luôn hiện chat.
 - Cài đặt, ảnh nền và trang yêu thích lưu ở backend_tools theo tài khoản (một bộ cho TV, một bộ cho điện thoại).
   TV chỉ nạp vào RAM; trên máy còn token đăng nhập, khóa điều khiển, mã khóa app và cookie / bộ nhớ đệm của trang web.
 - **Gửi tệp** trực tiếp (WebRTC) giữa các máy cùng tài khoản đang mở app; không nối thẳng được
@@ -20,7 +23,7 @@ Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS
   quyền bị cắt khi TV đổi khóa. Điện thoại nhớ TV đã dùng 30 ngày và tự nối lại.
 - **Tin nhắn** trong gia đình: cả nhà hoặc riêng từng người; gửi ảnh, video, tệp (tối đa 200 MB), vị trí hiện tại
   hoặc vị trí trực tiếp 15 / 60 phút (máy chủ chỉ giữ vị trí mới nhất; bản đồ OpenStreetMap). Lưu ở backend_tools, tự
-  xóa sau 6 tháng. TV và màn hình lớn hiện chat ở cột trái trang bắt đầu; TV chỉ hiện tin cả nhà. Đang xem web thì tin
+  xóa sau 6 tháng. TV hiện chat ở cột trái trang bắt đầu, máy khác là widget mặc định; TV chỉ hiện tin cả nhà. Đang xem web thì tin
   mới hiện thành thông báo nổi (Pusher chỉ chở mã tin, không chở nội dung).
 - **Chế độ riêng tư** (điện thoại Android): hỏi mã khóa mỗi lần vào, cookie tách khỏi tab thường, không lưu lịch sử,
   chặn chụp màn hình. Tệp tải về nằm trong bộ nhớ riêng của app (mục Tệp riêng tư). Yêu thích riêng tư đồng bộ qua

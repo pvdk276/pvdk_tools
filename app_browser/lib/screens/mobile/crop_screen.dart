@@ -376,7 +376,7 @@ class _HomePreview extends StatelessWidget {
     final own = Bookmarks.of(space).shown;
     final links = own.isEmpty ? Bookmarks.instance.shown : own;
     final wide = !forTv && aspect > 1;
-    // Màn hình lớn xoay ngang có khung chat bên trái, xem _StartPage.
+    // Màn hình lớn xoay ngang có khung widget bên trái, xem _StartPage.
     final columns = wide && MediaQuery.sizeOf(context).shortestSide >= 480;
     final width = forTv ? 960.0 : (columns ? 600.0 : 390.0) * (wide ? aspect : 1);
     Widget tile(PageLink b, double size) => Column(

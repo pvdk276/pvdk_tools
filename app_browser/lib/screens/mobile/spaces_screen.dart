@@ -236,7 +236,7 @@ class _SpaceEditorState extends State<_SpaceEditor> {
     final spaces = Spaces.instance;
     final old = widget.space;
     if (old != null) {
-      await spaces.update(old, name, _icon, _color);
+      await spaces.update(old.id, name: name, icon: _icon, color: _color);
     } else if (spaces.items.length >= Spaces.max) {
       // Máy khác vừa tạo thêm trong lúc đang nhập.
       toast('Mỗi tài khoản tối đa ${Spaces.max} space');

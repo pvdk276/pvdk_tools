@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../browser/browsing_data.dart';
+import '../../browser/home_widget.dart';
 import '../../browser/passwords.dart';
 import '../../browser/spaces.dart';
 import '../../core/account.dart';
@@ -15,13 +16,14 @@ import 'family_screen.dart';
 import 'login_screen.dart';
 import 'passwords_screen.dart';
 import 'remote_screen.dart';
+import 'widgets_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([Account.instance, Passcode.instance]),
+    listenable: Listenable.merge([Account.instance, Passcode.instance, HomeWidgets.instance, Spaces.instance]),
     builder: (context, _) {
       final account = Account.instance;
       final passcode = Passcode.instance;
@@ -81,6 +83,18 @@ class SettingsScreen extends StatelessWidget {
                     trailing: chevron,
                     onTap: () => push(const LoginScreen()),
                   ),
+              ],
+            ),
+            Section(
+              title: 'Trang bắt đầu',
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.widgets_rounded),
+                  title: const Text('Widget'),
+                  subtitle: Text(HomeWidgets.instance.of(Spaces.instance.current.id).label),
+                  trailing: chevron,
+                  onTap: () => push(const WidgetsScreen()),
+                ),
               ],
             ),
             Section(

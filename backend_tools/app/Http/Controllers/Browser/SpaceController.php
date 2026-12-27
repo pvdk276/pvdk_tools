@@ -29,6 +29,7 @@ class SpaceController extends Controller
             'name' => 'required|string|max:40',
             'icon' => ['required', 'string', 'max:30', 'regex:/^[a-z_]+$/'],
             'color' => 'required|integer|between:0,16777215',
+            'widget' => ['sometimes', 'nullable', ...BrowserSpace::WIDGET],
         ]);
         $userId = $request->user()->id;
 

@@ -22,7 +22,7 @@ import 'windows_web.dart';
 /// Một tab trình duyệt. Android / Android TV chạy Chromium (Android System WebView);
 /// Windows chạy WebView2 (cũng là Chromium); iOS, macOS chạy WebKit (trên iOS Apple không cho app dùng nhân Chromium).
 class WebTab extends ChangeNotifier {
-  WebTab({String? url, this.title = '', this.desktop = false, this.profile, this.space = ''})
+  WebTab({String? url, this.title = '', this.desktop = false, this.profile, this.space = '', this.embedded = false})
     : _pendingUrl = url,
       url = url ?? '',
       home = url == null;
@@ -36,6 +36,9 @@ class WebTab extends ChangeNotifier {
 
   /// Space chứa tab này, xem Spaces; rỗng = space Chung.
   final String space;
+
+  /// Trang trong widget ở trang bắt đầu, không phải tab: không ghi lịch sử, không đổi giao diện cả cửa sổ.
+  final bool embedded;
 
   String url;
   String title;
@@ -249,6 +252,7 @@ class WebTab extends ChangeNotifier {
   void _onImmersive(Future<void> Function()? exit) {
     immersive = exit != null;
     _exitFullscreen = exit;
+    if (embedded) return;
     unawaited(WindowsWeb.fullscreen(immersive));
     _notify();
   }
@@ -336,7 +340,7 @@ class WebTab extends ChangeNotifier {
 
   /// Gộp nhiều lần gọi (đang cuộn, đang tải) thành tối đa 4 lần mỗi giây.
   void _sampleColor() {
-    if (Native.isTv || home || _disposed || (_colorTimer?.isActive ?? false)) return;
+    if (Native.isTv || embedded || home || _disposed || (_colorTimer?.isActive ?? false)) return;
     _colorTimer = Timer(const Duration(milliseconds: 250), _readColor);
   }
 
@@ -379,7 +383,7 @@ d=g.getImageData(0,0,1,1).data;return d[0]*65536+d[1]*256+d[2]
     canBack = await c.canGoBack();
     canForward = await c.canGoForward();
     if (_disposed || home) return;
-    if (!private && !loading && error == null) History.of(space).add(url, title);
+    if (!private && !embedded && !loading && error == null) History.of(space).add(url, title);
     _notify();
   }
 
@@ -482,7 +486,7 @@ d=g.getImageData(0,0,1,1).data;return d[0]*65536+d[1]*256+d[2]
     _refresh?.cancel();
     _colorTimer?.cancel();
     passwords.dispose();
-    if (immersive) unawaited(WindowsWeb.fullscreen(false));
+    if (immersive && !embedded) unawaited(WindowsWeb.fullscreen(false));
     if (_controller?.platform case final WindowsWebController p) {
       unawaited(p.close());
       super.dispose();

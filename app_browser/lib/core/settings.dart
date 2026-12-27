@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../browser/home_widget.dart';
 import 'api.dart';
 import 'home_background.dart';
 import 'native.dart';
@@ -40,6 +41,7 @@ class Settings {
     final token = Api.instance.token;
     if (token == null) return;
     final edits = HomeBackground.edits;
+    final widgetEdits = HomeWidgets.instance.edits;
     try {
       final res = await Api.instance.get('browser/settings/$scope');
       if (Api.instance.token != token) return;
@@ -53,6 +55,10 @@ class Settings {
       };
       final lockAfter = data['lock_after'];
       if (!Native.isTv && lockAfter is int) await Passcode.instance.applyLockAfter(lockAfter);
+      final widget = data['widget'];
+      if (!Native.isTv && widget is String && HomeWidgets.instance.edits == widgetEdits) {
+        await HomeWidgets.instance.apply(widget);
+      }
       // Vừa đổi ảnh trong lúc chờ thì bản trả về đã cũ.
       if (HomeBackground.edits == edits) {
         await HomeBackground.instance.apply(res['background'] as String?, res['background_wide'] as String?);

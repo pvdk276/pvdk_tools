@@ -16,13 +16,14 @@ import 'space_store.dart';
 import 'tabs.dart';
 
 class Space {
-  const Space(this.id, this.name, this.icon, this.color, {this.pending = false});
+  const Space(this.id, this.name, this.icon, this.color, {this.widget = '', this.pending = false});
 
   factory Space.fromJson(Map<String, dynamic> j) => Space(
     j['id'] as String,
     j['name'] as String,
     j['icon'] as String? ?? '',
     j['color'] as int? ?? 0,
+    widget: j['widget'] as String? ?? '',
     pending: j['pending'] == true,
   );
 
@@ -67,6 +68,9 @@ class Space {
   final String icon;
   final int color;
 
+  /// Widget ở trang bắt đầu, xem HomeWidget; rỗng = theo space Chung.
+  final String widget;
+
   /// Chưa gửi được lên tài khoản.
   final bool pending;
 
@@ -74,7 +78,16 @@ class Space {
   IconData get iconData => isGeneral ? Icons.public_rounded : icons[icon] ?? Icons.folder_rounded;
   Color get tint => Color(0xFF000000 | color);
 
-  Map<String, Object?> toApi() => {'name': name, 'icon': icon, 'color': color};
+  Space copy({String? name, String? icon, int? color, String? widget, required bool pending}) => Space(
+    id,
+    name ?? this.name,
+    icon ?? this.icon,
+    color ?? this.color,
+    widget: widget ?? this.widget,
+    pending: pending,
+  );
+
+  Map<String, Object?> toApi() => {'name': name, 'icon': icon, 'color': color, 'widget': widget};
   Map<String, Object?> toJson() => {'id': id, ...toApi(), if (pending) 'pending': true};
 }
 
@@ -138,8 +151,11 @@ class Spaces extends ChangeNotifier {
     return s;
   }
 
-  Future<void> update(Space s, String name, String icon, int color) async {
-    items = [for (final x in items) x.id == s.id ? Space(s.id, name, icon, color, pending: true) : x];
+  Future<void> update(String id, {String? name, String? icon, int? color, String? widget}) async {
+    items = [
+      for (final x in items)
+        x.id == id ? x.copy(name: name, icon: icon, color: color, widget: widget, pending: true) : x,
+    ];
     await _save();
     _changed();
   }
@@ -236,7 +252,7 @@ class Spaces extends ChangeNotifier {
           continue;
         }
         if (stale()) return;
-        items = [for (final x in items) identical(x, s) ? Space(s.id, s.name, s.icon, s.color) : x];
+        items = [for (final x in items) identical(x, s) ? s.copy(pending: false) : x];
       }
       final edits = HomeBackground.edits;
       final res = await Api.instance.get('browser/spaces');

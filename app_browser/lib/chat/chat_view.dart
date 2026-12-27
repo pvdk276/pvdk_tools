@@ -675,64 +675,53 @@ class _ChatPanelState extends State<ChatPanel> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      // Không dùng lớp kính mờ: khung lớn, GPU của nhiều TV box yếu.
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        color: dark ? const Color(0x80101014) : const Color(0xA6FFFFFF),
-        border: Border.all(color: Colors.white.withValues(alpha: dark ? .14 : .8)),
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: ListenableBuilder(
-          listenable: Listenable.merge([ChatService.instance, Account.instance]),
-          builder: (context, _) {
-            final chat = ChatService.instance;
-            final t = chat.thread(_picked ?? '') ?? chat.threads.firstOrNull;
-            if (t == null) return _empty(cs);
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (chat.threads.length == 1)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
-                    child: Text(
-                      t.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  )
-                else
-                  SizedBox(
-                    height: 58,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-                      children: [
-                        for (final x in chat.threads)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              showCheckmark: false,
-                              label: Text(x.unread > 0 && !Native.isTv ? '${x.name} (${x.unread})' : x.name),
-                              selected: x.key == t.key,
-                              onSelected: (_) => setState(() => _picked = x.key),
-                            ),
-                          ),
-                      ],
-                    ),
+    return PanelFrame(
+      child: ListenableBuilder(
+        listenable: Listenable.merge([ChatService.instance, Account.instance]),
+        builder: (context, _) {
+          final chat = ChatService.instance;
+          final t = chat.thread(_picked ?? '') ?? chat.threads.firstOrNull;
+          if (t == null) return _empty(cs);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (chat.threads.length == 1)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
+                  child: Text(
+                    t.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
-                const Divider(height: 1),
-                Expanded(
-                  child: ChatView(t.key, key: ValueKey(t.key), onOpenUrl: widget.onOpenUrl),
+                )
+              else
+                SizedBox(
+                  height: 58,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                    children: [
+                      for (final x in chat.threads)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            showCheckmark: false,
+                            label: Text(x.unread > 0 && !Native.isTv ? '${x.name} (${x.unread})' : x.name),
+                            selected: x.key == t.key,
+                            onSelected: (_) => setState(() => _picked = x.key),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-              ],
-            );
-          },
-        ),
+              const Divider(height: 1),
+              Expanded(
+                child: ChatView(t.key, key: ValueKey(t.key), onOpenUrl: widget.onOpenUrl),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

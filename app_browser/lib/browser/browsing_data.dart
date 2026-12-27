@@ -10,6 +10,7 @@ import '../remote/remote_client.dart';
 import '../remote/tv_controller.dart';
 import '../share/received_files.dart';
 import 'bookmarks.dart';
+import 'home_widget.dart';
 import 'passwords.dart';
 import 'private_mode.dart';
 import 'space_store.dart';
@@ -19,6 +20,14 @@ import 'windows_web.dart';
 
 /// Xóa lịch sử, tab, cookie, bộ nhớ đệm của các trang web trên máy này.
 Future<void> clearBrowsingData() async {
+  try {
+    await _clear();
+  } finally {
+    HomeWidgets.instance.release();
+  }
+}
+
+Future<void> _clear() async {
   if (Native.isTv) {
     await TvController.instance.tab.goHome();
   } else {

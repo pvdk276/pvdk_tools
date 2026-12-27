@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/native.dart';
 import '../core/store.dart';
+import 'home_widget.dart';
 import 'spaces.dart';
 import 'web_tab.dart';
 
@@ -132,11 +133,17 @@ class Tabs extends ChangeNotifier {
   /// Đóng mọi tab đang thấy; tab của space khác giữ nguyên.
   void closeShown() => _closeAll(tabs);
 
-  /// Đóng tab của mọi space.
-  void closeAll() => _closeAll(_all.toList());
+  /// Đóng tab của mọi space và trang trong widget; gọi [HomeWidgets.release] sau khi xóa xong dữ liệu.
+  void closeAll() {
+    HomeWidgets.instance.closePanel(hold: true);
+    _closeAll(_all.toList());
+  }
 
   /// Các space này vừa bị bỏ.
-  void closeSpaces(Set<String> ids) => _closeAll(_all.where((t) => !t.private && ids.contains(t.space)).toList());
+  void closeSpaces(Set<String> ids) {
+    HomeWidgets.instance.closePanel();
+    _closeAll(_all.where((t) => !t.private && ids.contains(t.space)).toList());
+  }
 
   void _closeAll(List<WebTab> old) {
     _drop(old);

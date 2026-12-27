@@ -100,7 +100,8 @@ class PasswordFiller {
       ...all.where((p) => p.space.isEmpty),
     ].where((p) => p.password == t.password && (t.username.isEmpty || p.username == t.username));
     if (same.isNotEmpty) return store.markUsed(same.first);
-    if (!store.offerSave || store.isNever(t.site, _tab.space) || Tabs.instance.current != _tab) return;
+    if (!store.offerSave || store.isNever(t.site, _tab.space)) return;
+    if (!_tab.embedded && Tabs.instance.current != _tab) return;
     final old = known.where((p) => p.username == t.username).firstOrNull;
     await askSavePassword(site: t.site, username: t.username, password: t.password, space: _tab.space, old: old);
   }

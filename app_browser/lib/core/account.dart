@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../browser/bookmarks.dart';
+import '../browser/home_widget.dart';
 import '../browser/passwords.dart';
 import '../browser/spaces.dart';
 import 'api.dart';
@@ -105,6 +106,7 @@ class Account extends ChangeNotifier {
     notifyListeners();
     if (Native.isTv) History.instance.forget();
     await HomeBackground.instance.forget();
+    await HomeWidgets.instance.forget();
     for (final k in ['auth_token', 'auth_name', 'auth_email', 'auth_skipped']) {
       await prefs.remove(k);
     }
