@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../core/home_background.dart';
 import '../browser/spaces.dart';
+import '../core/home_background.dart';
 import '../core/theme.dart';
 import 'common.dart';
 
@@ -18,11 +18,13 @@ class HomeBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: HomeBackground.of(space),
+    listenable: Listenable.merge([HomeBackground.of(space), Spaces.instance]),
     builder: (context, _) {
       final image = HomeBackground.of(space).imageFor(MediaQuery.orientationOf(context));
       if (image == null) {
-        final tint = space.isEmpty ? null : Spaces.instance.find(space)?.tint;
+        // Space Chung chưa đổi màu thì giữ nền ba màu mặc định.
+        final here = Spaces.instance.find(space) ?? Space.general;
+        final tint = here.isGeneral && Spaces.instance.color == null ? null : here.tint;
         return Ambient(
           tint: tint,
           child: Builder(builder: builder),
@@ -56,6 +58,48 @@ class HomeBackdrop extends StatelessWidget {
       );
     },
   );
+}
+
+/// Máy tính: hàng tab và thanh địa chỉ nằm ngay trên nền trang bắt đầu, cả khi đang xem trang web. Nền vẽ đúng cỡ cả cửa
+/// sổ rồi chỉ lấy phần trên cùng, nên ở trang bắt đầu nó liền với phần nền bên dưới.
+class BackdropBar extends StatelessWidget {
+  const BackdropBar({super.key, required this.space, required this.height, required this.builder});
+
+  final String space;
+  final double height;
+  final WidgetBuilder builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final full = MediaQuery.sizeOf(context).height;
+    return SizedBox(
+      height: height,
+      child: ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topCenter,
+          minHeight: full,
+          maxHeight: full,
+          child: HomeBackdrop(
+            space: space,
+            builder: (context) => Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(height: height, child: _onImage(context)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Trên ảnh thì chữ phụ màu xám khó đọc: dùng trắng hơi trong.
+  Widget _onImage(BuildContext context) {
+    final theme = Theme.of(context);
+    if (HomeBackground.of(space).image == null) return builder(context);
+    return Theme(
+      data: theme.copyWith(colorScheme: theme.colorScheme.copyWith(onSurfaceVariant: const Color(0xD9FFFFFF))),
+      child: Builder(builder: builder),
+    );
+  }
 }
 
 /// Lớp tối nhẹ trên ảnh để chữ luôn đọc được.

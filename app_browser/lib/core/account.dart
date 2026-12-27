@@ -107,6 +107,7 @@ class Account extends ChangeNotifier {
     if (Native.isTv) History.instance.forget();
     await HomeBackground.instance.forget();
     await HomeWidgets.instance.forget();
+    await Spaces.instance.applyColor(null);
     for (final k in ['auth_token', 'auth_name', 'auth_email', 'auth_skipped']) {
       await prefs.remove(k);
     }

@@ -30,28 +30,32 @@ final wideBarHeight = _tabHeight + _toolHeight + _margin * 2;
 
 /// Thanh trên cùng cho màn hình lớn: dải tab, nút điều hướng và ô địa chỉ.
 class WideBar extends StatelessWidget {
-  const WideBar(this.tab, {super.key, required this.onMenu});
+  const WideBar(this.tab, {super.key, required this.onMenu, this.glass = true});
 
   final WebTab tab;
   final VoidCallback onMenu;
+
+  /// false: trong suốt, để lộ nền phía sau (xem BackdropBar).
+  final bool glass;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.all(_margin),
     child: SizedBox(
       height: _tabHeight + _toolHeight,
-      child: Glass(
-        borderRadius: BorderRadius.circular(Native.isDesktop ? 0 : 22),
-        child: Material(
-          type: MaterialType.transparency,
-          child: Column(
-            children: [
-              const SizedBox(height: _tabHeight, child: _TabRow()),
-              Expanded(child: _tools(context)),
-            ],
-          ),
-        ),
-      ),
+      child: glass
+          ? Glass(borderRadius: BorderRadius.circular(Native.isDesktop ? 0 : 22), child: _rows(context))
+          : _rows(context),
+    ),
+  );
+
+  Widget _rows(BuildContext context) => Material(
+    type: MaterialType.transparency,
+    child: Column(
+      children: [
+        const SizedBox(height: _tabHeight, child: _TabRow()),
+        Expanded(child: _tools(context)),
+      ],
     ),
   );
 

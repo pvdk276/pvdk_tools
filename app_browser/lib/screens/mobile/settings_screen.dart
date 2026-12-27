@@ -16,6 +16,7 @@ import 'family_screen.dart';
 import 'login_screen.dart';
 import 'passwords_screen.dart';
 import 'remote_screen.dart';
+import 'spaces_screen.dart';
 import 'widgets_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -86,8 +87,30 @@ class SettingsScreen extends StatelessWidget {
               ],
             ),
             Section(
-              title: 'Trang bắt đầu',
+              title: 'Giao diện',
+              footer: 'Màu mặc định dùng cho space Chung. Mỗi space khác có màu riêng, đổi trong "Sửa space".',
               children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Màu mặc định', style: TextStyle(fontSize: 16)),
+                      const SizedBox(height: 10),
+                      ColorChoices(
+                        const [Space.defaultColor, ...Space.colors],
+                        selected: Space.general.color,
+                        onChanged: (c) async {
+                          try {
+                            await Spaces.instance.setColor(c == Space.defaultColor ? null : c);
+                          } on ApiException catch (e) {
+                            toast(e.message);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
                 ListTile(
                   leading: const Icon(Icons.widgets_rounded),
                   title: const Text('Widget'),

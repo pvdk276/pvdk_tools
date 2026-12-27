@@ -29,6 +29,8 @@ class SettingController extends Controller
             // TV, khi xem phim: tự phóng toàn màn hình, vẽ video trực tiếp.
             'auto_fullscreen' => 'sometimes|boolean:strict',
             'direct_video' => 'sometimes|boolean:strict',
+            // Màu mặc định của app (space Chung); null = màu gốc.
+            'color' => 'sometimes|nullable|integer|between:0,16777215',
             // Widget ở trang bắt đầu của space Chung.
             'widget' => ['sometimes', ...BrowserSpace::WIDGET],
         ]);

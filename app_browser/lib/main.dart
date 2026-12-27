@@ -121,11 +121,14 @@ class BrowserApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: Spaces.instance, builder: (_, _) => _app());
 
+  static final _depth = PageDepth();
+
   /// Màu chủ đạo của app theo space đang mở.
   Widget _app() => MaterialApp(
     title: AppConfig.appName,
     debugShowCheckedModeBanner: false,
     navigatorKey: navigatorKey,
+    navigatorObservers: [if (Native.isDesktop) _depth],
     scaffoldMessengerKey: messengerKey,
     theme: buildTheme(Brightness.light, seed: Spaces.instance.current.tint),
     darkTheme: buildTheme(Brightness.dark, seed: Spaces.instance.current.tint),

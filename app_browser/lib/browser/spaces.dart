@@ -8,8 +8,8 @@ import '../core/account.dart';
 import '../core/api.dart';
 import '../core/home_background.dart';
 import '../core/native.dart';
+import '../core/settings.dart';
 import '../core/store.dart';
-import '../core/theme.dart';
 import 'bookmarks.dart';
 import 'passwords.dart';
 import 'space_store.dart';
@@ -28,7 +28,10 @@ class Space {
   );
 
   /// Có sẵn, không sửa hay xóa được. Yêu thích và mật khẩu ở đây dùng được từ mọi space.
-  static final general = Space('', 'Chung', 'public', AppColors.seed.toARGB32() & 0xFFFFFF);
+  /// Màu là màu mặc định của app, đổi trong Cài đặt.
+  static Space get general => Space('', 'Chung', 'public', Spaces.instance.color ?? defaultColor);
+
+  static const defaultColor = 0x0A7AFF;
 
   static const icons = {
     'work': Icons.work_rounded,
@@ -112,6 +115,26 @@ class Spaces extends ChangeNotifier {
   String? syncError;
   Future<void>? _syncing;
   bool _dirty = false;
+
+  /// Màu mặc định người dùng chọn cho space Chung; null = màu gốc của app.
+  int? get color => prefs.getInt('app_color');
+
+  /// Số lần người dùng tự đổi màu, để bỏ kết quả đồng bộ đã cũ.
+  int colorEdits = 0;
+
+  Future<void> setColor(int? v) async {
+    colorEdits++;
+    if (Account.instance.loggedIn) await Settings.instance.save({'color': v});
+    colorEdits++;
+    await applyColor(v);
+  }
+
+  /// Bản trên tài khoản.
+  Future<void> applyColor(int? v) async {
+    if (v == color) return;
+    v == null ? await prefs.remove('app_color') : await prefs.setInt('app_color', v);
+    notifyListeners();
+  }
 
   List<Space> get all => [Space.general, ...items];
   Space get current => find(_current) ?? Space.general;

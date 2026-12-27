@@ -139,7 +139,16 @@ class _Page extends StatelessWidget {
               left: 0,
               right: 0,
               top: 0,
-              child: SafeArea(bottom: false, child: WideBar(tab, onMenu: () => _showMenu(context, tab))),
+              child: Native.isDesktop && !tab.private
+                  ? BackdropBar(
+                      space: tab.space,
+                      height: MediaQuery.paddingOf(context).top + wideBarHeight,
+                      builder: (_) => SafeArea(
+                        bottom: false,
+                        child: WideBar(tab, glass: false, onMenu: () => _showMenu(context, tab)),
+                      ),
+                    )
+                  : SafeArea(bottom: false, child: WideBar(tab, onMenu: () => _showMenu(context, tab))),
             )
           else if (!typing && bars)
             Positioned(

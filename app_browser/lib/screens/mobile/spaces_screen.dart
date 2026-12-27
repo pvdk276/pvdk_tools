@@ -200,6 +200,61 @@ class _SpacesPanel extends StatelessWidget {
   }
 }
 
+/// Ô tròn chọn được: màu hoặc biểu tượng.
+class _Choice extends StatelessWidget {
+  const _Choice({required this.tint, required this.label, required this.on, required this.onTap, required this.child});
+
+  final Color tint;
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: on,
+    label: label,
+    child: InkWell(
+      customBorder: const CircleBorder(),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: on ? tint : Colors.transparent, width: 2),
+        ),
+        child: child,
+      ),
+    ),
+  );
+}
+
+/// Bảng chọn màu chủ đạo.
+class ColorChoices extends StatelessWidget {
+  const ColorChoices(this.colors, {super.key, required this.selected, required this.onChanged});
+
+  final List<int> colors;
+  final int selected;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 4,
+    runSpacing: 4,
+    children: [
+      for (final (i, c) in colors.indexed)
+        _Choice(
+          tint: Color(0xFF000000 | c),
+          label: 'Màu ${i + 1}',
+          on: c == selected,
+          onTap: () => onChanged(c),
+          child: CircleAvatar(radius: 14, backgroundColor: Color(0xFF000000 | c)),
+        ),
+    ],
+  );
+}
+
 class _SpaceEditor extends StatefulWidget {
   const _SpaceEditor(this.space);
 
@@ -267,24 +322,6 @@ class _SpaceEditorState extends State<_SpaceEditor> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tint = Color(0xFF000000 | _color);
-    Widget choice({required String label, required bool on, required VoidCallback onTap, required Widget child}) =>
-        Semantics(
-          button: true,
-          selected: on,
-          label: label,
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            child: Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: on ? tint : Colors.transparent, width: 2),
-              ),
-              child: child,
-            ),
-          ),
-        );
     return AlertDialog(
       title: Text(widget.space == null ? 'Tạo space' : 'Sửa space'),
       content: SizedBox(
@@ -314,19 +351,7 @@ class _SpaceEditorState extends State<_SpaceEditor> {
               const SizedBox(height: 18),
               Text('Màu', style: TextStyle(color: cs.onSurfaceVariant)),
               const SizedBox(height: 6),
-              Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                children: [
-                  for (final (i, c) in Space.colors.indexed)
-                    choice(
-                      label: 'Màu ${i + 1}',
-                      on: c == _color,
-                      onTap: () => setState(() => _color = c),
-                      child: CircleAvatar(radius: 14, backgroundColor: Color(0xFF000000 | c)),
-                    ),
-                ],
-              ),
+              ColorChoices(Space.colors, selected: _color, onChanged: (c) => setState(() => _color = c)),
               const SizedBox(height: 14),
               Text('Biểu tượng', style: TextStyle(color: cs.onSurfaceVariant)),
               const SizedBox(height: 6),
@@ -335,7 +360,8 @@ class _SpaceEditorState extends State<_SpaceEditor> {
                 runSpacing: 4,
                 children: [
                   for (final e in Space.icons.entries)
-                    choice(
+                    _Choice(
+                      tint: tint,
                       label: e.key,
                       on: e.key == _icon,
                       onTap: () => setState(() => _icon = e.key),

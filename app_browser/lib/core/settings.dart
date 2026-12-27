@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../browser/home_widget.dart';
+import '../browser/spaces.dart';
 import 'api.dart';
 import 'home_background.dart';
 import 'native.dart';
@@ -41,6 +42,7 @@ class Settings {
     final token = Api.instance.token;
     if (token == null) return;
     final edits = HomeBackground.edits;
+    final colorEdits = Spaces.instance.colorEdits;
     final widgetEdits = HomeWidgets.instance.edits;
     try {
       final res = await Api.instance.get('browser/settings/$scope');
@@ -55,6 +57,9 @@ class Settings {
       };
       final lockAfter = data['lock_after'];
       if (!Native.isTv && lockAfter is int) await Passcode.instance.applyLockAfter(lockAfter);
+      if (!Native.isTv && data.containsKey('color') && Spaces.instance.colorEdits == colorEdits) {
+        await Spaces.instance.applyColor((data['color'] as num?)?.toInt());
+      }
       final widget = data['widget'];
       if (!Native.isTv && widget is String && HomeWidgets.instance.edits == widgetEdits) {
         await HomeWidgets.instance.apply(widget);
