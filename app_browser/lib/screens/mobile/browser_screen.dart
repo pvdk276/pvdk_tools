@@ -17,7 +17,6 @@ import '../../core/account.dart';
 import '../../core/native.dart';
 import '../../core/theme.dart';
 import '../../core/urls.dart';
-import '../../remote/remote_client.dart';
 import '../../widgets/common.dart';
 import '../../widgets/fullscreen.dart';
 import '../../widgets/glass.dart';
@@ -706,7 +705,6 @@ class _StartPage extends StatelessWidget {
           Bookmarks.of(space),
           History.of(space),
           Account.instance,
-          RemoteClient.instance,
           ChatService.instance,
           HomeWidgets.instance,
         ]),
@@ -714,7 +712,6 @@ class _StartPage extends StatelessWidget {
           final tt = Theme.of(context).textTheme;
           final cs = Theme.of(context).colorScheme;
           final name = Account.instance.name ?? '';
-          final remote = RemoteClient.instance;
           final screen = MediaQuery.sizeOf(context);
           // Máy tính bảng: widget bên trái, yêu thích và lịch sử bên phải. Điện thoại xoay ngang quá thấp nên giữ một cột.
           final wide = screen.width >= 840 && screen.height >= 480;
@@ -753,45 +750,32 @@ class _StartPage extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _HomeCard(
-                          icon: Icons.settings_remote_rounded,
-                          title: 'Điều khiển TV',
-                          subtitle: remote.connected ? remote.device?.name ?? 'Đã kết nối' : 'Trackpad, bàn phím',
-                          onTap: () => push(const RemoteScreen()),
-                        ),
-                      ),
-                      // Màn hình lớn đã có khung widget ở cột trái.
-                      if (!wide && item.kind != WidgetKind.off) ...[
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: item.url == null
-                              ? _HomeCard(
-                                  icon: item.icon,
-                                  title: item.label,
-                                  subtitle: unread > 0 ? '$unread tin chưa đọc' : 'Cả nhà',
-                                  badge: unread,
-                                  onTap: () => push(const ThreadsScreen()),
-                                )
-                              : _HomeCard(
-                                  icon: item.icon,
-                                  title: item.label,
-                                  subtitle: item.kind == WidgetKind.ai ? 'Trợ lý AI' : 'Mở trang',
-                                  onTap: () => Tabs.instance.current.load(item.url!),
-                                ),
-                        ),
-                      ],
-                    ],
-                  ),
+                  // Màn hình lớn đã có khung widget ở cột trái.
+                  if (!wide && item.kind != WidgetKind.off) ...[
+                    const SizedBox(height: 18),
+                    item.url == null
+                        ? _HomeCard(
+                            icon: item.icon,
+                            title: item.label,
+                            subtitle: unread > 0 ? '$unread tin chưa đọc' : 'Cả nhà',
+                            badge: unread,
+                            onTap: () => push(const ThreadsScreen()),
+                          )
+                        : _HomeCard(
+                            icon: item.icon,
+                            title: item.label,
+                            subtitle: item.kind == WidgetKind.ai ? 'Trợ lý AI' : 'Mở trang',
+                            onTap: () => Tabs.instance.current.load(item.url!),
+                          ),
+                  ],
                   const SizedBox(height: 28),
                   Text('Yêu thích', style: tt.titleLarge),
                   const SizedBox(height: 14),
                   if (bookmarks.shown.isEmpty)
                     Text(
-                      'Chưa có trang nào trong space này. Khi đang xem một trang, mở menu ⋯ và chọn "Thêm yêu thích".',
+                      isBigScreen(context)
+                          ? 'Chưa có trang nào trong space này. Khi đang xem một trang, bấm ngôi sao cạnh ô địa chỉ để thêm.'
+                          : 'Chưa có trang nào trong space này. Khi đang xem một trang, mở menu ⋯ và chọn "Thêm yêu thích".',
                       style: TextStyle(color: cs.onSurfaceVariant),
                     )
                   else
