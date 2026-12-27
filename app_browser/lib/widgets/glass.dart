@@ -15,6 +15,7 @@ class Glass extends StatelessWidget {
     this.shape = BoxShape.rectangle,
     this.tint,
     this.blur = 22,
+    this.opacity,
     this.padding,
     this.shadow = false,
   });
@@ -26,6 +27,9 @@ class Glass extends StatelessWidget {
   /// Màu nhuộm kính (vd màu nhấn cho nút chính). Mặc định: trắng / xám đậm theo chế độ.
   final Color? tint;
   final double blur;
+
+  /// Độ đậm của lớp màu (0..1). Mặc định theo chế độ sáng / tối.
+  final double? opacity;
   final EdgeInsetsGeometry? padding;
   final bool shadow;
 
@@ -42,7 +46,7 @@ class Glass extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final circle = shape == BoxShape.circle;
     final base = tint ?? (dark ? const Color(0xFF2C2C2E) : Colors.white);
-    final a = tint != null ? .82 : (dark ? (Native.isTv ? .74 : .62) : .66);
+    final a = opacity ?? (tint != null ? .82 : (dark ? (Native.isTv ? .74 : .62) : .66));
     final decoration = BoxDecoration(
       shape: shape,
       borderRadius: circle ? null : borderRadius,
@@ -51,7 +55,7 @@ class Glass extends StatelessWidget {
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: [
-          base.withValues(alpha: a + .1),
+          base.withValues(alpha: (a + .1).clamp(0, 1)),
           base.withValues(alpha: a - .06),
         ],
       ),

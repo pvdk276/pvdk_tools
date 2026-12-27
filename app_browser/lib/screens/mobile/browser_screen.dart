@@ -383,131 +383,183 @@ void _showMenu(BuildContext context, WebTab tab) {
   final saved = bookmarks.has(tab.url);
   final space = Spaces.instance.current;
   final unread = ChatService.instance.unread;
-  final items = <(IconData, String, VoidCallback)>[
-    // Màn hình lớn có nút riêng ở đầu dải tab.
-    if (Spaces.enabled && !isBigScreen(context)) (space.iconData, 'Space: ${space.name}', () => openSpaces(context)),
-    if (page) ...[
+  final wide = isBigScreen(context);
+  final window = Native.privateWindow;
+  // Màn hình lớn đã có sẵn nút yêu thích, tiến tới, trang bắt đầu, bản máy tính và space ở thanh trên cùng.
+  final groups = <(String, List<(IconData, String, VoidCallback)>)>[
+    if (page)
       (
-        saved ? Icons.star_rounded : Icons.star_border_rounded,
-        saved ? 'Bỏ yêu thích' : 'Thêm yêu thích',
-        () async {
-          await bookmarks.toggle(tab.url, tab.title);
-          final list = tab.private ? 'Yêu thích riêng tư' : 'Yêu thích';
-          toast(saved ? 'Đã bỏ khỏi $list' : 'Đã thêm vào $list');
-        },
+        'Trang này',
+        [
+          if (!wide)
+            (
+              saved ? Icons.star_rounded : Icons.star_border_rounded,
+              saved ? 'Bỏ yêu thích' : 'Thêm yêu thích',
+              () async {
+                await bookmarks.toggle(tab.url, tab.title);
+                final list = tab.private ? 'Yêu thích riêng tư' : 'Yêu thích';
+                toast(saved ? 'Đã bỏ khỏi $list' : 'Đã thêm vào $list');
+              },
+            ),
+          (
+            Icons.copy_rounded,
+            'Chép liên kết',
+            () async {
+              await Clipboard.setData(ClipboardData(text: tab.url));
+              toast('Đã chép liên kết');
+            },
+          ),
+          if (!window) (Icons.cast_rounded, 'Gửi lên TV', () => sendToTv(context, tab.url)),
+          if (!wide) ...[
+            if (!Native.isDesktop)
+              (
+                tab.desktop ? Icons.smartphone_rounded : Icons.desktop_windows_rounded,
+                tab.desktop ? 'Bản di động' : 'Bản máy tính',
+                () => tab.setDesktop(!tab.desktop),
+              ),
+            (Icons.arrow_forward_rounded, 'Tiến tới', tab.forward),
+            (Icons.home_rounded, 'Trang bắt đầu', tab.goHome),
+          ],
+        ],
       ),
-      if (!Native.privateWindow) (Icons.cast_rounded, 'Gửi lên TV', () => sendToTv(context, tab.url)),
-      (
-        Icons.copy_rounded,
-        'Chép liên kết',
-        () async {
-          await Clipboard.setData(ClipboardData(text: tab.url));
-          toast('Đã chép liên kết');
-        },
-      ),
-      (Icons.arrow_forward_ios_rounded, 'Tiến tới', tab.forward),
-      if (!Native.isDesktop)
-        (
-          tab.desktop ? Icons.smartphone_rounded : Icons.desktop_windows_rounded,
-          tab.desktop ? 'Bản di động' : 'Bản máy tính',
-          () => tab.setDesktop(!tab.desktop),
-        ),
-      (Icons.home_rounded, 'Trang bắt đầu', tab.goHome),
-    ],
-    (Icons.bookmarks_rounded, 'Yêu thích', () => push(BookmarksScreen(private: tab.private))),
-    if (page || !tab.private) (Icons.key_rounded, 'Mật khẩu', () => pickPassword(context, tab)),
+    (
+      'Duyệt web',
+      [
+        if (Spaces.enabled && !wide) (space.iconData, 'Space: ${space.name}', () => openSpaces(context)),
+        (Icons.bookmarks_rounded, 'Yêu thích', () => push(BookmarksScreen(private: tab.private))),
+        if (!window) (Icons.history_rounded, 'Lịch sử', () => push(const LibraryScreen())),
+        if (page || !tab.private) (Icons.key_rounded, 'Mật khẩu', () => pickPassword(context, tab)),
+      ],
+    ),
     // Cửa sổ riêng tư chỉ để duyệt web; những việc này làm ở cửa sổ chính.
-    if (!Native.privateWindow) ...[
-      (Icons.history_rounded, 'Lịch sử', () => push(const LibraryScreen())),
-      (Icons.forum_rounded, unread > 0 ? 'Tin nhắn ($unread)' : 'Tin nhắn', () => push(const ThreadsScreen())),
-      (Icons.settings_remote_rounded, 'Điều khiển TV', () => push(const RemoteScreen())),
-      (Icons.send_rounded, 'Gửi tệp', () => push(const ShareScreen())),
-    ],
-    if (tab.private && !Native.privateWindow) ...[
-      (Icons.tab_rounded, 'Về tab thường', Tabs.instance.leavePrivate),
-      (Icons.delete_sweep_rounded, 'Đóng riêng tư', Tabs.instance.closePrivate),
-    ],
-    if (Native.hasPrivate) ...[
+    if (!window)
       (
-        Icons.visibility_off_rounded,
-        Native.isDesktop && !Native.privateWindow ? 'Cửa sổ riêng tư' : 'Tab riêng tư',
-        openPrivateTab,
+        'Kết nối',
+        [
+          (Icons.forum_rounded, unread > 0 ? 'Tin nhắn ($unread)' : 'Tin nhắn', () => push(const ThreadsScreen())),
+          (Icons.settings_remote_rounded, 'Điều khiển TV', () => push(const RemoteScreen())),
+          (Icons.send_rounded, 'Gửi tệp', () => push(const ShareScreen())),
+        ],
       ),
-      (Icons.folder_special_rounded, 'Tệp riêng tư', () => push(const PrivateFilesScreen())),
-    ],
-    if (Native.privateWindow)
-      (Icons.close_rounded, 'Đóng cửa sổ', Tabs.instance.leavePrivate)
-    else
-      (Icons.settings_rounded, 'Cài đặt', () => push(const SettingsScreen())),
+    if (Native.hasPrivate)
+      (
+        'Riêng tư',
+        [
+          (
+            Icons.visibility_off_rounded,
+            Native.isDesktop && !window ? 'Cửa sổ riêng tư' : 'Tab riêng tư',
+            openPrivateTab,
+          ),
+          (Icons.folder_special_rounded, 'Tệp riêng tư', () => push(const PrivateFilesScreen())),
+          if (tab.private && !window) ...[
+            (Icons.tab_rounded, 'Về tab thường', Tabs.instance.leavePrivate),
+            (Icons.delete_sweep_rounded, 'Đóng riêng tư', Tabs.instance.closePrivate),
+          ],
+        ],
+      ),
   ];
+  final (lastIcon, lastLabel, lastAction) = window
+      ? (Icons.close_rounded, 'Đóng cửa sổ', Tabs.instance.leavePrivate)
+      : (Icons.settings_rounded, 'Cài đặt', () => push(const SettingsScreen()));
   Widget panel(BuildContext c) => Glass(
     borderRadius: BorderRadius.circular(34),
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
-    child: ListView(
-      shrinkWrap: true,
-      children: [
-        if (page)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-            child: Row(
-              children: [
-                SiteIcon(tab.url, size: 40),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        tab.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(c).textTheme.titleMedium,
-                      ),
-                      Text(hostOf(tab.url), style: TextStyle(color: Theme.of(c).colorScheme.onSurfaceVariant)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        LayoutBuilder(
-          builder: (c, box) => Wrap(
-            children: [
-              for (final (icon, label, action) in items)
-                SizedBox(
-                  width: box.maxWidth / 3,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: () {
-                      Navigator.pop(c);
-                      action();
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-                      child: Column(
-                        children: [
-                          Icon(icon, size: 27, color: Theme.of(c).colorScheme.primary),
-                          const SizedBox(height: 8),
-                          Text(
-                            label,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ],
-                      ),
+    // Máy tính: mờ hơn và đậm hơn. macOS không làm mờ được trang web phía sau nên phải nhờ lớp màu để chữ dễ đọc.
+    blur: Native.isDesktop ? 40 : 22,
+    opacity: Native.isDesktop ? .82 : null,
+    padding: const EdgeInsets.fromLTRB(12, 20, 12, 10),
+    // Bên trong lớp kính, để màu khi rê chuột và bấm không bị kính che.
+    child: Material(
+      type: MaterialType.transparency,
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          if (page)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+              child: Row(
+                children: [
+                  SiteIcon(tab.url, size: 40),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          tab.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(c).textTheme.titleMedium,
+                        ),
+                        Text(hostOf(tab.url), style: TextStyle(color: Theme.of(c).colorScheme.onSurfaceVariant)),
+                      ],
                     ),
                   ),
+                ],
+              ),
+            ),
+          for (final (title, items) in groups) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(c).colorScheme.onSurfaceVariant,
                 ),
-            ],
+              ),
+            ),
+            LayoutBuilder(
+              builder: (c, box) => Wrap(
+                children: [
+                  for (final (icon, label, action) in items)
+                    SizedBox(
+                      width: box.maxWidth / 4,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(18),
+                        onTap: () {
+                          Navigator.pop(c);
+                          action();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 3),
+                          child: Column(
+                            children: [
+                              Icon(icon, size: 25, color: Theme.of(c).colorScheme.primary),
+                              const SizedBox(height: 6),
+                              Text(
+                                label,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 12, height: 1.25),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const Divider(indent: 12, endIndent: 12, height: 17),
+          ],
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            leading: Icon(lastIcon),
+            title: Text(lastLabel),
+            onTap: () {
+              Navigator.pop(c);
+              lastAction();
+            },
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
   final settings = tab.private ? const RouteSettings(name: PrivateMode.route) : null;
-  if (isBigScreen(context)) {
+  if (wide) {
     showDialog<void>(
       context: context,
       barrierColor: Colors.black12,
@@ -517,10 +569,7 @@ void _showMenu(BuildContext context, WebTab tab) {
           alignment: Alignment.topRight,
           child: Padding(
             padding: EdgeInsets.fromLTRB(12, wideBarHeight, 12, 12),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 380),
-              child: Material(type: MaterialType.transparency, child: panel(c)),
-            ),
+            child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 380), child: panel(c)),
           ),
         ),
       ),
