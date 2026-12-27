@@ -105,6 +105,9 @@ class Native {
   /// Máy tính: tự mất khi đóng.
   static Future<bool> sweepPrivate() async => isDesktop || await _ask('sweepPrivate');
 
+  /// Android: bỏ kho của các space không còn trong [keep].
+  static Future<void> sweepSpaces(List<String> keep) => _call('sweepSpaces', keep);
+
   /// Chặn chụp màn hình và ảnh xem trước trong trình chuyển app.
   static Future<void> secure(bool on) => _call('secure', on);
   static Future<bool> openPrivateFile(String path) => _ask('openPrivateFile', path);

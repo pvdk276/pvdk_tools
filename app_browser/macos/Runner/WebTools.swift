@@ -24,6 +24,11 @@ class WebTools: NSObject {
     downloads = Downloads(channel)
     chrome = WindowChrome(window, channel)
     super.init()
+    SpaceStore.listen(controller.engine.binaryMessenger) { [weak controller] id in
+      controller.flatMap {
+        FWFWebViewFlutterWKWebViewExternalAPI.webView(forIdentifier: id, withPluginRegistry: $0)
+      }
+    }
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
       case "attach":

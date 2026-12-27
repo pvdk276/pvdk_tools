@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../browser/passwords.dart';
+import '../browser/spaces.dart';
 import '../core/urls.dart';
 import 'common.dart';
 
@@ -58,6 +59,7 @@ Future<void> askSavePassword({
   required String site,
   required String username,
   required String password,
+  required String space,
   SavedPassword? old,
 }) async {
   final context = navigatorKey.currentContext;
@@ -76,7 +78,9 @@ Future<void> askSavePassword({
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(hostOf(site)),
+              Text(
+                space.isEmpty ? hostOf(site) : '${hostOf(site)}  ·  Space ${Spaces.instance.find(space)?.name ?? ''}',
+              ),
               const SizedBox(height: 16),
               TextField(
                 controller: name,
@@ -102,19 +106,25 @@ Future<void> askSavePassword({
   } finally {
     dialogOpen.value = false;
   }
-  if (action == 'never') return Passwords.instance.never(site);
-  if (action == 'save') await savePassword(site, name.text, pass.text);
+  if (action == 'never') return Passwords.instance.never(site, space);
+  if (action == 'save') await savePassword(site, name.text, pass.text, space: space);
 }
 
 /// Lưu và báo kết quả. Trả false nếu không lưu được.
-Future<bool> savePassword(String site, String username, String password, {SavedPassword? replaces}) async {
+Future<bool> savePassword(
+  String site,
+  String username,
+  String password, {
+  required String space,
+  SavedPassword? replaces,
+}) async {
   final name = username.trim();
   if (name.length > Passwords.maxUsername || password.length > Passwords.maxPassword) {
     toast('Tên đăng nhập hoặc mật khẩu quá dài');
     return false;
   }
   try {
-    await Passwords.instance.put(site, name, password, replaces: replaces);
+    await Passwords.instance.put(site, name, password, space: space, replaces: replaces);
     toast('Đã lưu mật khẩu');
     return true;
   } catch (e) {

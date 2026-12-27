@@ -57,6 +57,25 @@ class WindowsWeb extends WebViewPlatform {
   static Future<void> clearData() =>
       WindowsWebViewDataManager(const WindowsWebViewDataManagerCreationParams()).clearAllWebsiteData();
 
+  /// Xóa dữ liệu của một space.
+  static Future<void> clearProfile(String name) async {
+    final c = WindowsWebController(profile: name);
+    try {
+      await c._c.createSessionDataManager().clearAllWebsiteData();
+    } finally {
+      await c.close();
+    }
+  }
+
+  static Future<void> sweepProfiles(List<String> keep) async {
+    final manager = WindowsWebViewPlatform().createPlatformWebViewProfileManager();
+    for (final p in await manager.listProfiles() ?? const <w.WebViewProfileInfo>[]) {
+      if (p.name.startsWith('space-') && !p.deletionPending && !keep.contains(p.name)) {
+        await manager.requestDeletion(p.name);
+      }
+    }
+  }
+
   /// Cửa sổ riêng tư là một tiến trình khác của app; WebView2 cho hai tiến trình dùng chung thư mục dữ liệu, tab ẩn danh
   /// không ghi gì vào đó.
   static Future<void> openPrivateWindow() =>
@@ -82,11 +101,13 @@ class WindowsWeb extends WebViewPlatform {
 }
 
 class WindowsWebController extends PlatformWebViewController {
-  WindowsWebController({this.private = false})
+  /// [profile]: kho dữ liệu riêng của space; null = kho chung.
+  WindowsWebController({this.private = false, String? profile})
     : _c = WindowsWebViewController(
         WindowsWebViewControllerCreationParams(
           // Các tab riêng tư dùng chung một kho; WebView2 tự xóa khi tab cuối cùng đóng.
           sessionMode: private ? w.WebViewSessionMode.incognito : w.WebViewSessionMode.shared,
+          profileName: profile,
         ),
       ),
       super.implementation(const PlatformWebViewControllerCreationParams()) {

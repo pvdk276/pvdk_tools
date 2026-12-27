@@ -9,14 +9,62 @@ import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 
 import '../../browser/bookmarks.dart';
+import '../../browser/spaces.dart';
 import '../../core/account.dart';
+import '../../core/api.dart';
+import '../../core/home_background.dart';
 import '../../core/passcode.dart';
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/home_backdrop.dart';
 
-/// Chọn ảnh rồi cắt / phóng to theo khung màn hình đích. Trả về JPEG, null nếu hủy.
-Future<Uint8List?> pickBackground(BuildContext context, {required bool forTv}) async {
+/// Đổi hoặc gỡ ảnh nền trang bắt đầu của một space.
+Future<void> editBackground(BuildContext context, String space) async {
+  final background = HomeBackground.of(space);
+  if (background.image != null) {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_rounded),
+              title: const Text('Chọn ảnh khác'),
+              onTap: () => Navigator.pop(c, 'pick'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.hide_image_rounded),
+              title: const Text('Dùng nền mặc định'),
+              onTap: () => Navigator.pop(c, 'clear'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == 'clear') {
+      try {
+        await background.clear();
+      } on ApiException catch (e) {
+        toast(e.message);
+      }
+    }
+    if (action != 'pick' || !context.mounted) return;
+  }
+  final image = await pickBackground(context, forTv: false, space: space);
+  if (image == null) return;
+  try {
+    await background.set(image);
+  } on ApiException catch (e) {
+    toast(e.message);
+  } catch (_) {
+    toast('Không lưu được ảnh nền');
+  }
+}
+
+/// Chọn ảnh rồi cắt / phóng to theo khung màn hình đích: TV một khung ngang, máy này cả khung dọc lẫn ngang.
+/// null nếu hủy.
+Future<BackgroundImages?> pickBackground(BuildContext context, {required bool forTv, String space = ''}) async {
   final view = View.of(context);
   final XFile? picked;
   // Trình chọn ảnh che app: không coi là rời app để khỏi bị khóa ngay.
@@ -49,12 +97,22 @@ Future<Uint8List?> pickBackground(BuildContext context, {required bool forTv}) a
     image.dispose();
     return null;
   }
+  // Cửa sổ trên máy tính có thể gần vuông hoặc rất lớn: giữ khung đủ dài và không quá cỡ máy chủ nhận.
   final screen = view.physicalSize;
-  final target = forTv ? const Size(1920, 1080) : Size(screen.shortestSide, screen.longestSide);
-  return Navigator.push<Uint8List>(
+  final long = min(max(screen.longestSide, screen.shortestSide * 1.5), 3840.0);
+  final short = long * min(screen.shortestSide / screen.longestSide, 1 / 1.5);
+  final targets = forTv ? const [Size(1920, 1080)] : [Size(short, long), Size(long, short)];
+  return Navigator.push<BackgroundImages>(
     context,
     MaterialPageRoute(
-      builder: (_) => CropScreen(image: image, target: target, forTv: forTv),
+      builder: (_) => CropScreen(
+        image: image,
+        targets: targets,
+        // Mở sẵn khung đúng hướng màn hình đang cầm.
+        initial: !forTv && screen.width > screen.height ? 1 : 0,
+        forTv: forTv,
+        space: space,
+      ),
     ),
   );
 }
@@ -106,22 +164,36 @@ class CropArea {
 }
 
 class CropScreen extends StatefulWidget {
-  const CropScreen({super.key, required this.image, required this.target, required this.forTv});
+  const CropScreen({
+    super.key,
+    required this.image,
+    required this.targets,
+    required this.initial,
+    required this.forTv,
+    required this.space,
+  });
 
   /// Màn này giữ và giải phóng ảnh.
   final ui.Image image;
-  final Size target;
+
+  /// Các khung cần cắt: chỉ một (TV), hoặc dọc rồi ngang. Mỗi khung chọn vùng ảnh riêng.
+  final List<Size> targets;
+  final int initial;
   final bool forTv;
+  final String space;
 
   @override
   State<CropScreen> createState() => _CropScreenState();
 }
 
 class _CropScreenState extends State<CropScreen> {
-  late final _area = CropArea(
-    Size(widget.image.width.toDouble(), widget.image.height.toDouble()),
-    widget.target.aspectRatio,
-  );
+  late final _areas = [
+    for (final t in widget.targets)
+      CropArea(Size(widget.image.width.toDouble(), widget.image.height.toDouble()), t.aspectRatio),
+  ];
+  late int _index = widget.initial;
+  CropArea get _area => _areas[_index];
+  Size get _target => widget.targets[_index];
   bool _preview = true;
   bool _touching = false;
   bool _saving = false;
@@ -134,22 +206,23 @@ class _CropScreenState extends State<CropScreen> {
     super.dispose();
   }
 
+  Future<Uint8List> _render(Size size, Rect source) async {
+    final recorder = ui.PictureRecorder();
+    _CropPainter.draw(Canvas(recorder), size, widget.image, source);
+    final picture = recorder.endRecording();
+    final w = size.width.round(), h = size.height.round();
+    final out = await picture.toImage(w, h);
+    picture.dispose();
+    final bytes = await out.toByteData(format: ui.ImageByteFormat.rawRgba);
+    out.dispose();
+    return encodeBackground(bytes!.buffer.asUint8List(), w, h);
+  }
+
   Future<void> _done() async {
     setState(() => _saving = true);
     try {
-      final recorder = ui.PictureRecorder();
-      _CropPainter.draw(Canvas(recorder), widget.target, widget.image, _area.rect);
-      final picture = recorder.endRecording();
-      final out = await picture.toImage(widget.target.width.round(), widget.target.height.round());
-      picture.dispose();
-      final bytes = await out.toByteData(format: ui.ImageByteFormat.rawRgba);
-      out.dispose();
-      final jpeg = await encodeBackground(
-        bytes!.buffer.asUint8List(),
-        widget.target.width.round(),
-        widget.target.height.round(),
-      );
-      if (mounted) Navigator.pop(context, jpeg);
+      final jpegs = await Future.wait([for (final (i, t) in widget.targets.indexed) _render(t, _areas[i].rect)]);
+      if (mounted) Navigator.pop(context, (main: jpegs.first, wide: jpegs.elementAtOrNull(1)));
     } catch (_) {
       toast('Không xử lý được ảnh');
       if (mounted) setState(() => _saving = false);
@@ -185,7 +258,7 @@ class _CropScreenState extends State<CropScreen> {
   );
 
   Widget _frame() => AspectRatio(
-    aspectRatio: widget.target.aspectRatio,
+    aspectRatio: _target.aspectRatio,
     child: LayoutBuilder(
       builder: (context, box) {
         Offset at(Offset p) => Offset(p.dx / box.maxWidth, p.dy / box.maxHeight);
@@ -213,7 +286,7 @@ class _CropScreenState extends State<CropScreen> {
                       children: [
                         const BackdropShade(),
                         FittedBox(
-                          child: _HomePreview(forTv: widget.forTv, aspect: widget.target.aspectRatio),
+                          child: _HomePreview(forTv: widget.forTv, space: widget.space, aspect: _target.aspectRatio),
                         ),
                       ],
                     ),
@@ -230,6 +303,24 @@ class _CropScreenState extends State<CropScreen> {
   Widget _controls() => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
+      if (widget.targets.length > 1) ...[
+        SegmentedButton<int>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: 0, icon: Icon(Icons.stay_current_portrait_rounded), label: Text('Dọc')),
+            ButtonSegment(value: 1, icon: Icon(Icons.stay_current_landscape_rounded), label: Text('Ngang')),
+          ],
+          selected: {_index},
+          onSelectionChanged: (v) => setState(() => _index = v.first),
+        ),
+        const SizedBox(height: 10),
+        const Text(
+          'Chỉnh từng khung, "Dùng ảnh" sẽ lưu cả hai',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+      ],
       const Text('Chụm hai ngón để phóng to, kéo để chọn vùng ảnh', textAlign: TextAlign.center),
       Row(
         children: [
@@ -274,15 +365,20 @@ class _CropPainter extends CustomPainter {
 
 /// Bản thu nhỏ của trang bắt đầu, đủ để thấy chữ và biểu tượng nằm đâu trên ảnh.
 class _HomePreview extends StatelessWidget {
-  const _HomePreview({required this.forTv, required this.aspect});
+  const _HomePreview({required this.forTv, required this.space, required this.aspect});
 
   final bool forTv;
+  final String space;
   final double aspect;
 
   @override
   Widget build(BuildContext context) {
-    final links = Bookmarks.instance.shown;
-    final width = forTv ? 960.0 : 390.0;
+    final own = Bookmarks.of(space).shown;
+    final links = own.isEmpty ? Bookmarks.instance.shown : own;
+    final wide = !forTv && aspect > 1;
+    // Màn hình lớn xoay ngang có khung chat bên trái, xem _StartPage.
+    final columns = wide && MediaQuery.sizeOf(context).shortestSide >= 480;
+    final width = forTv ? 960.0 : (columns ? 600.0 : 390.0) * (wide ? aspect : 1);
     Widget tile(PageLink b, double size) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -300,43 +396,64 @@ class _HomePreview extends StatelessWidget {
       child: child,
     );
     final name = Account.instance.name ?? '';
+    final title = forTv
+        ? '20:30'
+        : space.isNotEmpty
+        ? Spaces.instance.find(space)?.name ?? ''
+        : name.isEmpty
+        ? 'Xin chào'
+        : 'Chào $name';
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: forTv ? 54 : 34, fontWeight: FontWeight.w700),
+        ),
+        SizedBox(height: forTv ? 44 : 20),
+        if (forTv)
+          Wrap(
+            spacing: 16,
+            runSpacing: 16,
+            children: [
+              for (final b in links.take(5))
+                glass(SizedBox(width: 152, height: 142, child: Center(child: tile(b, 60)))),
+            ],
+          )
+        else ...[
+          glass(const SizedBox(width: double.infinity, height: 76)),
+          const SizedBox(height: 28),
+          Wrap(
+            spacing: 16,
+            runSpacing: 18,
+            children: [for (final b in links.take(wide ? 6 : 8)) SizedBox(width: 74, child: tile(b, 60))],
+          ),
+          const Spacer(),
+          if (!columns) glass(const SizedBox(width: double.infinity, height: 50)),
+        ],
+      ],
+    );
     return SizedBox(
       width: width,
       height: width / aspect,
       child: Padding(
-        padding: forTv ? const EdgeInsets.fromLTRB(56, 40, 56, 28) : const EdgeInsets.fromLTRB(20, 60, 20, 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              forTv ? '20:30' : (name.isEmpty ? 'Xin chào' : 'Chào $name'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: forTv ? 54 : 34, fontWeight: FontWeight.w700),
-            ),
-            SizedBox(height: forTv ? 44 : 20),
-            if (forTv)
-              Wrap(
-                spacing: 16,
-                runSpacing: 16,
+        padding: forTv ? const EdgeInsets.fromLTRB(56, 40, 56, 28) : EdgeInsets.fromLTRB(20, wide ? 24 : 60, 20, 20),
+        child: columns
+            ? Row(
                 children: [
-                  for (final b in links.take(5))
-                    glass(SizedBox(width: 152, height: 142, child: Center(child: tile(b, 60)))),
+                  Expanded(flex: 9, child: glass(const SizedBox.expand())),
+                  const SizedBox(width: 20),
+                  Expanded(flex: 11, child: content),
                 ],
               )
-            else ...[
-              glass(const SizedBox(width: double.infinity, height: 76)),
-              const SizedBox(height: 28),
-              Wrap(
-                spacing: 16,
-                runSpacing: 18,
-                children: [for (final b in links.take(8)) SizedBox(width: 74, child: tile(b, 60))],
+            : Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: wide ? 600 : double.infinity),
+                  child: content,
+                ),
               ),
-              const Spacer(),
-              glass(const SizedBox(width: double.infinity, height: 50)),
-            ],
-          ],
-        ),
       ),
     );
   }

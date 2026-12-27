@@ -64,7 +64,7 @@ class PasswordFiller {
   Future<void> _auto(String username) async {
     // Trang khôi phục lúc mở app có thể tải xong trước danh sách mật khẩu.
     await Passwords.instance.ready;
-    final found = Passwords.instance.forPage(_tab.url);
+    final found = Passwords.instance.forPage(_tab.url, _tab.space);
     if (found.isEmpty) return;
     // Trang đã biết tên đăng nhập (bước nhập mật khẩu riêng): chỉ điền đúng tài khoản đó.
     final match = username.isEmpty ? found : found.where((p) => p.username.toLowerCase() == username.toLowerCase());
@@ -79,7 +79,7 @@ class PasswordFiller {
 
   Future<void> _fill(SavedPassword p, {required bool force}) async {
     final url = await _tab.controller.currentUrl();
-    if (url == null || !Passwords.instance.forPage(url).any((x) => Passwords.same(x, p))) return;
+    if (url == null || !Passwords.instance.forPage(url, p.space).any((x) => Passwords.same(x, p))) return;
     final args = [p.username, p.password, force].map(jsonEncode).join(',');
     await _tab.runJs(
       '(function(){if(location.origin===${jsonEncode(Uri.parse(url).origin)}&&window.__kpPass)__kpPass.fill($args)})()',
@@ -92,12 +92,17 @@ class PasswordFiller {
     final store = Passwords.instance;
     if (t == null || DateTime.now().difference(t.at) > const Duration(minutes: 3)) return;
     if (store.broken) return;
-    final known = store.items.where((p) => p.site == t.site).toList();
-    final same = known.where((p) => p.password == t.password && (t.username.isEmpty || p.username == t.username));
+    final all = store.items.where((p) => p.site == t.site).toList();
+    final known = all.where((p) => p.space == _tab.space).toList();
+    // Vừa chọn điền mật khẩu của space Chung thì cũng không cần lưu lại.
+    final same = [
+      ...known,
+      ...all.where((p) => p.space.isEmpty),
+    ].where((p) => p.password == t.password && (t.username.isEmpty || p.username == t.username));
     if (same.isNotEmpty) return store.markUsed(same.first);
-    if (!store.offerSave || store.isNever(t.site) || Tabs.instance.current != _tab) return;
+    if (!store.offerSave || store.isNever(t.site, _tab.space) || Tabs.instance.current != _tab) return;
     final old = known.where((p) => p.username == t.username).firstOrNull;
-    await askSavePassword(site: t.site, username: t.username, password: t.password, old: old);
+    await askSavePassword(site: t.site, username: t.username, password: t.password, space: _tab.space, old: old);
   }
 
   /// Chỉ chạy ở khung chính của trang.

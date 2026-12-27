@@ -32,6 +32,7 @@
 		5A7E11132F0000010003C045 /* WebTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7E11122F0000010003C045 /* WebTools.swift */; };
 		5A7E11152F0000010003C045 /* PrivateWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7E11142F0000010003C045 /* PrivateWindow.swift */; };
 		5A7E11172F0000010003C045 /* WindowChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7E11162F0000010003C045 /* WindowChrome.swift */; };
+		5A7E11192F0000010003C045 /* SpaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7E11182F0000010003C045 /* SpaceStore.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 /* End PBXBuildFile section */
 
@@ -87,6 +88,7 @@
 		5A7E11122F0000010003C045 /* WebTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebTools.swift; sourceTree = "<group>"; };
 		5A7E11142F0000010003C045 /* PrivateWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateWindow.swift; sourceTree = "<group>"; };
 		5A7E11162F0000010003C045 /* WindowChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowChrome.swift; sourceTree = "<group>"; };
+		5A7E11182F0000010003C045 /* SpaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpaceStore.swift; sourceTree = "<group>"; };
 		5E585399D2F8544036291A13 /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		67188F2324C52CAE0DF6EBF9 /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
 		77AC4FC716CE1232FA6F30F9 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -190,6 +192,7 @@
 				5A7E11122F0000010003C045 /* WebTools.swift */,
 				5A7E11142F0000010003C045 /* PrivateWindow.swift */,
 				5A7E11162F0000010003C045 /* WindowChrome.swift */,
+				5A7E11182F0000010003C045 /* SpaceStore.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -478,6 +481,7 @@
 				5A7E11132F0000010003C045 /* WebTools.swift in Sources */,
 				5A7E11152F0000010003C045 /* PrivateWindow.swift in Sources */,
 				5A7E11172F0000010003C045 /* WindowChrome.swift in Sources */,
+				5A7E11192F0000010003C045 /* SpaceStore.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);

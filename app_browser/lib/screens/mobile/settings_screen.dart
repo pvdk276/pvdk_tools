@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../browser/browsing_data.dart';
 import '../../browser/passwords.dart';
+import '../../browser/spaces.dart';
 import '../../core/account.dart';
 import '../../core/api.dart';
 import '../../core/native.dart';
@@ -61,6 +62,7 @@ class SettingsScreen extends StatelessWidget {
                       if (!await confirmDialog(
                         'Đăng xuất?',
                         'Trang yêu thích vẫn còn trong tài khoản. Lịch sử và tab trên máy này được giữ lại.'
+                            '${Spaces.instance.items.isEmpty ? '' : '\n\nCác space được gỡ khỏi máy này cùng tab, lịch sử và phiên đăng nhập trong đó.'}'
                             '${Passwords.instance.syncing ? '\n\nMật khẩu đã đồng bộ sẽ được gỡ khỏi máy này, vẫn còn trong tài khoản.' : ''}'
                             '${Passwords.instance.unsent ? ' Có thay đổi chưa gửi được, nếu mất mạng sẽ bị mất.' : ''}',
                         ok: 'Đăng xuất',
@@ -75,7 +77,7 @@ class SettingsScreen extends StatelessWidget {
                   ListTile(
                     leading: const Icon(Icons.login_rounded),
                     title: const Text('Đăng nhập'),
-                    subtitle: const Text('Để điều khiển TV và đồng bộ trang yêu thích'),
+                    subtitle: const Text('Để điều khiển TV, đồng bộ trang yêu thích và space'),
                     trailing: chevron,
                     onTap: () => push(const LoginScreen()),
                   ),

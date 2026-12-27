@@ -12,6 +12,8 @@ import '../share/received_files.dart';
 import 'bookmarks.dart';
 import 'passwords.dart';
 import 'private_mode.dart';
+import 'space_store.dart';
+import 'spaces.dart';
 import 'tabs.dart';
 import 'windows_web.dart';
 
@@ -23,6 +25,10 @@ Future<void> clearBrowsingData() async {
     Tabs.instance.closeAll();
   }
   await History.instance.clear();
+  for (final s in Spaces.instance.items) {
+    await History.of(s.id).clear();
+    await SpaceStore.clear(s.id);
+  }
   if (Platform.isWindows) return WindowsWeb.clearData();
   await WebViewCookieManager().clearCookies();
   final c = WebViewController();
@@ -46,6 +52,7 @@ Future<void> resetApp() async {
   await PrivateFiles.instance.clear();
   await (Native.isTv ? ReceivedFiles.instance.clear() : Passwords.instance.wipe());
   await signOut();
+  await Spaces.instance.wipe();
   await HomeBackground.instance.forget();
   await Passcode.instance.clear();
 }

@@ -14,9 +14,12 @@ class PrivateWindow: NSObject, NSWindowDelegate {
   private let tools: WebTools
 
   static func show() {
-    _ = hookDataStore
+    hook()
     windows.append(PrivateWindow())
   }
+
+  /// Gọi trước khi tạo tab đầu tiên của cửa sổ chính (space cũng dùng).
+  static func hook() { _ = hookDataStore }
 
   private override init() {
     let project = FlutterDartProject()
@@ -57,6 +60,10 @@ class PrivateWindow: NSObject, NSWindowDelegate {
     guard let method = class_getInstanceMethod(WKWebViewConfiguration.self, setter) else { return }
     let replacement: @convention(block) (WKWebViewConfiguration, Bool) -> Void = { config, on in
       guard on else { return }
+      if let space = SpaceStore.take() {
+        config.websiteDataStore = space
+        return
+      }
       let store = PrivateWindow.store ?? WKWebsiteDataStore.nonPersistent()
       PrivateWindow.store = store
       config.websiteDataStore = store

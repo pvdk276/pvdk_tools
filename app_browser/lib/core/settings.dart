@@ -39,7 +39,7 @@ class Settings {
   Future<void> _sync() async {
     final token = Api.instance.token;
     if (token == null) return;
-    final edits = HomeBackground.instance.edits;
+    final edits = HomeBackground.edits;
     try {
       final res = await Api.instance.get('browser/settings/$scope');
       if (Api.instance.token != token) return;
@@ -54,8 +54,8 @@ class Settings {
       final lockAfter = data['lock_after'];
       if (!Native.isTv && lockAfter is int) await Passcode.instance.applyLockAfter(lockAfter);
       // Vừa đổi ảnh trong lúc chờ thì bản trả về đã cũ.
-      if (HomeBackground.instance.edits == edits) {
-        await HomeBackground.instance.apply(res['background'] as String?);
+      if (HomeBackground.edits == edits) {
+        await HomeBackground.instance.apply(res['background'] as String?, res['background_wide'] as String?);
       }
     } on ApiException catch (e) {
       debugPrint('Settings: $e');

@@ -107,6 +107,7 @@ class MainActivity : FlutterActivity() {
             }
             "endPrivate" -> clearProfile(call.arguments as String)
             "sweepPrivate" -> sweepPrivate()
+            "sweepSpaces" -> sweepSpaces(call.arguments<List<String>>()!!)
             "secure" -> {
                 val flag = WindowManager.LayoutParams.FLAG_SECURE
                 if (call.arguments as Boolean) window.addFlags(flag) else window.clearFlags(flag)
@@ -382,7 +383,9 @@ class MainActivity : FlutterActivity() {
                     .setMimeType(mime)
                     .addRequestHeader("User-Agent", userAgent)
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+                // Tab trong space dùng kho cookie riêng.
+                val cookies = if (privateSupported()) WebViewCompat.getProfile(web).cookieManager else CookieManager.getInstance()
+                cookies.getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
                 // Android 10+ ghi vào Download chung không cần quyền; máy cũ lưu trong thư mục của app.
                 if (Build.VERSION.SDK_INT >= 29) {
                     request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
@@ -411,6 +414,19 @@ class MainActivity : FlutterActivity() {
             WebStorageCompat.deleteBrowsingData(profile.webStorage) {}
         } else {
             profile.webStorage.deleteAllData()
+        }
+    }
+
+    /** Bỏ kho của các space đã xóa; gọi lúc mở app, khi chưa kho nào được nạp. */
+    private fun sweepSpaces(keep: List<String>) {
+        if (!privateSupported()) return
+        val store = ProfileStore.getInstance()
+        for (name in store.allProfileNames.filter { it.startsWith("space-") && it !in keep }) {
+            try {
+                store.deleteProfile(name)
+            } catch (e: IllegalStateException) {
+                clearProfile(name)
+            }
         }
     }
 

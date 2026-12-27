@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../browser/bookmarks.dart';
 import '../../browser/private_mode.dart';
+import '../../browser/spaces.dart';
 import '../../browser/tabs.dart';
 import '../../browser/web_tab.dart';
 import '../../core/native.dart';
@@ -9,6 +10,7 @@ import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/window_frame.dart';
 import 'address_bar.dart';
+import 'spaces_screen.dart';
 
 /// Máy tính bảng, máy tính: đủ rộng cho dải tab và thanh địa chỉ ở trên. Điện thoại xoay ngang vẫn dùng thanh dưới.
 /// Windows, macOS: chỉ xét bề ngang vì cửa sổ thường thấp.
@@ -55,7 +57,7 @@ class WideBar extends StatelessWidget {
 
   Widget _tools(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final bookmarks = tab.private ? Bookmarks.private : Bookmarks.instance;
+    final bookmarks = Bookmarks.forTab(private: tab.private, space: tab.space);
     Widget button(IconData icon, String tooltip, VoidCallback? onPressed) =>
         IconButton(tooltip: tooltip, icon: Icon(icon, size: 21), color: cs.onSurface, onPressed: onPressed);
     return Padding(
@@ -100,7 +102,13 @@ class _TabRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!Native.isDesktop) return const _TabStrip();
+    final row = Row(
+      children: [
+        if (Spaces.enabled) const SpaceButton(),
+        const Expanded(child: _TabStrip()),
+      ],
+    );
+    if (!Native.isDesktop) return row;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -109,7 +117,7 @@ class _TabRow extends StatelessWidget {
         ValueListenableBuilder(
           valueListenable: windowFullscreen,
           builder: (context, fullscreen, child) => Padding(padding: windowButtonInsets(fullscreen), child: child),
-          child: const _TabStrip(),
+          child: row,
         ),
       ],
     );

@@ -15,13 +15,24 @@ import '../core/store.dart';
 import '../core/urls.dart';
 
 class SavedPassword {
-  const SavedPassword(this.site, this.username, this.password, {required this.at, this.used = 0, this.pending = false});
+  const SavedPassword(
+    this.site,
+    this.username,
+    this.password, {
+    required this.at,
+    this.space = '',
+    this.folder = '',
+    this.used = 0,
+    this.pending = false,
+  });
 
   factory SavedPassword.fromJson(Map<String, dynamic> j) => SavedPassword(
     j['site'] as String,
     j['username'] as String? ?? '',
     j['password'] as String,
     at: j['at'] as int? ?? 0,
+    space: j['space'] as String? ?? '',
+    folder: j['folder'] as String? ?? '',
     used: j['used'] as int? ?? 0,
     pending: j['pending'] == true,
   );
@@ -30,6 +41,12 @@ class SavedPassword {
   final String site;
   final String username;
   final String password;
+
+  /// Space chứa mật khẩu này; rỗng = space Chung.
+  final String space;
+
+  /// Thư mục trong space Chung (tên của space đã xóa); rỗng = nằm ngoài.
+  final String folder;
 
   /// Lần sửa cuối (mili giây): hai máy cùng sửa thì bản mới hơn thắng.
   final int at;
@@ -40,10 +57,25 @@ class SavedPassword {
   /// Chưa gửi được lên tài khoản.
   final bool pending;
 
-  SavedPassword copy({int? used, bool? pending}) =>
-      SavedPassword(site, username, password, at: at, used: used ?? this.used, pending: pending ?? this.pending);
+  SavedPassword copy({String? space, String? folder, int? used, bool? pending}) => SavedPassword(
+    site,
+    username,
+    password,
+    at: at,
+    space: space ?? this.space,
+    folder: folder ?? this.folder,
+    used: used ?? this.used,
+    pending: pending ?? this.pending,
+  );
 
-  Map<String, Object?> toApi() => {'site': site, 'username': username, 'password': password, 'at': at};
+  Map<String, Object?> toApi() => {
+    'site': site,
+    'username': username,
+    'password': password,
+    'at': at,
+    if (space.isNotEmpty) 'space': space,
+    if (folder.isNotEmpty) 'folder': folder,
+  };
   Map<String, Object?> toJson() => {...toApi(), 'used': used, if (pending) 'pending': true};
 }
 
@@ -120,18 +152,28 @@ class Passwords extends ChangeNotifier {
   }
 
   /// Mật khẩu dùng được cho trang [url], mới dùng nhất đứng đầu. Lưu ở https thì không bao giờ điền vào http.
-  List<SavedPassword> forPage(String url) {
+  /// Chỉ lấy của [space]: cùng một trang, mỗi space có tài khoản riêng.
+  /// Mục trong thư mục đứng sau, để tài khoản của space đã xóa không giành chỗ tự điền ở space Chung.
+  List<SavedPassword> forPage(String url, String space) {
     final site = siteOf(url);
     if (site == null) return const [];
     return items
-        .where((p) => p.site == site || (p.site.startsWith('http:') && p.site.replaceFirst('http:', 'https:') == site))
+        .where(
+          (p) =>
+              p.space == space &&
+              (p.site == site || (p.site.startsWith('http:') && p.site.replaceFirst('http:', 'https:') == site)),
+        )
         .toList()
-      ..sort((a, b) => max(b.used, b.at).compareTo(max(a.used, a.at)));
+      ..sort((a, b) {
+        if (a.folder.isEmpty != b.folder.isEmpty) return a.folder.isEmpty ? -1 : 1;
+        return max(b.used, b.at).compareTo(max(a.used, a.at));
+      });
   }
 
   List<String> get _never => prefs.getStringList('passwords_never') ?? const [];
-  bool isNever(String site) => _never.contains(site);
-  Future<void> never(String site) => prefs.setStringList('passwords_never', {..._never, site}.toList());
+  bool isNever(String site, String space) => _never.contains('$site $space'.trim());
+  Future<void> never(String site, String space) =>
+      prefs.setStringList('passwords_never', {..._never, '$site $space'.trim()}.toList());
 
   // ---- Lưu trên máy ----
 
@@ -188,13 +230,25 @@ class Passwords extends ChangeNotifier {
   }
 
   /// Thêm hoặc sửa. [replaces]: mục đang sửa (có thể đổi cả tên đăng nhập).
-  Future<void> put(String site, String username, String password, {SavedPassword? replaces}) async {
+  Future<void> put(
+    String site,
+    String username,
+    String password, {
+    required String space,
+    SavedPassword? replaces,
+  }) async {
     await _ready;
     if (broken || Native.privateWindow) throw StateError('Không ghi được mật khẩu');
     if (_key == null) await _useKey(_random(32));
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (replaces != null && (replaces.site != site || replaces.username != username)) _drop(replaces);
-    final p = SavedPassword(site, username, password, at: now, used: now, pending: true);
+    // Sửa tài khoản nằm trong thư mục thì vẫn để ở đó, không tạo thêm bản bên ngoài.
+    final folders = [
+      for (final x in items)
+        if (x.space == space && x.site == site && x.username == username) x.folder,
+    ];
+    final folder = replaces?.folder ?? (folders.contains('') ? '' : folders.firstOrNull ?? '');
+    final p = SavedPassword(site, username, password, at: now, space: space, folder: folder, used: now, pending: true);
+    if (replaces != null && !same(replaces, p)) _drop(replaces);
     _deleted.remove(_uid(p));
     items = [...items.where((x) => !same(x, p)), p];
     await _save();
@@ -206,6 +260,31 @@ class Passwords extends ChangeNotifier {
     await _save();
     unawaited(sync());
   }
+
+  /// Space sắp bị xóa: đưa mật khẩu của nó sang space Chung, trong thư mục [folder]. Giữ nguyên giờ sửa để máy khác cùng
+  /// chuyển thì ra cùng một kết quả.
+  Future<void> moveToGeneral(String space, String folder) async {
+    await _ready;
+    final gone = items.where((p) => p.space == space).toList();
+    if (gone.isEmpty) return;
+    for (final p in gone) {
+      _drop(p);
+      // Space Chung đã có đúng tài khoản và mật khẩu này.
+      if (items.any((x) => x.space.isEmpty && _sameLogin(x, p))) continue;
+      var moved = p.copy(space: '', folder: folder, pending: true);
+      // Thư mục trùng tên đã có tài khoản này với mật khẩu khác: giữ cả hai.
+      for (var n = 2; items.any((x) => same(x, moved)); n++) {
+        moved = moved.copy(folder: '$folder ($n)');
+      }
+      _deleted.remove(_uid(moved));
+      items = [...items, moved];
+    }
+    await _save();
+    unawaited(sync());
+  }
+
+  static bool _sameLogin(SavedPassword a, SavedPassword b) =>
+      a.site == b.site && a.username == b.username && a.password == b.password;
 
   void _drop(SavedPassword p) {
     items = items.where((x) => !same(x, p)).toList();
@@ -219,7 +298,8 @@ class Passwords extends ChangeNotifier {
     await _save();
   }
 
-  static bool same(SavedPassword a, SavedPassword b) => a.site == b.site && a.username == b.username;
+  static bool same(SavedPassword a, SavedPassword b) =>
+      a.space == b.space && a.folder == b.folder && a.site == b.site && a.username == b.username;
 
   /// Xóa mọi mật khẩu khỏi máy này; bản trên tài khoản giữ nguyên.
   Future<void> wipe() async {
@@ -447,8 +527,19 @@ class Passwords extends ChangeNotifier {
   static String _hex(int bytes) => [for (final b in _random(bytes)) b.toRadixString(16).padLeft(2, '0')].join();
 
   /// Mã của một mục trên máy chủ: cùng trang và tên đăng nhập thì mọi máy ra cùng mã; không có khóa thì không dò ngược được.
-  String _uid(SavedPassword p) =>
-      h.Hmac(h.sha256, _key!).convert(utf8.encode(jsonEncode(['uid', p.site, p.username]))).toString();
+  String _uid(SavedPassword p) => h.Hmac(h.sha256, _key!)
+      .convert(
+        utf8.encode(
+          jsonEncode([
+            'uid',
+            p.site,
+            p.username,
+            if (p.space.isNotEmpty) p.space,
+            if (p.folder.isNotEmpty) 'folder/${p.folder}',
+          ]),
+        ),
+      )
+      .toString();
 
   /// [bind]: nơi dữ liệu này thuộc về; máy chủ tráo nội dung giữa các mục thì không mở được.
   static Future<String> _seal(Uint8List key, String text, String bind) async => base64Encode(

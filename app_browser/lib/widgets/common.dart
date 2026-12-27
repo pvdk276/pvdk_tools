@@ -70,7 +70,10 @@ Future<String?> promptDialog(String title, {String initial = ''}) async {
 
 /// Nền chuyển màu nhẹ để các lớp kính phía trên có thứ khúc xạ.
 class Ambient extends StatelessWidget {
-  const Ambient({super.key, required this.child});
+  const Ambient({super.key, required this.child, this.tint});
+
+  /// Màu của space đang mở; null = màu mặc định của app.
+  final Color? tint;
 
   final Widget child;
 
@@ -89,6 +92,15 @@ class Ambient extends StatelessWidget {
         ),
       ),
     );
+    // Màu của space cùng hai màu lân cận.
+    Color near(double turn) {
+      final hsl = HSLColor.fromColor(tint!);
+      return hsl.withHue((hsl.hue + turn) % 360).toColor();
+    }
+
+    final (a, b, c) = tint == null
+        ? (const Color(0xFF2AA8FF), const Color(0xFF7A5CFF), const Color(0xFF17C6B1))
+        : (tint!, near(35), near(-35));
     return ColoredBox(
       color: dark ? const Color(0xFF05070F) : AppColors.groupedLight,
       child: Stack(
@@ -98,9 +110,9 @@ class Ambient extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                blob(const Alignment(-1.1, -.9), const Color(0xFF2AA8FF), 1.1),
-                blob(const Alignment(1.2, -.3), const Color(0xFF7A5CFF), 1),
-                blob(const Alignment(-.3, 1.2), const Color(0xFF17C6B1), 1),
+                blob(const Alignment(-1.1, -.9), a, 1.1),
+                blob(const Alignment(1.2, -.3), b, 1),
+                blob(const Alignment(-.3, 1.2), c, 1),
               ],
             ),
           ),

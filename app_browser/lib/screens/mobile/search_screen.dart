@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../browser/bookmarks.dart';
 import '../../browser/private_mode.dart';
+import '../../browser/spaces.dart';
 import '../../core/urls.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
@@ -9,9 +10,16 @@ import '../../widgets/glass.dart';
 /// Trang gợi ý khi gõ địa chỉ; [query] trống thì lấy các trang vừa xem.
 List<PageLink> suggestPages(String query, {required bool private, required int limit}) {
   final q = query.trim().toLowerCase();
-  if (q.isEmpty) return History.instance.items.take(limit).toList();
+  final space = private ? '' : Spaces.instance.current.id;
+  final history = History.of(space).items;
+  if (q.isEmpty) return history.take(limit).toList();
   final seen = <String>{};
-  return [if (private) ...Bookmarks.private.items, ...Bookmarks.instance.items, ...History.instance.items]
+  return [
+        if (private) ...Bookmarks.private.items,
+        if (space.isNotEmpty) ...Bookmarks.of(space).items,
+        ...Bookmarks.instance.items,
+        ...history,
+      ]
       .where((p) => (p.url.toLowerCase().contains(q) || p.title.toLowerCase().contains(q)) && seen.add(p.url))
       .take(limit)
       .toList();

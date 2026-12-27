@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../browser/private_mode.dart';
+import '../../browser/spaces.dart';
 import '../../browser/tabs.dart';
 import '../../core/native.dart';
 import '../../core/urls.dart';
@@ -19,15 +20,16 @@ class TabsScreen extends StatelessWidget {
       listenable: Listenable.merge([Tabs.instance, PrivateMode.instance]),
       builder: (context, _) {
         final tabs = Tabs.instance.tabs;
+        final space = Spaces.instance.current;
         // Chưa nhập mã khóa thì không lộ tên trang của tab riêng tư.
         final hidden = PrivateMode.instance.locked;
         return PageScaffold(
-          title: '${tabs.length} tab',
+          title: space.isGeneral ? '${tabs.length} tab' : '${tabs.length} tab · ${space.name}',
           actions: [
             TextButton(
               onPressed: () async {
                 if (await confirmDialog('Đóng tất cả tab?', 'Đang mở ${tabs.length} tab.', ok: 'Đóng', danger: true)) {
-                  Tabs.instance.closeAll();
+                  Tabs.instance.closeShown();
                 }
               },
               child: const Text('Đóng hết'),

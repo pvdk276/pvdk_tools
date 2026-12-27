@@ -2,27 +2,37 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/home_background.dart';
+import '../browser/spaces.dart';
 import '../core/theme.dart';
 import 'common.dart';
 
-/// Nền trang bắt đầu: ảnh người dùng chọn, hoặc nền chuyển màu mặc định.
+/// Nền trang bắt đầu: ảnh người dùng chọn cho space, hoặc nền chuyển màu mặc định theo màu của space.
 class HomeBackdrop extends StatelessWidget {
-  const HomeBackdrop({super.key, required this.builder});
+  const HomeBackdrop({super.key, required this.builder, this.space = ''});
+
+  /// Space của trang bắt đầu; rỗng = space Chung.
+  final String space;
 
   /// Dựng bên dưới theme của nền: có ảnh thì luôn dùng chữ sáng.
   final WidgetBuilder builder;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: HomeBackground.instance,
+    listenable: HomeBackground.of(space),
     builder: (context, _) {
-      final image = HomeBackground.instance.image;
-      if (image == null) return Ambient(child: Builder(builder: builder));
+      final image = HomeBackground.of(space).imageFor(MediaQuery.orientationOf(context));
+      if (image == null) {
+        final tint = space.isEmpty ? null : Spaces.instance.find(space)?.tint;
+        return Ambient(
+          tint: tint,
+          child: Builder(builder: builder),
+        );
+      }
       final width = MediaQuery.sizeOf(context).longestSide * MediaQuery.devicePixelRatioOf(context);
       return AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.light,
         child: Theme(
-          data: buildTheme(Brightness.dark),
+          data: buildTheme(Brightness.dark, seed: Spaces.instance.current.tint),
           child: Stack(
             fit: StackFit.expand,
             children: [

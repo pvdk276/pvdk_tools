@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../browser/bookmarks.dart';
+import '../../browser/spaces.dart';
 import '../../browser/tabs.dart';
 import '../../core/urls.dart';
 import '../../widgets/common.dart';
@@ -23,19 +24,26 @@ class LibraryScreen extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: History.instance,
+  Widget build(BuildContext context) => _list(Spaces.instance.current);
+
+  Widget _list(Space space) => ListenableBuilder(
+    listenable: History.of(space.id),
     builder: (context, _) {
-      final items = History.instance.items;
+      final items = History.of(space.id).items;
       final cs = Theme.of(context).colorScheme;
       return PageScaffold(
-        title: 'Lịch sử',
+        title: space.isGeneral ? 'Lịch sử' : 'Lịch sử · ${space.name}',
         actions: [
           if (items.isNotEmpty)
             TextButton(
               onPressed: () async {
-                if (await confirmDialog('Xóa lịch sử?', 'Xóa toàn bộ lịch sử trên máy này.', ok: 'Xóa', danger: true)) {
-                  History.instance.clear();
+                if (await confirmDialog(
+                  'Xóa lịch sử?',
+                  'Xóa toàn bộ lịch sử ${space.isGeneral ? '' : 'của space ${space.name} '}trên máy này.',
+                  ok: 'Xóa',
+                  danger: true,
+                )) {
+                  History.of(space.id).clear();
                 }
               },
               child: const Text('Xóa'),
@@ -66,7 +74,7 @@ class LibraryScreen extends StatelessWidget {
                         trailing: IconButton(
                           tooltip: 'Xóa khỏi lịch sử',
                           icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: () => History.instance.remove(h.url),
+                          onPressed: () => History.of(space.id).remove(h.url),
                         ),
                         onTap: () {
                           Tabs.instance.open(url: h.url, private: Tabs.instance.current.private);
@@ -94,7 +102,11 @@ class BookmarksScreen extends StatefulWidget {
 }
 
 class _BookmarksScreenState extends State<BookmarksScreen> {
-  late final _store = widget.private ? Bookmarks.private : Bookmarks.instance;
+  final _space = Spaces.instance.current;
+  late final _store = Bookmarks.forTab(private: widget.private, space: _space.id);
+
+  /// Đang ở space riêng: yêu thích của space Chung hiện thêm bên dưới.
+  late final _shared = !widget.private && !_space.isGeneral;
 
   @override
   void initState() {
@@ -104,9 +116,13 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
 
   @override
   Widget build(BuildContext context) => PageScaffold(
-    title: widget.private ? 'Yêu thích riêng tư' : 'Yêu thích',
+    title: widget.private
+        ? 'Yêu thích riêng tư'
+        : _space.isGeneral
+        ? 'Yêu thích'
+        : 'Yêu thích · ${_space.name}',
     body: ListenableBuilder(
-      listenable: _store,
+      listenable: Listenable.merge([_store, Bookmarks.instance]),
       builder: (context, _) {
         final items = _store.items;
         return RefreshIndicator(
@@ -122,29 +138,50 @@ class _BookmarksScreenState extends State<BookmarksScreen> {
                     style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                   ),
                 ),
-              for (final b in items)
-                ListTile(
-                  key: ValueKey(b.url),
-                  leading: SiteIcon(b.url, size: 34),
-                  title: Text(b.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(hostOf(b.url), maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: IconButton(
-                    tooltip: 'Bỏ yêu thích',
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    onPressed: () async {
-                      final ok = await confirmDialog('Bỏ yêu thích?', b.label, ok: 'Bỏ', danger: true);
-                      if (ok && _store.has(b.url)) await _store.toggle(b.url, b.title);
-                    },
-                  ),
-                  onTap: () {
-                    Tabs.instance.open(url: b.url, private: widget.private);
-                    Navigator.pop(context);
-                  },
+              ..._rows(_store),
+              if (_shared && Bookmarks.instance.items.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 4),
+                  child: Text('Space Chung', style: Theme.of(context).textTheme.titleMedium),
                 ),
+                ..._rows(Bookmarks.instance),
+              ],
             ],
           ),
         );
       },
     ),
+  );
+
+  List<Widget> _rows(Bookmarks store) => [
+    if (store.items.isNotEmpty)
+      for (final b in store.inFolder('')) _row(store, b),
+    for (final f in store.folders)
+      ExpansionTile(
+        key: PageStorageKey('$f ${store == Bookmarks.instance}'),
+        leading: const SizedBox.square(dimension: 34, child: Icon(Icons.folder_rounded)),
+        title: Text(f, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text('${store.inFolder(f).length} trang'),
+        children: [for (final b in store.inFolder(f)) _row(store, b)],
+      ),
+  ];
+
+  Widget _row(Bookmarks store, PageLink b) => ListTile(
+    key: ValueKey((store, b.url)),
+    leading: SiteIcon(b.url, size: 34),
+    title: Text(b.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+    subtitle: Text(hostOf(b.url), maxLines: 1, overflow: TextOverflow.ellipsis),
+    trailing: IconButton(
+      tooltip: 'Bỏ yêu thích',
+      icon: const Icon(Icons.close_rounded, size: 18),
+      onPressed: () async {
+        final ok = await confirmDialog('Bỏ yêu thích?', b.label, ok: 'Bỏ', danger: true);
+        if (ok && store.has(b.url)) await store.toggle(b.url, b.title);
+      },
+    ),
+    onTap: () {
+      Tabs.instance.open(url: b.url, private: widget.private);
+      Navigator.pop(context);
+    },
   );
 }

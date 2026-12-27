@@ -5,32 +5,54 @@ import 'package:flutter/foundation.dart';
 
 import '../core/native.dart';
 import '../core/store.dart';
+import 'spaces.dart';
 import 'web_tab.dart';
 
-/// Các tab trên điện thoại; tab thường được nhớ lại sau khi đóng app, tab riêng tư thì không.
+/// Các tab trên điện thoại và máy tính; tab thường được nhớ lại sau khi đóng app, tab riêng tư thì không.
 class Tabs extends ChangeNotifier {
   Tabs._();
 
   static final instance = Tabs._();
 
-  List<WebTab> tabs = [];
-  int _index = 0;
+  /// Tab của mọi space.
+  List<WebTab> _all = [];
+  WebTab? _current;
+
+  /// Tab xem gần nhất của từng space.
+  final _last = <String, WebTab>{};
   Timer? _save;
 
   /// Kho cookie / dữ liệu riêng cho lượt riêng tư đang mở; đóng hết tab riêng tư là bỏ.
   String? _profile;
 
-  WebTab get current => tabs[_index];
+  WebTab get current => _current!;
+
+  /// Tab của space đang mở; tab riêng tư không thuộc space nào nên luôn hiện.
+  List<WebTab> get tabs => _all.where((t) => t.private || t.space == Spaces.instance.current.id).toList();
+
+  int countIn(String space) => _all.where((t) => !t.private && t.space == space).length;
 
   void load() {
     WebTab.onNewTab = (url, private) => open(url: url, private: private);
     if (Native.privateWindow) return open();
-    final saved = jsonDecode(prefs.getString('tabs') ?? '[]') as List;
-    for (final e in saved.cast<Map<String, dynamic>>()) {
-      _add(WebTab(url: e['url'] as String?, title: e['title'] as String? ?? '', desktop: e['desktop'] == true));
+    final saved = (jsonDecode(prefs.getString('tabs') ?? '[]') as List).cast<Map<String, dynamic>>();
+    for (final e in saved) {
+      final space = e['space'] as String? ?? '';
+      if (Spaces.instance.find(space) == null) continue;
+      final t = WebTab(
+        url: e['url'] as String?,
+        title: e['title'] as String? ?? '',
+        desktop: e['desktop'] == true,
+        space: space,
+      );
+      _add(t);
+      if (e['on'] == true) _last[space] = t;
     }
-    if (tabs.isEmpty) _add(WebTab());
-    _index = (prefs.getInt('tab_index') ?? 0).clamp(0, tabs.length - 1);
+    // Bản cũ, chưa có space, nhớ tab đang xem theo số thứ tự.
+    if (_last.isEmpty && _all.isNotEmpty) {
+      _last[_all.first.space] = _all[(prefs.getInt('tab_index') ?? 0).clamp(0, _all.length - 1)];
+    }
+    showSpace();
     // App bị tắt khi còn tab riêng tư: dọn dữ liệu còn sót.
     if (prefs.getBool('private_used') == true) unawaited(_sweep());
   }
@@ -39,39 +61,45 @@ class Tabs extends ChangeNotifier {
     if (await Native.sweepPrivate()) await prefs.remove('private_used');
   }
 
-  void _add(WebTab t) {
-    tabs.add(t);
+  WebTab _add(WebTab t) {
+    _all.add(t);
     t.addListener(_scheduleSave);
+    return t;
+  }
+
+  void _show(WebTab t) {
+    _current = t;
+    if (!t.private) _last[t.space] = t;
+    _changed();
+  }
+
+  /// Hiện tab xem gần nhất của space đang mở, chưa có thì mở trang bắt đầu.
+  void showSpace() {
+    final space = Spaces.instance.current.id;
+    _show(_last[space] ?? _all.where((t) => !t.private && t.space == space).lastOrNull ?? _add(WebTab(space: space)));
   }
 
   void open({String? url, bool private = false}) {
     private = private || Native.privateWindow;
+    final now = _current;
     // Đang ở trang bắt đầu trống cùng loại thì dùng luôn tab đó.
-    if (url != null && tabs.isNotEmpty && current.home && current.private == private) {
-      unawaited(current.load(url));
+    if (url != null && now != null && now.home && now.private == private) {
+      unawaited(now.load(url));
       return;
     }
     if (private && _profile == null) {
       _profile = 'private-${DateTime.now().microsecondsSinceEpoch}';
       unawaited(prefs.setBool('private_used', true));
     }
-    _add(WebTab(url: url, profile: private ? _profile : null));
-    _index = tabs.length - 1;
-    _changed();
+    _show(_add(WebTab(url: url, profile: private ? _profile : null, space: private ? '' : Spaces.instance.current.id)));
   }
 
-  void select(WebTab t) {
-    _index = tabs.indexOf(t);
-    _changed();
-  }
+  void select(WebTab t) => _show(t);
 
   /// Về tab thường gần nhất, giữ nguyên các tab riêng tư.
   void leavePrivate() {
     if (Native.privateWindow) return unawaited(Native.closeWindow());
-    final i = tabs.lastIndexWhere((t) => !t.private);
-    if (i < 0) return open();
-    _index = i;
-    _changed();
+    showSpace();
   }
 
   void close(WebTab t) {
@@ -79,45 +107,50 @@ class Tabs extends ChangeNotifier {
     if (i < 0) return;
     // Đóng tab cuối của cửa sổ riêng tư là đóng cửa sổ.
     if (Native.privateWindow && tabs.length == 1) return unawaited(Native.closeWindow());
-    var next = current;
-    tabs.removeAt(i);
-    if (next == t) {
+    _drop([t]);
+    if (_current == t) {
       // Ưu tiên tab liền kề cùng loại; không tự nhảy từ tab thường vào tab riêng tư.
-      final same = tabs.where((x) => x.private == t.private).toList();
-      final pool = same.isNotEmpty ? same : tabs.where((x) => !x.private).toList();
-      if (pool.isEmpty) {
-        _add(WebTab());
-        next = tabs.last;
-      } else {
-        next = pool.lastWhere((x) => tabs.indexOf(x) < i, orElse: () => pool.first);
-      }
+      final left = tabs;
+      final same = left.where((x) => x.private == t.private).toList();
+      final pool = same.isNotEmpty ? same : left.where((x) => !x.private).toList();
+      pool.isEmpty ? showSpace() : _show(pool.lastWhere((x) => left.indexOf(x) < i, orElse: () => pool.first));
+    } else {
+      _changed();
     }
-    _index = tabs.indexOf(next);
-    _changed();
-    t.dispose();
-    _endPrivate();
+    _dispose([t]);
   }
 
   void closePrivate() {
-    final old = tabs.where((t) => t.private).toList();
+    final old = _all.where((t) => t.private).toList();
     if (old.isEmpty) return;
     if (current.private) leavePrivate();
-    final next = current;
-    tabs.removeWhere((t) => t.private);
-    _index = tabs.indexOf(next);
+    _drop(old);
     _changed();
-    for (final t in old) {
-      t.dispose();
-    }
-    _endPrivate();
+    _dispose(old);
   }
 
-  void closeAll() {
-    final old = tabs;
-    tabs = [];
-    _add(WebTab());
-    _index = 0;
-    _changed();
+  /// Đóng mọi tab đang thấy; tab của space khác giữ nguyên.
+  void closeShown() => _closeAll(tabs);
+
+  /// Đóng tab của mọi space.
+  void closeAll() => _closeAll(_all.toList());
+
+  /// Các space này vừa bị bỏ.
+  void closeSpaces(Set<String> ids) => _closeAll(_all.where((t) => !t.private && ids.contains(t.space)).toList());
+
+  void _closeAll(List<WebTab> old) {
+    _drop(old);
+    old.contains(_current) ? showSpace() : _changed();
+    _dispose(old);
+  }
+
+  void _drop(List<WebTab> old) {
+    _all = _all.where((t) => !old.contains(t)).toList();
+    _last.removeWhere((_, t) => old.contains(t));
+  }
+
+  /// Gọi sau khi giao diện đã chuyển sang tab khác.
+  void _dispose(List<WebTab> old) {
     for (final t in old) {
       t.dispose();
     }
@@ -126,7 +159,7 @@ class Tabs extends ChangeNotifier {
 
   void _endPrivate() {
     final name = _profile;
-    if (name == null || tabs.any((t) => t.private)) return;
+    if (name == null || _all.any((t) => t.private)) return;
     _profile = null;
     // Chờ trang vừa đóng dừng hẳn, tránh ghi lại sau khi xóa. Lượt sau dùng kho khác nên không ảnh hưởng.
     Timer(const Duration(seconds: 1), () => unawaited(Native.endPrivate(name)));
@@ -141,12 +174,18 @@ class Tabs extends ChangeNotifier {
     if (Native.privateWindow) return;
     _save?.cancel();
     _save = Timer(const Duration(seconds: 1), () async {
-      final normal = tabs.where((t) => !t.private).toList();
-      if (!current.private) await prefs.setInt('tab_index', normal.indexOf(current));
       await prefs.setString(
         'tabs',
         jsonEncode([
-          for (final t in normal) {'url': t.home ? null : t.url, 'title': t.title, 'desktop': t.desktop},
+          for (final t in _all)
+            if (!t.private)
+              {
+                'url': t.home ? null : t.url,
+                'title': t.title,
+                'desktop': t.desktop,
+                if (t.space.isNotEmpty) 'space': t.space,
+                if (_last[t.space] == t) 'on': true,
+              },
         ]),
       );
     });

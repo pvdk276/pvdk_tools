@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'browser/bookmarks.dart';
 import 'browser/passwords.dart';
 import 'browser/private_mode.dart';
+import 'browser/spaces.dart';
 import 'browser/tabs.dart';
 import 'browser/windows_web.dart';
 import 'chat/chat_banner.dart';
@@ -48,6 +49,7 @@ Future<void> main(List<String> args) async {
   Bookmarks.private.load();
   History.instance.load();
   Passwords.instance.load();
+  Spaces.instance.load();
   Native.onDownload = (name) => toast(name == null ? 'Không tải được tệp này' : 'Đang tải $name');
   if (Native.privateWindow) return _startPrivate();
   await HomeBackground.instance.load();
@@ -75,6 +77,7 @@ Future<void> main(List<String> args) async {
     unawaited(Bookmarks.instance.sync());
     unawaited(Bookmarks.private.sync());
     unawaited(Passwords.instance.sync());
+    unawaited(Spaces.instance.sync());
     unawaited(Settings.instance.sync());
     ShareService.instance.onIncoming = () {
       if (!ShareScreen.visible) {
@@ -116,13 +119,16 @@ class BrowserApp extends StatelessWidget {
   const BrowserApp({super.key});
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Spaces.instance, builder: (_, _) => _app());
+
+  /// Màu chủ đạo của app theo space đang mở.
+  Widget _app() => MaterialApp(
     title: AppConfig.appName,
     debugShowCheckedModeBanner: false,
     navigatorKey: navigatorKey,
     scaffoldMessengerKey: messengerKey,
-    theme: buildTheme(Brightness.light),
-    darkTheme: buildTheme(Brightness.dark),
+    theme: buildTheme(Brightness.light, seed: Spaces.instance.current.tint),
+    darkTheme: buildTheme(Brightness.dark, seed: Spaces.instance.current.tint),
     // TV đặt trong phòng tối, xem từ xa: luôn dùng nền tối.
     // Cửa sổ riêng tư luôn tối để phân biệt với cửa sổ thường.
     themeMode: Native.isTv || Native.privateWindow ? ThemeMode.dark : ThemeMode.system,

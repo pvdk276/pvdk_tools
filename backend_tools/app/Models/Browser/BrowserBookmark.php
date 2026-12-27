@@ -18,6 +18,6 @@ class BrowserBookmark extends Model
 
     public function toApi(): array
     {
-        return ['title' => $this->title, 'url' => $this->url];
+        return ['title' => $this->title, 'url' => $this->url, 'folder' => $this->folder ?? ''];
     }
 }

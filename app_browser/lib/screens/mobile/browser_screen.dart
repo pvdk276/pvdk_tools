@@ -7,13 +7,12 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../browser/bookmarks.dart';
 import '../../browser/private_mode.dart';
+import '../../browser/spaces.dart';
 import '../../browser/tabs.dart';
 import '../../browser/web_tab.dart';
 import '../../chat/chat_service.dart';
 import '../../chat/chat_view.dart';
 import '../../core/account.dart';
-import '../../core/api.dart';
-import '../../core/home_background.dart';
 import '../../core/native.dart';
 import '../../core/theme.dart';
 import '../../core/urls.dart';
@@ -32,6 +31,7 @@ import 'remote_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'share_screen.dart';
+import 'spaces_screen.dart';
 import 'tabs_screen.dart';
 import 'wide_bar.dart';
 
@@ -112,7 +112,7 @@ class _Page extends StatelessWidget {
             Builder(
               builder: (context) => MediaQuery(
                 data: _belowBar(context, wide),
-                child: tab.private ? PrivateHome(tab) : const _StartPage(),
+                child: tab.private ? PrivateHome(tab) : _StartPage(tab.space),
               ),
             )
           else
@@ -156,7 +156,9 @@ class _Page extends StatelessWidget {
                           Stack(alignment: Alignment.bottomCenter, children: [...previous, ?current]),
                       child: Theme(
                         key: ValueKey(mini),
-                        data: brightness == theme.brightness ? theme : buildTheme(brightness),
+                        data: brightness == theme.brightness
+                            ? theme
+                            : buildTheme(brightness, seed: Spaces.instance.current.tint),
                         child: mini ? _MiniBar(tab) : _BottomBar(tab),
                       ),
                     ),
@@ -317,7 +319,10 @@ class _BottomBar extends StatelessWidget {
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(7),
-                        border: Border.all(color: cs.onSurface, width: 1.8),
+                        border: Border.all(
+                          color: Spaces.instance.current.isGeneral ? cs.onSurface : cs.primary,
+                          width: 1.8,
+                        ),
                       ),
                       child: Text(
                         count > 99 ? '∞' : '$count',
@@ -387,9 +392,12 @@ void _showMenu(BuildContext context, WebTab tab) {
   );
 
   final page = !tab.home;
-  final bookmarks = tab.private ? Bookmarks.private : Bookmarks.instance;
+  final bookmarks = Bookmarks.forTab(private: tab.private, space: tab.space);
   final saved = bookmarks.has(tab.url);
+  final space = Spaces.instance.current;
   final items = <(IconData, String, VoidCallback)>[
+    // Màn hình lớn có nút riêng ở đầu dải tab.
+    if (Spaces.enabled && !isBigScreen(context)) (space.iconData, 'Space: ${space.name}', () => openSpaces(context)),
     if (page) ...[
       (
         saved ? Icons.star_rounded : Icons.star_border_rounded,
@@ -491,7 +499,13 @@ void _showMenu(BuildContext context, WebTab tab) {
                         children: [
                           Icon(icon, size: 27, color: Theme.of(c).colorScheme.primary),
                           const SizedBox(height: 8),
-                          Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
+                          Text(
+                            label,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 13),
+                          ),
                         ],
                       ),
                     ),
@@ -567,49 +581,6 @@ class _ErrorView extends StatelessWidget {
   );
 }
 
-Future<void> _editBackground(BuildContext context) async {
-  final background = HomeBackground.instance;
-  if (background.image != null) {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      builder: (c) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_library_rounded),
-              title: const Text('Chọn ảnh khác'),
-              onTap: () => Navigator.pop(c, 'pick'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.hide_image_rounded),
-              title: const Text('Dùng nền mặc định'),
-              onTap: () => Navigator.pop(c, 'clear'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (action == 'clear') {
-      try {
-        await background.clear();
-      } on ApiException catch (e) {
-        toast(e.message);
-      }
-    }
-    if (action != 'pick' || !context.mounted) return;
-  }
-  final image = await pickBackground(context, forTv: false);
-  if (image == null) return;
-  try {
-    await background.set(image);
-  } on ApiException catch (e) {
-    toast(e.message);
-  } catch (_) {
-    toast('Không lưu được ảnh nền');
-  }
-}
-
 /// Thẻ nhỏ mở nhanh một chức năng ở trang bắt đầu.
 class _HomeCard extends StatelessWidget {
   const _HomeCard({
@@ -674,16 +645,21 @@ class _HomeCard extends StatelessWidget {
 }
 
 class _StartPage extends StatelessWidget {
-  const _StartPage();
+  const _StartPage(this.space);
+
+  final String space;
 
   @override
   Widget build(BuildContext context) => HomeBackdrop(
+    space: space,
     builder: (context) => SafeArea(
       bottom: false,
       child: ListenableBuilder(
         listenable: Listenable.merge([
+          Spaces.instance,
           Bookmarks.instance,
-          History.instance,
+          Bookmarks.of(space),
+          History.of(space),
           Account.instance,
           RemoteClient.instance,
           ChatService.instance,
@@ -696,7 +672,9 @@ class _StartPage extends StatelessWidget {
           final screen = MediaQuery.sizeOf(context);
           // Máy tính bảng: chat bên trái, yêu thích và lịch sử bên phải. Điện thoại xoay ngang quá thấp nên giữ một cột.
           final wide = screen.width >= 840 && screen.height >= 480;
-          final recent = History.instance.items.take(wide ? 12 : 5).toList();
+          final here = Spaces.instance.find(space) ?? Space.general;
+          final bookmarks = Bookmarks.of(space);
+          final recent = History.of(space).items.take(wide ? 12 : 5).toList();
           final unread = ChatService.instance.unread;
           final main = Center(
             child: ConstrainedBox(
@@ -706,11 +684,19 @@ class _StartPage extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Expanded(child: Text(name.isEmpty ? 'Xin chào' : 'Chào $name', style: tt.headlineLarge)),
+                      if (!here.isGeneral) ...[SpaceIcon(here, size: 40), const SizedBox(width: 12)],
+                      Expanded(
+                        child: Text(
+                          here.isGeneral ? (name.isEmpty ? 'Xin chào' : 'Chào $name') : here.name,
+                          maxLines: here.isGeneral ? null : 1,
+                          overflow: here.isGeneral ? null : TextOverflow.ellipsis,
+                          style: tt.headlineLarge,
+                        ),
+                      ),
                       IconButton(
                         tooltip: 'Ảnh nền',
                         icon: Icon(Icons.wallpaper_rounded, color: cs.onSurface),
-                        onPressed: () => _editBackground(context),
+                        onPressed: () => editBackground(context, space),
                       ),
                     ],
                   ),
@@ -743,40 +729,19 @@ class _StartPage extends StatelessWidget {
                   const SizedBox(height: 28),
                   Text('Yêu thích', style: tt.titleLarge),
                   const SizedBox(height: 14),
-                  GridView.extent(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: EdgeInsets.zero,
-                    maxCrossAxisExtent: 96,
-                    mainAxisExtent: 100,
-                    crossAxisSpacing: 8,
-                    children: [
-                      for (final b in Bookmarks.instance.shown)
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => Tabs.instance.current.load(b.url),
-                          onLongPress: Bookmarks.instance.items.isEmpty
-                              ? null
-                              : () async {
-                                  if (await confirmDialog('Bỏ yêu thích?', b.label, ok: 'Bỏ', danger: true)) {
-                                    await Bookmarks.instance.toggle(b.url, b.title);
-                                  }
-                                },
-                          child: Column(
-                            children: [
-                              SiteIcon(b.url, size: 60),
-                              const SizedBox(height: 7),
-                              Text(
-                                b.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
+                  if (bookmarks.shown.isEmpty)
+                    Text(
+                      'Chưa có trang nào trong space này. Khi đang xem một trang, mở menu ⋯ và chọn "Thêm yêu thích".',
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    )
+                  else
+                    _grid(context, bookmarks),
+                  if (!here.isGeneral && Bookmarks.instance.items.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Text('Space Chung', style: tt.titleLarge),
+                    const SizedBox(height: 14),
+                    _grid(context, Bookmarks.instance),
+                  ],
                   if (recent.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     Text(wide ? 'Lịch sử' : 'Gần đây', style: tt.titleLarge),
@@ -829,6 +794,89 @@ class _StartPage extends StatelessWidget {
             ],
           );
         },
+      ),
+    ),
+  );
+
+  static Widget _grid(BuildContext context, Bookmarks store, [String folder = '']) => GridView.extent(
+    shrinkWrap: true,
+    physics: const NeverScrollableScrollPhysics(),
+    padding: EdgeInsets.zero,
+    maxCrossAxisExtent: 96,
+    mainAxisExtent: 100,
+    crossAxisSpacing: 8,
+    children: [
+      for (final b in store.inFolder(folder))
+        _tile(
+          SiteIcon(b.url, size: 60),
+          b.label,
+          onTap: () {
+            if (folder.isNotEmpty) Navigator.pop(context);
+            Tabs.instance.current.load(b.url);
+          },
+          onLongPress: store.items.isEmpty
+              ? null
+              : () async {
+                  if (await confirmDialog('Bỏ yêu thích?', b.label, ok: 'Bỏ', danger: true)) {
+                    await store.toggle(b.url, b.title);
+                  }
+                },
+        ),
+      if (folder.isEmpty)
+        for (final f in store.folders)
+          _tile(
+            Builder(
+              builder: (context) {
+                final cs = Theme.of(context).colorScheme;
+                return Container(
+                  width: 60,
+                  height: 60,
+                  decoration: BoxDecoration(
+                    color: cs.primary.withValues(alpha: .18),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Icon(Icons.folder_rounded, size: 32, color: cs.primary),
+                );
+              },
+            ),
+            f,
+            onTap: () => _openFolder(context, store, f),
+          ),
+    ],
+  );
+
+  static Widget _tile(Widget icon, String label, {required VoidCallback onTap, VoidCallback? onLongPress}) =>
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Column(
+          children: [
+            icon,
+            const SizedBox(height: 7),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+          ],
+        ),
+      );
+
+  static void _openFolder(BuildContext context, Bookmarks store, String folder) => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => SafeArea(
+      child: ListenableBuilder(
+        listenable: store,
+        builder: (context, _) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(folder, style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 14),
+              _grid(context, store, folder),
+            ],
+          ),
+        ),
       ),
     ),
   );

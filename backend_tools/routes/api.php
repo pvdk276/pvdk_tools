@@ -8,6 +8,7 @@ use App\Http\Controllers\Browser\HistoryController;
 use App\Http\Controllers\Browser\PasswordController;
 use App\Http\Controllers\Browser\SettingController;
 use App\Http\Controllers\Browser\ShareRelayController;
+use App\Http\Controllers\Browser\SpaceController;
 use App\Http\Controllers\Finance\AccountController;
 use App\Http\Controllers\Finance\AiController;
 use App\Http\Controllers\Finance\AssetController;
@@ -149,6 +150,13 @@ Route::prefix('browser')->middleware('app:browser')->group(function () {
             Route::get('bookmarks', [BrowserController::class, 'bookmarks']);
             Route::post('bookmarks', [BrowserController::class, 'saveBookmark']);
             Route::delete('bookmarks', [BrowserController::class, 'destroyBookmark']);
+            // Space: mỗi space một bộ yêu thích riêng (tham số `space` của bookmarks).
+            Route::get('spaces', [SpaceController::class, 'index']);
+            Route::put('spaces/{uid}', [SpaceController::class, 'save'])->whereUuid('uid');
+            Route::delete('spaces/{uid}', [SpaceController::class, 'destroy'])->whereUuid('uid');
+            Route::get('spaces/{uid}/background', [SpaceController::class, 'background'])->whereUuid('uid');
+            Route::put('spaces/{uid}/background', [SpaceController::class, 'saveBackground'])->whereUuid('uid');
+            Route::delete('spaces/{uid}/background', [SpaceController::class, 'destroyBackground'])->whereUuid('uid');
             // Yêu thích của chế độ riêng tư: danh sách tách hẳn, TV không tải.
             Route::get('private-bookmarks', [BrowserController::class, 'bookmarks'])->defaults('private', true);
             Route::post('private-bookmarks', [BrowserController::class, 'saveBookmark'])->defaults('private', true);

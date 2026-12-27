@@ -9,7 +9,7 @@ Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS
 - Điện thoại: trình duyệt nhiều tab + màn **Điều khiển TV** (vùng cảm ứng, bàn phím, mở trang, âm lượng).
 - Máy tính bảng (cạnh ngắn từ 600dp): dải tab, thanh địa chỉ và nút điều hướng ở trên cùng, menu xổ xuống từ góc phải.
 - Trackpad dùng được cả khi cầm dọc và xoay ngang.
-- Ảnh nền trang bắt đầu: chọn, cắt, phóng to và xem trước; ảnh nền của TV đặt từ điện thoại (Tùy chọn TV).
+- Ảnh nền trang bắt đầu: chọn, cắt, phóng to và xem trước, lưu cả khung dọc lẫn ngang; ảnh nền của TV đặt từ điện thoại (Tùy chọn TV).
 - Cài đặt, ảnh nền và trang yêu thích lưu ở backend_tools theo tài khoản (một bộ cho TV, một bộ cho điện thoại).
   TV chỉ nạp vào RAM; trên máy còn token đăng nhập, khóa điều khiển, mã khóa app và cookie / bộ nhớ đệm của trang web.
 - **Gửi tệp** trực tiếp (WebRTC) giữa các máy cùng tài khoản đang mở app; không nối thẳng được
@@ -27,6 +27,12 @@ Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS
   `browser/private-bookmarks`, TV không tải. iOS chưa có vì plugin WebView không cho tách kho dữ liệu.
   Windows, macOS mở **cửa sổ riêng tư** riêng (`main` nhận `--private`), dữ liệu mất khi đóng hết các cửa sổ đó; cửa sổ
   này chỉ giữ cài đặt trong RAM, trừ vài mục dùng chung với cửa sổ chính (`lib/core/store.dart`).
+- **Space** (tối đa 10 mỗi tài khoản, không tính space Chung): mỗi space có tab, lịch sử, yêu thích, mật khẩu, cookie, ảnh
+  nền, biểu tượng và màu riêng (`lib/browser/spaces.dart`, `space_store.dart`). Yêu thích của space Chung thấy được từ mọi
+  space; mật khẩu của space Chung chọn được trong menu nhưng không tự điền ở space khác. Danh sách space, ảnh nền, yêu thích
+  đồng bộ qua `browser/spaces`, `browser/bookmarks`; mật khẩu theo kho mã hóa. Tab, lịch sử, cookie chỉ ở trên máy. Xóa space
+  thì yêu thích, mật khẩu chuyển sang space Chung, trong thư mục mang tên space. Cần WebView có Multi-Profile, macOS 14 hoặc
+  iOS 17. TV và cửa sổ riêng tư chỉ dùng space Chung.
 - **Mật khẩu**: hỏi lưu sau khi đăng nhập một trang, tự điền khi mở lại đúng trang đó (`lib/browser/password_filler.dart`).
   Trên máy mã hóa AES-GCM, khóa nằm trong Keystore / Keychain / DPAPI. Đồng bộ là tùy chọn, mã hóa đầu cuối bằng một *mật
   khẩu đồng bộ* riêng (Argon2id): máy chủ không đọc được và không lấy lại giúp được. Tab riêng tư chỉ điền khi người dùng

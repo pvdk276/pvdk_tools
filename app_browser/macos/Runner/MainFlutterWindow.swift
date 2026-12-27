@@ -15,6 +15,7 @@ class MainFlutterWindow: NSWindow {
     // Lần sau mở lại đúng cỡ và vị trí người dùng đã chỉnh.
     self.setFrameAutosaveName("KPBrowser")
 
+    PrivateWindow.hook()
     RegisterGeneratedPlugins(registry: flutterViewController)
     webTools = WebTools(flutterViewController, self)
 

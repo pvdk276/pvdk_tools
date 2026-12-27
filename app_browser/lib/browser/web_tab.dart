@@ -16,12 +16,13 @@ import 'bookmarks.dart';
 import 'mac_web.dart';
 import 'password_filler.dart';
 import 'private_mode.dart';
+import 'space_store.dart';
 import 'windows_web.dart';
 
 /// Một tab trình duyệt. Android / Android TV chạy Chromium (Android System WebView);
 /// Windows chạy WebView2 (cũng là Chromium); iOS, macOS chạy WebKit (trên iOS Apple không cho app dùng nhân Chromium).
 class WebTab extends ChangeNotifier {
-  WebTab({String? url, this.title = '', this.desktop = false, this.profile})
+  WebTab({String? url, this.title = '', this.desktop = false, this.profile, this.space = ''})
     : _pendingUrl = url,
       url = url ?? '',
       home = url == null;
@@ -32,6 +33,9 @@ class WebTab extends ChangeNotifier {
   /// Kho dữ liệu riêng của tab riêng tư; null = tab thường.
   final String? profile;
   bool get private => profile != null;
+
+  /// Space chứa tab này, xem Spaces; rỗng = space Chung.
+  final String space;
 
   String url;
   String title;
@@ -93,10 +97,14 @@ class WebTab extends ChangeNotifier {
 
   WebViewController _create() {
     if (Platform.isWindows) {
-      final c = WebViewController.fromPlatform(WindowsWebController(private: private));
+      final c = WebViewController.fromPlatform(
+        WindowsWebController(private: private, profile: space.isEmpty ? null : SpaceStore.profile(space)),
+      );
       unawaited(_setup(c));
       return c;
     }
+    // Phải ngay trước khi tạo tab, xem SpaceStore.swift.
+    if (space.isNotEmpty && SpaceStore.isWebKit) SpaceStore.prepare(space);
     final c = WebViewController.fromPlatformCreationParams(
       Platform.isIOS || Platform.isMacOS
           ? WebKitWebViewControllerCreationParams(
@@ -104,8 +112,8 @@ class WebTab extends ChangeNotifier {
               mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{},
               // macOS mặc định cho trang tự bật cửa sổ; chỉ cho khi người dùng bấm.
               javaScriptCanOpenWindowsAutomatically: Platform.isMacOS ? false : null,
-              // macOS: dấu hiệu để PrivateWindow.swift gắn kho dữ liệu riêng tư.
-              limitsNavigationsToAppBoundDomains: Platform.isMacOS && private,
+              // Dấu hiệu để gắn kho dữ liệu riêng của tab riêng tư (PrivateWindow.swift) hoặc của space.
+              limitsNavigationsToAppBoundDomains: Platform.isMacOS && private || space.isNotEmpty,
             )
           : const PlatformWebViewControllerCreationParams(),
     );
@@ -117,8 +125,9 @@ class WebTab extends ChangeNotifier {
     // Phải tách kho dữ liệu trước mọi thao tác khác; không tách được thì không tải gì, tránh dùng cookie của tab thường.
     final p = c.platform;
     if (private && p is AndroidWebViewController && !await Native.usePrivate(p.webViewIdentifier, profile!)) {
-      return _privateFailed();
+      return _setupFailed();
     }
+    if (space.isNotEmpty && !await _useSpace(p)) return _setupFailed();
     await c.setJavaScriptMode(JavaScriptMode.unrestricted);
     await c.setNavigationDelegate(
       NavigationDelegate(
@@ -191,7 +200,7 @@ class WebTab extends ChangeNotifier {
       await p.setAllowsBackForwardNavigationGestures(true);
       if (Platform.isMacOS) {
         final folder = private ? (await PrivateFiles.folder()).path : null;
-        if (!await MacWeb.attach(p.webViewIdentifier, privateFolder: folder) && private) return _privateFailed();
+        if (!await MacWeb.attach(p.webViewIdentifier, privateFolder: folder) && private) return _setupFailed();
       }
     }
     if (p is AndroidWebViewController) {
@@ -207,9 +216,19 @@ class WebTab extends ChangeNotifier {
     if (first != null && !_disposed) await c.loadRequest(Uri.parse(first));
   }
 
-  void _privateFailed() {
+  /// Tab trong space phải có kho cookie riêng; không được thì không tải gì.
+  Future<bool> _useSpace(Object p) async => switch (p) {
+    AndroidWebViewController() => await Native.usePrivate(p.webViewIdentifier, SpaceStore.profile(space)),
+    WebKitWebViewController() => await SpaceStore.check(p.webViewIdentifier, space),
+    _ => await SpaceStore.supported(),
+  };
+
+  bool _broken = false;
+
+  void _setupFailed() {
+    _broken = true;
     loading = false;
-    error = 'WebView trên máy này không hỗ trợ chế độ riêng tư';
+    error = private ? 'WebView trên máy này không hỗ trợ chế độ riêng tư' : SpaceStore.requirement;
     _notify();
   }
 
@@ -360,7 +379,7 @@ d=g.getImageData(0,0,1,1).data;return d[0]*65536+d[1]*256+d[2]
     canBack = await c.canGoBack();
     canForward = await c.canGoForward();
     if (_disposed || home) return;
-    if (!private && !loading && error == null) History.instance.add(url, title);
+    if (!private && !loading && error == null) History.of(space).add(url, title);
     _notify();
   }
 
@@ -374,6 +393,7 @@ d=g.getImageData(0,0,1,1).data;return d[0]*65536+d[1]*256+d[2]
     loading = true;
     progress = 0;
     _notify();
+    if (_broken) return _setupFailed();
     if (!_ready) {
       _pendingUrl = u;
       controller;

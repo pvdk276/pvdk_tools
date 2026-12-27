@@ -9,17 +9,21 @@ import '../core/store.dart';
 import '../core/urls.dart';
 
 class PageLink {
-  const PageLink(this.url, this.title, {this.pending = false, this.at = 0});
+  const PageLink(this.url, this.title, {this.folder = '', this.pending = false, this.at = 0});
 
   factory PageLink.fromJson(Map<String, dynamic> j) => PageLink(
     j['url'] as String,
     j['title'] as String? ?? '',
+    folder: j['folder'] as String? ?? '',
     pending: j['pending'] == true,
     at: j['at'] as int? ?? 0,
   );
 
   final String url;
   final String title;
+
+  /// Thư mục yêu thích (tên của space đã xóa); rỗng = nằm ngoài.
+  final String folder;
 
   /// Chưa gửi được lên tài khoản.
   final bool pending;
@@ -29,7 +33,13 @@ class PageLink {
 
   String get label => title.isEmpty ? hostOf(url) : title;
 
-  Map<String, Object?> toJson() => {'url': url, 'title': title, if (pending) 'pending': true, if (at > 0) 'at': at};
+  Map<String, Object?> toJson() => {
+    'url': url,
+    'title': title,
+    if (folder.isNotEmpty) 'folder': folder,
+    if (pending) 'pending': true,
+    if (at > 0) 'at': at,
+  };
 }
 
 List<PageLink> _read(String key) => [
@@ -39,12 +49,33 @@ List<PageLink> _read(String key) => [
 /// Trang yêu thích: đồng bộ theo tài khoản (điện thoại và TV thấy như nhau). Điện thoại lưu một bản trên máy,
 /// TV chỉ giữ trong RAM.
 class Bookmarks extends ChangeNotifier {
-  Bookmarks._(this._key, this._path);
+  Bookmarks._(this._key, this._path, [this._space = '']);
 
   static final instance = Bookmarks._('bookmarks', 'browser/bookmarks');
 
   /// Yêu thích của chế độ riêng tư: danh sách tách hẳn, cũng đồng bộ theo tài khoản nhưng TV không tải.
   static final private = Bookmarks._('private_bookmarks', 'browser/private-bookmarks');
+
+  static final _spaces = <String, Bookmarks>{};
+
+  /// Yêu thích của một space; rỗng = space Chung ([instance]).
+  static Bookmarks of(String space) => space.isEmpty
+      ? instance
+      : _spaces.putIfAbsent(space, () => Bookmarks._('bookmarks_$space', 'browser/bookmarks', space)..load());
+
+  /// Space đã bị xóa.
+  static Future<void> forget(String space) async {
+    _spaces.remove(space)?._gone = true;
+    await prefs.remove('bookmarks_$space');
+    await prefs.remove('bookmarks_${space}_deleted');
+  }
+
+  /// Danh sách theo loại của tab đang xem.
+  static Bookmarks forTab({required bool private, required String space}) => private ? Bookmarks.private : of(space);
+
+  final String _space;
+  bool _gone = false;
+  Map<String, Object?> get _scope => _space.isEmpty ? const {} : {'space': _space};
 
   final String _key;
   final String _path;
@@ -63,12 +94,32 @@ class Bookmarks extends ChangeNotifier {
   Set<String> _deleted = {};
   Future<void>? _syncing;
 
-  List<PageLink> get shown => items.isEmpty ? suggestions : items;
+  List<PageLink> get shown => items.isEmpty && _space.isEmpty ? suggestions : items;
 
   void load() {
     if (Native.isTv) return;
     items = _read(_key);
     _deleted = (prefs.getStringList('${_key}_deleted') ?? const []).toSet();
+  }
+
+  /// Tên các thư mục, và các trang trong một thư mục (rỗng = ngoài mọi thư mục).
+  List<String> get folders => {
+    for (final b in items)
+      if (b.folder.isNotEmpty) b.folder,
+  }.toList();
+  List<PageLink> inFolder(String folder) => shown.where((b) => b.folder == folder).toList();
+
+  /// Space sắp bị xóa: đưa yêu thích của nó sang space Chung, trong thư mục [folder]. Máy chủ cũng tự chuyển phần đã đồng
+  /// bộ, nên chỉ mục chưa gửi mới cần gửi lên.
+  static Future<void> moveToGeneral(String space, String folder) async {
+    final add = of(space).items.where((b) => !instance.has(b.url)).toList();
+    if (add.isEmpty) return;
+    instance.items = [
+      ...instance.items,
+      for (final b in add)
+        PageLink(b.url, b.title, folder: folder, pending: instance._deleted.remove(b.url) || b.pending),
+    ];
+    await instance._save();
   }
 
   bool has(String url) => items.any((b) => b.url == url);
@@ -100,20 +151,25 @@ class Bookmarks extends ChangeNotifier {
     await _reload();
     try {
       for (final url in _deleted.toList()) {
-        await Api.instance.delete(_path, {'url': url});
+        await Api.instance.delete(_path, {'url': url, ..._scope});
         _deleted.remove(url);
       }
       for (final b in items.where((b) => b.pending).toList()) {
         try {
-          await Api.instance.post(_path, {'url': b.url, 'title': b.title});
+          await Api.instance.post(_path, {
+            'url': b.url,
+            'title': b.title,
+            if (b.folder.isNotEmpty) 'folder': b.folder,
+            ..._scope,
+          });
         } on ApiException catch (e) {
           // 422: máy chủ không nhận trang này (URL quá dài…), chỉ giữ trên máy; không chặn các trang khác.
           if (e.status != 422) rethrow;
           continue;
         }
-        items = [for (final x in items) x.url == b.url ? PageLink(x.url, x.title) : x];
+        items = [for (final x in items) x.url == b.url ? PageLink(x.url, x.title, folder: x.folder) : x];
       }
-      final res = await Api.instance.get(_path);
+      final res = await Api.instance.get(_space.isEmpty ? _path : '$_path?space=$_space');
       final remote = [for (final e in res['bookmarks'] as List) PageLink.fromJson(e as Map<String, dynamic>)]
           .where((b) => isWeb(b.url) && !_deleted.contains(b.url))
           .toList();
@@ -133,7 +189,7 @@ class Bookmarks extends ChangeNotifier {
 
   Future<void> _save() async {
     notifyListeners();
-    if (Native.isTv) return;
+    if (Native.isTv || _gone) return;
     await prefs.setString(_key, jsonEncode(items));
     await prefs.setStringList('${_key}_deleted', _deleted.toList());
   }
@@ -141,15 +197,29 @@ class Bookmarks extends ChangeNotifier {
 
 /// Lịch sử duyệt web. Điện thoại: chỉ lưu trên máy. TV: lưu ở backend_tools, trên máy chỉ giữ trong RAM.
 class History extends ChangeNotifier {
-  History._();
+  History._([this._key = 'history']);
 
   static final instance = History._();
+  static final _spaces = <String, History>{};
+
+  /// Lịch sử của một space; rỗng = space Chung ([instance]).
+  static History of(String space) =>
+      space.isEmpty ? instance : _spaces.putIfAbsent(space, () => History._('history_$space')..load());
+
+  /// Space đã bị xóa.
+  static Future<void> forgetSpace(String space) async {
+    _spaces.remove(space)?._gone = true;
+    await prefs.remove('history_$space');
+  }
+
+  final String _key;
+  bool _gone = false;
 
   static const _max = 500;
   List<PageLink> items = [];
 
   void load() {
-    if (!Native.isTv) items = _read('history');
+    if (!Native.isTv) items = _read(_key);
   }
 
   /// TV: lấy lịch sử của tài khoản.
@@ -206,7 +276,7 @@ class History extends ChangeNotifier {
 
   void _save() {
     notifyListeners();
-    if (Native.isTv) return;
-    unawaited(prefs.setString('history', jsonEncode(items)));
+    if (Native.isTv || _gone) return;
+    unawaited(prefs.setString(_key, jsonEncode(items)));
   }
 }

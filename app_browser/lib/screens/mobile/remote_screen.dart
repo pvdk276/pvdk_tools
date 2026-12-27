@@ -545,7 +545,10 @@ class _RemoteScreenState extends State<RemoteScreen> {
                         title: const Text('Gỡ ảnh nền của TV'),
                         onTap: () {
                           Navigator.pop(c);
-                          _changeTvBackground(() => HomeBackground.remove('tv'), 'Đã gỡ ảnh nền TV');
+                          _changeTvBackground(
+                            () => HomeBackground.remove(HomeBackground.settingsPath('tv')),
+                            'Đã gỡ ảnh nền TV',
+                          );
                         },
                       ),
                   ],
@@ -591,7 +594,10 @@ class _RemoteScreenState extends State<RemoteScreen> {
     final image = await pickBackground(context, forTv: true);
     if (image == null) return;
     toast('Đang lưu ảnh nền TV…');
-    await _changeTvBackground(() => HomeBackground.upload('tv', image), 'Đã đổi ảnh nền TV');
+    await _changeTvBackground(
+      () => HomeBackground.upload(HomeBackground.settingsPath('tv'), image),
+      'Đã đổi ảnh nền TV',
+    );
   }
 
   Future<void> _changeTvBackground(Future<void> Function() change, String done) async {

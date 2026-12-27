@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Browser\BrowserBookmark;
 use App\Models\Browser\BrowserDevice;
 use App\Models\Browser\BrowserPrivateBookmark;
+use App\Models\Browser\BrowserSpace;
 use App\Models\Finance\Family;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -221,7 +222,7 @@ class BrowserController extends Controller
         $model = self::bookmarkModel($request);
 
         return [
-            'bookmarks' => $model::where('user_id', $request->user()->id)->orderBy('id')
+            'bookmarks' => $model::where(self::bookmarkScope($request))->orderBy('id')
                 ->get()->map->toApi()->values(),
         ];
     }
@@ -232,16 +233,18 @@ class BrowserController extends Controller
         $data = $request->validate([
             'url' => 'required|string|max:2048|url:http,https',
             'title' => 'required|string|max:255',
+            'folder' => 'sometimes|string|max:40',
         ]);
-        $hash = $model::hashOf($data['url']);
-        $userId = $request->user()->id;
-        $b = $model::firstOrNew(['user_id' => $userId, 'url_hash' => $hash]);
-        if (! $b->exists) {
-            abort_if($model::where('user_id', $userId)->count() >= 500, 422, 'Tối đa 500 trang yêu thích.');
+        if ($model === BrowserPrivateBookmark::class) {
+            unset($data['folder']);
         }
-        $b->fill($data);
-        $b->user_id = $userId;
-        $b->save();
+        $hash = $model::hashOf($data['url']);
+        $scope = self::bookmarkScope($request);
+        $b = $model::firstOrNew($scope + ['url_hash' => $hash]);
+        if (! $b->exists) {
+            abort_if($model::where($scope)->count() >= 500, 422, 'Tối đa 500 trang yêu thích.');
+        }
+        $b->forceFill($scope + $data)->save();
 
         return ['bookmark' => $b->toApi()];
     }
@@ -250,7 +253,7 @@ class BrowserController extends Controller
     {
         $model = self::bookmarkModel($request);
         $data = $request->validate(['url' => 'required|string|max:2048']);
-        $model::where('user_id', $request->user()->id)
+        $model::where(self::bookmarkScope($request))
             ->where('url_hash', $model::hashOf($data['url']))->delete();
 
         return response()->noContent();
@@ -260,5 +263,20 @@ class BrowserController extends Controller
     private static function bookmarkModel(Request $request): string
     {
         return ($request->route()->defaults['private'] ?? false) ? BrowserPrivateBookmark::class : BrowserBookmark::class;
+    }
+
+    /** Danh sách đang thao tác. Không gửi `space` (TV, bản app cũ) là space Chung. */
+    private static function bookmarkScope(Request $request): array
+    {
+        $scope = ['user_id' => $request->user()->id];
+        if (self::bookmarkModel($request) === BrowserPrivateBookmark::class) {
+            return $scope;
+        }
+        $space = $request->validate(['space' => 'nullable|uuid'])['space'] ?? '';
+        if ($space !== '') {
+            abort_unless(BrowserSpace::where($scope)->where('uid', $space)->exists(), 404, 'Space này đã bị xóa.');
+        }
+
+        return $scope + ['space' => $space];
     }
 }

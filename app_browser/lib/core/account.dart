@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../browser/bookmarks.dart';
 import '../browser/passwords.dart';
+import '../browser/spaces.dart';
 import 'api.dart';
 import 'home_background.dart';
 import 'native.dart';
@@ -64,6 +65,7 @@ class Account extends ChangeNotifier {
     unawaited(Bookmarks.instance.sync());
     unawaited(Bookmarks.private.sync());
     unawaited(Passwords.instance.onLogin());
+    unawaited(Spaces.instance.onLogin());
     unawaited(Settings.instance.sync());
   }
 
@@ -91,6 +93,7 @@ class Account extends ChangeNotifier {
     await Bookmarks.instance.clear();
     await Bookmarks.private.clear();
     if (!Native.isTv) await Passwords.instance.afterLogout();
+    await Spaces.instance.signOut();
   }
 
   /// Token bị thu hồi: về trạng thái chưa đăng nhập.

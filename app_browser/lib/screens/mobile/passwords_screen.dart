@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../browser/passwords.dart';
 import '../../browser/private_mode.dart';
+import '../../browser/spaces.dart';
 import '../../browser/web_tab.dart';
 import '../../core/account.dart';
 import '../../core/api.dart';
@@ -23,7 +24,14 @@ Future<void> openPasswords(BuildContext context) async {
 
 /// Nút "Mật khẩu" trong menu: chọn tài khoản để điền vào trang đang xem, hoặc mở danh sách.
 Future<void> pickPassword(BuildContext context, WebTab tab) async {
-  final found = tab.home ? const <SavedPassword>[] : Passwords.instance.forPage(tab.url);
+  final store = Passwords.instance;
+  final found = tab.home
+      ? const <SavedPassword>[]
+      : [
+          ...store.forPage(tab.url, tab.space),
+          // Mật khẩu của space Chung không tự điền ở đây nhưng chọn được.
+          if (tab.space.isNotEmpty) ...store.forPage(tab.url, ''),
+        ];
   if (found.isEmpty) {
     if (tab.private) return toast('Chưa lưu mật khẩu nào cho trang này');
     return openPasswords(context);
@@ -44,7 +52,9 @@ Future<void> pickPassword(BuildContext context, WebTab tab) async {
             ListTile(
               leading: const Icon(Icons.key_rounded),
               title: Text(p.username.isEmpty ? '(không có tên đăng nhập)' : p.username),
-              subtitle: const Text('••••••••'),
+              subtitle: Text(
+                ['••••••••', if (p.space != tab.space) 'Space Chung', if (p.folder.isNotEmpty) p.folder].join('  ·  '),
+              ),
               onTap: () => Navigator.pop(c, p),
             ),
           if (!tab.private)
@@ -70,6 +80,9 @@ class PasswordsScreen extends StatefulWidget {
 
 class _PasswordsScreenState extends State<PasswordsScreen> {
   final _store = Passwords.instance;
+
+  /// Chỉ xem và sửa mật khẩu của space đang mở.
+  final _space = Spaces.instance.current;
   String _query = '';
   bool _busy = false;
 
@@ -190,19 +203,29 @@ class _PasswordsScreenState extends State<PasswordsScreen> {
     );
   }
 
+  Widget _row(SavedPassword p) => ListTile(
+    key: ValueKey('${p.site} ${p.username}'),
+    leading: SiteIcon(p.site, size: 34),
+    title: Text(hostOf(p.site), maxLines: 1, overflow: TextOverflow.ellipsis),
+    subtitle: p.username.isEmpty ? null : Text(p.username, maxLines: 1, overflow: TextOverflow.ellipsis),
+    trailing: const Icon(Icons.chevron_right_rounded),
+    onTap: () => _edit(context, p),
+  );
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([_store, Account.instance]),
     builder: (context, _) {
       final cs = Theme.of(context).colorScheme;
       final q = _query.toLowerCase();
-      final items = _store.items.where((p) => p.site.contains(q) || p.username.toLowerCase().contains(q)).toList()
+      final own = _store.items.where((p) => p.space == _space.id).toList();
+      final items = own.where((p) => p.site.contains(q) || p.username.toLowerCase().contains(q)).toList()
         ..sort((a, b) {
           final c = hostOf(a.site).compareTo(hostOf(b.site));
           return c != 0 ? c : a.username.compareTo(b.username);
         });
       return PageScaffold(
-        title: 'Mật khẩu',
+        title: _space.isGeneral ? 'Mật khẩu' : 'Mật khẩu · ${_space.name}',
         actions: [
           if (!_store.broken)
             IconButton(
@@ -257,7 +280,7 @@ class _PasswordsScreenState extends State<PasswordsScreen> {
                 ),
               ],
             ),
-            if (_store.items.length > 5)
+            if (own.length > 5)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
                 child: TextField(
@@ -273,15 +296,19 @@ class _PasswordsScreenState extends State<PasswordsScreen> {
                 title: 'Đã lưu (${items.length})',
                 children: [
                   for (final p in items)
-                    ListTile(
-                      key: ValueKey('${p.site} ${p.username}'),
-                      leading: SiteIcon(p.site, size: 34),
-                      title: Text(hostOf(p.site), maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: p.username.isEmpty
-                          ? null
-                          : Text(p.username, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => _edit(context, p),
+                    if (p.folder.isEmpty) _row(p),
+                  for (final f in {for (final p in items) p.folder}.where((f) => f.isNotEmpty).toList()..sort())
+                    ExpansionTile(
+                      // Đang tìm thì mở sẵn để thấy kết quả bên trong.
+                      key: ValueKey((f, q.isNotEmpty)),
+                      initiallyExpanded: q.isNotEmpty,
+                      leading: const SizedBox.square(dimension: 34, child: Icon(Icons.folder_rounded)),
+                      title: Text(f, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${items.where((p) => p.folder == f).length} mật khẩu'),
+                      children: [
+                        for (final p in items)
+                          if (p.folder == f) _row(p),
+                      ],
                     ),
                 ],
               )
@@ -337,7 +364,14 @@ class _EditScreenState extends State<_EditScreen> {
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    if (await savePassword(_toSite(_site.text)!, _name.text, _pass.text, replaces: widget.item) && mounted) {
+    if (await savePassword(
+          _toSite(_site.text)!,
+          _name.text,
+          _pass.text,
+          space: widget.item?.space ?? Spaces.instance.current.id,
+          replaces: widget.item,
+        ) &&
+        mounted) {
       Navigator.pop(context);
     }
   }
