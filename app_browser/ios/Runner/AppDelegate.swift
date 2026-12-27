@@ -91,6 +91,9 @@ enum SpaceStore {
   private static func sweep(_ keep: [String]) {
     guard #available(iOS 17.0, *) else { return }
     let keep = Set(keep.compactMap { UUID(uuidString: $0) })
+    // Hàm bên dưới không tự khởi động WebKit: gọi khi app chưa tạo trang web nào thì luồng nền của nó dùng con trỏ rỗng
+    // và app bị tắt. Tạo kho mặc định trước để WebKit khởi động xong.
+    _ = WKWebsiteDataStore.default()
     WKWebsiteDataStore.fetchAllDataStoreIdentifiers { ids in
       for id in ids where !keep.contains(id) {
         WKWebsiteDataStore.remove(forIdentifier: id) { _ in }

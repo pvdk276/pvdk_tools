@@ -149,7 +149,11 @@ class Spaces extends ChangeNotifier {
     _deleted = (prefs.getStringList('spaces_deleted') ?? const []).toSet();
     _current = prefs.getString('space_current') ?? '';
     if (find(_current) == null) _current = '';
-    unawaited(SpaceStore.sweep([for (final s in items) s.id]));
+    // Chỉ dọn khi lần trước có xóa space: phần lớn lần mở app không cần đụng tới WebView.
+    if (prefs.getBool('spaces_sweep') == true) {
+      unawaited(prefs.remove('spaces_sweep'));
+      unawaited(SpaceStore.sweep([for (final s in items) s.id]));
+    }
   }
 
   Future<void> _save() async {
@@ -207,6 +211,7 @@ class Spaces extends ChangeNotifier {
       }
     }
     final ids = {for (final s in gone) s.id};
+    await prefs.setBool('spaces_sweep', true);
     items = items.where((s) => !ids.contains(s.id)).toList();
     if (ids.contains(_current)) {
       _current = '';
