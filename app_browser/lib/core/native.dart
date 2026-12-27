@@ -85,8 +85,13 @@ class Native {
       _call('attach', {'id': id, 'privateFolder': privateFolder});
 
   /// iOS: trang mở cửa sổ đăng nhập thì hiện thành cửa sổ riêng (AppDelegate.swift).
-  static Future<void> attachPopups(int id) =>
-      const MethodChannel('vn.pvdk.browser/popups').invokeMethod<void>('attach', id);
+  static Future<void> attachPopups(int id) => _ios.invokeMethod<void>('attach', id);
+  static const _ios = MethodChannel('vn.pvdk.browser/popups');
+
+  /// Điện thoại, máy tính bảng: cho trang web coi máy này là máy tính (DesktopSite.kt, AppDelegate.swift). Gọi sau khi đặt
+  /// tên trình duyệt.
+  static Future<void> desktopSite(int id, bool on) =>
+      (Platform.isIOS ? _ios : _channel).invokeMethod<void>('desktopSite', {'id': id, 'on': on});
 
   static Future<bool> _ask(String method, [Object? args]) async =>
       Platform.isAndroid && await _channel.invokeMethod<bool>(method, args) == true;

@@ -146,10 +146,12 @@ class _Page extends StatelessWidget {
               left: 0,
               right: 0,
               top: 0,
-              child: Native.isDesktop && !tab.private
+              child: !tab.private
                   ? BackdropBar(
                       space: tab.space,
                       height: MediaQuery.paddingOf(context).top + topBar,
+                      // Máy tính bảng: bàn phím ảo làm trang bắt đầu thấp lại, nền của thanh phải theo cho liền.
+                      keyboard: tab.home ? MediaQuery.viewInsetsOf(context).bottom : 0,
                       builder: (_) => wideBar,
                     )
                   : wideBar,

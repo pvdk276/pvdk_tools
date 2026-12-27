@@ -4,6 +4,7 @@ import '../../browser/browsing_data.dart';
 import '../../browser/home_widget.dart';
 import '../../browser/passwords.dart';
 import '../../browser/spaces.dart';
+import '../../browser/tabs.dart';
 import '../../core/account.dart';
 import '../../core/api.dart';
 import '../../core/native.dart';
@@ -120,6 +121,27 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ],
             ),
+            if (!Native.isDesktop)
+              Section(
+                title: 'Trang web',
+                footer: 'Chỉ áp dụng trên máy này. Đổi riêng từng tab bằng nút "Bản máy tính" / "Bản di động".',
+                children: [
+                  StatefulBuilder(
+                    builder: (context, setState) => SwitchListTile(
+                      secondary: Icon(Icons.desktop_windows_rounded, color: Theme.of(context).colorScheme.primary),
+                      title: const Text('Luôn mở bản máy tính'),
+                      subtitle: const Text('Trang web coi máy này là máy tính'),
+                      value: Tabs.desktopSites,
+                      onChanged: (on) async {
+                        final done = Tabs.instance.setDesktopSites(on);
+                        setState(() {});
+                        await done;
+                        if (context.mounted) setState(() {});
+                      },
+                    ),
+                  ),
+                ],
+              ),
             Section(
               title: 'Khóa ứng dụng',
               footer: 'Mã khóa của riêng điện thoại này. Mã của TV đặt trong màn Điều khiển TV.',

@@ -309,6 +309,17 @@ KPScroll.postMessage(y+','+d)},{capture:true,passive:true})})()''';
 
   /// Bỏ dấu hiệu "WebView nhúng" (một số trang chặn đăng nhập hoặc trả bản rút gọn); chế độ máy tính dùng UA desktop.
   Future<void> _applyUserAgent(WebViewController c) async {
+    await _setUserAgent(c);
+    if (Native.isDesktop || Native.isTv) return;
+    final id = switch (c.platform) {
+      AndroidWebViewController p => p.webViewIdentifier,
+      WebKitWebViewController p => p.webViewIdentifier,
+      _ => null,
+    };
+    if (id != null) await Native.desktopSite(id, desktop);
+  }
+
+  Future<void> _setUserAgent(WebViewController c) async {
     // WebView2 đã nhận là trình duyệt Edge trên máy tính.
     if (Platform.isWindows) return;
     if (Platform.isIOS || Platform.isMacOS) {

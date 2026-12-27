@@ -31,6 +31,19 @@ class Tabs extends ChangeNotifier {
   /// Tab của space đang mở; tab riêng tư không thuộc space nào nên luôn hiện.
   List<WebTab> get tabs => _all.where((t) => t.private || t.space == Spaces.instance.current.id).toList();
 
+  /// Điện thoại, máy tính bảng: tab mới mở trang ở bản máy tính. Riêng từng máy, không đồng bộ: iPad và điện thoại thường cần
+  /// khác nhau.
+  static bool get desktopSites => !Native.isDesktop && prefs.getBool('desktop_sites') == true;
+
+  /// Đổi cả các tab đang mở.
+  Future<void> setDesktopSites(bool on) async {
+    await prefs.setBool('desktop_sites', on);
+    await Future.wait([
+      for (final t in _all)
+        if (t.desktop != on) t.setDesktop(on),
+    ]);
+  }
+
   int countIn(String space) => _all.where((t) => !t.private && t.space == space).length;
 
   void load() {
@@ -77,7 +90,11 @@ class Tabs extends ChangeNotifier {
   /// Hiện tab xem gần nhất của space đang mở, chưa có thì mở trang bắt đầu.
   void showSpace() {
     final space = Spaces.instance.current.id;
-    _show(_last[space] ?? _all.where((t) => !t.private && t.space == space).lastOrNull ?? _add(WebTab(space: space)));
+    _show(
+      _last[space] ??
+          _all.where((t) => !t.private && t.space == space).lastOrNull ??
+          _add(WebTab(space: space, desktop: desktopSites)),
+    );
   }
 
   void open({String? url, bool private = false}) {
@@ -92,7 +109,16 @@ class Tabs extends ChangeNotifier {
       _profile = 'private-${DateTime.now().microsecondsSinceEpoch}';
       unawaited(prefs.setBool('private_used', true));
     }
-    _show(_add(WebTab(url: url, profile: private ? _profile : null, space: private ? '' : Spaces.instance.current.id)));
+    _show(
+      _add(
+        WebTab(
+          url: url,
+          desktop: desktopSites,
+          profile: private ? _profile : null,
+          space: private ? '' : Spaces.instance.current.id,
+        ),
+      ),
+    );
   }
 
   void select(WebTab t) => _show(t);

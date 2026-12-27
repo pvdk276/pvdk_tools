@@ -60,18 +60,21 @@ class HomeBackdrop extends StatelessWidget {
   );
 }
 
-/// Máy tính: sau lớp kính mờ của hàng tab và thanh địa chỉ là nền trang bắt đầu, cả khi đang xem trang web. Nền vẽ đúng cỡ cả cửa
+/// Máy tính, máy tính bảng: sau lớp kính mờ của hàng tab và thanh địa chỉ là nền trang bắt đầu, cả khi đang xem trang web. Nền vẽ đúng cỡ cả cửa
 /// sổ rồi chỉ lấy phần trên cùng, nên ở trang bắt đầu nó liền với phần nền bên dưới.
 class BackdropBar extends StatelessWidget {
-  const BackdropBar({super.key, required this.space, required this.height, required this.builder});
+  const BackdropBar({super.key, required this.space, required this.height, required this.builder, this.keyboard = 0});
 
   final String space;
   final double height;
+
+  /// Phần bàn phím ảo che mất của trang bắt đầu.
+  final double keyboard;
   final WidgetBuilder builder;
 
   @override
   Widget build(BuildContext context) {
-    final full = MediaQuery.sizeOf(context).height;
+    final full = MediaQuery.sizeOf(context).height - keyboard;
     return SizedBox(
       height: height,
       child: ClipRect(

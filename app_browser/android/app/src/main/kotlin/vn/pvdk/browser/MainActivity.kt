@@ -54,6 +54,8 @@ class MainActivity : FlutterActivity() {
     /** Trên TV không dùng: con trỏ điều khiển từ xa chỉ bấm được vào cửa sổ chính. */
     private val popups by lazy { if (Build.VERSION.SDK_INT >= 26 && !isTv()) LoginPopups(this) else null }
 
+    private val desktopSite = DesktopSite()
+
     private val tvWeb = TvWeb { channel.invokeMethod("media", it) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -107,6 +109,7 @@ class MainActivity : FlutterActivity() {
                 attachDownloads(it, call.argument<String>("privateFolder"))
                 if (Build.VERSION.SDK_INT >= 26) popups?.attach(it)
             }
+            "desktopSite" -> web()?.let { desktopSite.apply(it, call.argument<Boolean>("on")!!) }
             "privateSupported" -> privateSupported()
             "usePrivate" -> {
                 val web = web()

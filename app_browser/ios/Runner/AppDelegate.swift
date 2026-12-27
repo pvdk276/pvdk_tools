@@ -45,9 +45,34 @@ enum Popups {
   private static let noPasskey =
     "try{Object.defineProperty(window,'PublicKeyCredential',{value:undefined,configurable:true})}catch(e){}"
 
+  private static let mark = "/*KP-desktop*/"
+
+  /// Bản máy tính: WebKit tự lo bề ngang trang; trang còn nhận ra iPad qua số điểm chạm nên sửa thêm chỗ đó.
+  private static func desktop(_ web: WKWebView, _ on: Bool) {
+    web.configuration.defaultWebpagePreferences.preferredContentMode = on ? .desktop : .recommended
+    let content = web.configuration.userContentController
+    // WebKit chỉ cho xóa hết mã đã gắn: gắn lại phần còn lại.
+    let others = content.userScripts.filter { !$0.source.hasPrefix(mark) }
+    if !on && others.count == content.userScripts.count { return }
+    content.removeAllUserScripts()
+    others.forEach { content.addUserScript($0) }
+    guard on else { return }
+    let script =
+      "try{Object.defineProperty(Navigator.prototype,'maxTouchPoints',{get:function(){return 0},configurable:true})}catch(e){}"
+    content.addUserScript(
+      WKUserScript(source: mark + script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+  }
+
   static func listen(_ messenger: FlutterBinaryMessenger, _ web: @escaping (Int64) -> WKWebView?) {
     let channel = FlutterMethodChannel(name: "vn.pvdk.browser/popups", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
+      if call.method == "desktopSite" {
+        let args = call.arguments as? [String: Any]
+        if let web = web((args?["id"] as? NSNumber)?.int64Value ?? -1) {
+          desktop(web, args?["on"] as? Bool ?? false)
+        }
+        return result(nil)
+      }
       guard call.method == "attach" else { return result(FlutterMethodNotImplemented) }
       if let web = web((call.arguments as? NSNumber)?.int64Value ?? -1), proxies.object(forKey: web) == nil {
         let proxy = PopupProxy(web.uiDelegate)
