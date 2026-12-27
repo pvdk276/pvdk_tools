@@ -95,8 +95,10 @@ class _Page extends StatelessWidget {
     final mini = tab.reading && !tab.home && tab.error == null;
     final miniTop = mini && Native.isDesktop;
     final topBar = miniTop ? miniWideBarHeight : wideBarHeight;
-    Widget wideBar(bool glass) =>
-        miniTop ? MiniWideBar(tab, glass: glass) : WideBar(tab, glass: glass, onMenu: () => _showMenu(context, tab));
+    final wideBar = SafeArea(
+      bottom: false,
+      child: miniTop ? MiniWideBar(tab) : WideBar(tab, onMenu: () => _showMenu(context, tab)),
+    );
     // Windows, video toàn màn hình: chỉ ẩn thanh công cụ, giữ nguyên khung trang để video không gián đoạn.
     final bars = !tab.immersive;
     final covered = typing || !bars
@@ -147,9 +149,9 @@ class _Page extends StatelessWidget {
                   ? BackdropBar(
                       space: tab.space,
                       height: MediaQuery.paddingOf(context).top + topBar,
-                      builder: (_) => SafeArea(bottom: false, child: wideBar(false)),
+                      builder: (_) => wideBar,
                     )
-                  : SafeArea(bottom: false, child: wideBar(true)),
+                  : wideBar,
             )
           else if (!typing && bars)
             Positioned(

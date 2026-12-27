@@ -60,7 +60,7 @@ class HomeBackdrop extends StatelessWidget {
   );
 }
 
-/// Máy tính: hàng tab và thanh địa chỉ nằm ngay trên nền trang bắt đầu, cả khi đang xem trang web. Nền vẽ đúng cỡ cả cửa
+/// Máy tính: sau lớp kính mờ của hàng tab và thanh địa chỉ là nền trang bắt đầu, cả khi đang xem trang web. Nền vẽ đúng cỡ cả cửa
 /// sổ rồi chỉ lấy phần trên cùng, nên ở trang bắt đầu nó liền với phần nền bên dưới.
 class BackdropBar extends StatelessWidget {
   const BackdropBar({super.key, required this.space, required this.height, required this.builder});

@@ -13,7 +13,7 @@ Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS
 - **Widget** ở trang bắt đầu (Cài đặt → Widget, riêng cho từng space hoặc theo space Chung): tin nhắn, AI (ChatGPT, Gemini…),
   một trang web, hoặc tắt (`lib/browser/home_widget.dart`). Màn hình lớn hiện trong khung ở cột trái; điện thoại là một thẻ,
   chạm để mở. AI và trang web dùng cookie của space đó. TV luôn hiện chat.
-- Màu mặc định của app (space Chung) chọn trong Cài đặt → Giao diện. Windows, macOS: hàng tab nằm trên ảnh nền (hoặc nền màu)
+- Màu mặc định của app (space Chung) chọn trong Cài đặt → Giao diện. Windows, macOS: sau lớp kính mờ của hàng tab là ảnh nền (hoặc nền màu)
   của space đang mở, cả khi đang xem trang web. Cuộn xuống thì thu
   gọn còn tên trang, cuộn lên thì hiện đủ.
 - Cài đặt, ảnh nền và trang yêu thích lưu ở backend_tools theo tài khoản (một bộ cho TV, một bộ cho điện thoại).
