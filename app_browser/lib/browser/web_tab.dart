@@ -154,7 +154,7 @@ class WebTab extends ChangeNotifier {
           loading = false;
           _setUrl(u);
           onLoaded?.call();
-          passwords.attach();
+          _watchPage();
         },
         onUrlChange: (u) {
           if (u.url != null) _setUrl(u.url!);
@@ -175,8 +175,11 @@ class WebTab extends ChangeNotifier {
     await c.setOnJavaScriptTextInputDialog(
       (r) async => await promptDialog(clip(r.message, 500), initial: r.defaultText ?? '') ?? '',
     );
-    // macOS: plugin chưa theo dõi được cuộn trang (gọi vào là lỗi), thanh công cụ không tự thu gọn.
-    if (!Platform.isMacOS) await c.setOnScrollPositionChange(_onScroll);
+    if (!Native.isDesktop) {
+      await c.setOnScrollPositionChange(_onScroll);
+    } else if (!embedded) {
+      await c.addJavaScriptChannel('KPScroll', onMessageReceived: (m) => _onPageScroll(m.message));
+    }
     if (onInput != null) {
       await c.addJavaScriptChannel('KPInput', onMessageReceived: (m) => onInput?.call(m.message));
     }
@@ -239,14 +242,57 @@ class WebTab extends ChangeNotifier {
     final d = p.y - _lastY;
     if (d.abs() < 12) return;
     _lastY = p.y;
+    _scrolled(p.y, d);
+  }
+
+  /// [y]: vị trí hiện tại, [d]: vừa cuộn bao nhiêu (dương = xuống).
+  void _scrolled(double y, double d) {
     _sampleColor();
     // Đổi cỡ thanh làm đổi chiều cao trang, ở cuối trang vị trí cuộn bị kéo lại: không coi là người dùng cuộn.
     if (DateTime.now().difference(_barChanged) < const Duration(milliseconds: 400)) return;
-    final r = d > 0 && p.y > 80;
+    final r = d > 0 && y > 80;
     if (r == reading) return;
+    // Đang gõ địa chỉ mà cuộn trang: thu gọn sẽ mất ô đang gõ.
+    if (r && Native.isDesktop && FocusManager.instance.primaryFocus?.context?.widget is EditableText) return;
     reading = r;
     _barChanged = DateTime.now();
     _notify();
+  }
+
+  /// Hiện lại đầy đủ thanh công cụ đang thu gọn.
+  void expandBar() {
+    if (!reading) return;
+    reading = false;
+    _barChanged = DateTime.now();
+    _notify();
+  }
+
+  /// Máy tính: trang tự báo khi cuộn, dạng "vị trí,độ dời". macOS không có cách nào khác, và nhiều trang (thư, chat AI)
+  /// cuộn trong khung bên trong chứ không cuộn cả trang.
+  void _onPageScroll(String message) {
+    final v = message.split(',').map(double.tryParse).toList();
+    if (v case [final double y, final double d] when !home) _scrolled(y, d);
+  }
+
+  /// Bỏ qua khung nhỏ (menu, danh sách bên cạnh) và trang quá ngắn. Giới hạn vị trí để đoạn nảy lại ở cuối trang trên macOS
+  /// không bị coi là cuộn lên.
+  static const _scrollJs = '''
+(function(){if(window!==window.top||window.__kpScroll||!window.KPScroll)return;window.__kpScroll=true;
+var last=new WeakMap();
+addEventListener('scroll',function(e){
+var root=document.scrollingElement,t=e.target===document?root:e.target;
+if(!t||!t.clientHeight||(t!==root&&(t.clientHeight<innerHeight*.6||t.clientWidth<innerWidth*.5)))return;
+var max=t.scrollHeight-t.clientHeight,y=Math.max(0,Math.min(max,t.scrollTop)),p=last.get(t);
+if(p===undefined){last.set(t,y);return}
+var d=y-p;if(Math.abs(d)<12)return;
+last.set(t,y);
+if(d>0&&max<200)return;
+KPScroll.postMessage(y+','+d)},{capture:true,passive:true})})()''';
+
+  /// Gắn mã theo dõi vào trang; chạy lại nhiều lần không sao.
+  void _watchPage() {
+    passwords.attach();
+    if (Native.isDesktop && !embedded && !home) unawaited(runJs(_scrollJs));
   }
 
   void _onImmersive(Future<void> Function()? exit) {
@@ -375,8 +421,8 @@ d=g.getImageData(0,0,1,1).data;return d[0]*65536+d[1]*256+d[2]
 
   Future<void> _refreshInfo() async {
     _sampleColor();
-    // Trang tải chậm: theo dõi form ngay, không đợi tải xong.
-    passwords.attach();
+    // Trang tải chậm: theo dõi ngay, không đợi tải xong.
+    _watchPage();
     final c = _controller;
     if (c == null || _disposed) return;
     title = await c.getTitle() ?? '';

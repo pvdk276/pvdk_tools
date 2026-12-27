@@ -92,7 +92,11 @@ class _Page extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     final wide = isBigScreen(context);
-    final mini = tab.reading && !tab.home;
+    final mini = tab.reading && !tab.home && tab.error == null;
+    final miniTop = mini && Native.isDesktop;
+    final topBar = miniTop ? miniWideBarHeight : wideBarHeight;
+    Widget wideBar(bool glass) =>
+        miniTop ? MiniWideBar(tab, glass: glass) : WideBar(tab, glass: glass, onMenu: () => _showMenu(context, tab));
     // Windows, video toàn màn hình: chỉ ẩn thanh công cụ, giữ nguyên khung trang để video không gián đoạn.
     final bars = !tab.immersive;
     final covered = typing || !bars
@@ -121,7 +125,7 @@ class _Page extends StatelessWidget {
             SafeArea(
               bottom: false,
               child: Padding(
-                padding: EdgeInsets.only(top: wide && bars ? wideBarHeight : 0, bottom: covered),
+                padding: EdgeInsets.only(top: wide && bars ? topBar : 0, bottom: covered),
                 child: tab.error == null
                     ? WebViewWidget(key: ValueKey(tab.id), controller: tab.controller)
                     : _ErrorView(tab),
@@ -142,13 +146,10 @@ class _Page extends StatelessWidget {
               child: Native.isDesktop && !tab.private
                   ? BackdropBar(
                       space: tab.space,
-                      height: MediaQuery.paddingOf(context).top + wideBarHeight,
-                      builder: (_) => SafeArea(
-                        bottom: false,
-                        child: WideBar(tab, glass: false, onMenu: () => _showMenu(context, tab)),
-                      ),
+                      height: MediaQuery.paddingOf(context).top + topBar,
+                      builder: (_) => SafeArea(bottom: false, child: wideBar(false)),
                     )
-                  : SafeArea(bottom: false, child: WideBar(tab, onMenu: () => _showMenu(context, tab))),
+                  : SafeArea(bottom: false, child: wideBar(true)),
             )
           else if (!typing && bars)
             Positioned(

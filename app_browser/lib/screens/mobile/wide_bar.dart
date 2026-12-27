@@ -6,6 +6,7 @@ import '../../browser/spaces.dart';
 import '../../browser/tabs.dart';
 import '../../browser/web_tab.dart';
 import '../../core/native.dart';
+import '../../core/urls.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/window_frame.dart';
@@ -27,6 +28,76 @@ final _margin = Native.isDesktop ? 0.0 : 8.0;
 
 /// Chiều cao [WideBar], chưa tính thanh trạng thái.
 final wideBarHeight = _tabHeight + _toolHeight + _margin * 2;
+
+/// Máy tính, đang cuộn xuống đọc: chỉ còn một hàng, vừa đủ cho các nút cửa sổ.
+const miniWideBarHeight = windowBarHeight;
+
+/// [WideBar] thu gọn: chỉ còn tên trang web. Bấm vào tên để hiện lại đầy đủ và gõ địa chỉ.
+class MiniWideBar extends StatelessWidget {
+  const MiniWideBar(this.tab, {super.key, this.glass = true});
+
+  final WebTab tab;
+  final bool glass;
+
+  void _edit() {
+    tab.expandBar();
+    // Ô địa chỉ chỉ có sau lượt dựng này.
+    WidgetsBinding.instance.addPostFrameCallback((_) => AddressBar.edit?.call());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final name = InkWell(
+      onTap: _edit,
+      customBorder: const StadiumBorder(),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              tab.private
+                  ? Icons.visibility_off_rounded
+                  : tab.url.startsWith('https')
+                  ? Icons.lock_rounded
+                  : Icons.lock_open_rounded,
+              size: 13,
+              color: cs.onSurfaceVariant,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                hostOf(tab.url),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: cs.onSurface),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    final row = Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          GestureDetector(behavior: HitTestBehavior.opaque, onDoubleTap: zoomWindow),
+          // Chừa hai bên bằng nhau để tên nằm giữa cửa sổ, không đè lên nút cửa sổ.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 140),
+            child: Center(child: name),
+          ),
+        ],
+      ),
+    );
+    return SizedBox(
+      height: miniWideBarHeight,
+      child: glass ? Glass(borderRadius: BorderRadius.zero, child: row) : row,
+    );
+  }
+}
 
 /// Thanh trên cùng cho màn hình lớn: dải tab, nút điều hướng và ô địa chỉ.
 class WideBar extends StatelessWidget {
