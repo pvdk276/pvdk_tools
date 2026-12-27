@@ -218,6 +218,14 @@ class WindowsWebController extends PlatformWebViewController {
   );
 
   @override
+  Future<void> addJavaScriptChannel(JavaScriptChannelParams javaScriptChannelParams) => _c.addJavaScriptChannel(
+    w.JavaScriptChannelParams(
+      name: javaScriptChannelParams.name,
+      onMessageReceived: (m) => javaScriptChannelParams.onMessageReceived(JavaScriptMessage(message: m.message)),
+    ),
+  );
+
+  @override
   Future<void> setPlatformNavigationDelegate(PlatformNavigationDelegate handler) =>
       _c.setPlatformNavigationDelegate((handler as _Delegate)._d);
 

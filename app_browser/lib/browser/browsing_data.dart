@@ -8,7 +8,9 @@ import '../core/native.dart';
 import '../core/passcode.dart';
 import '../remote/remote_client.dart';
 import '../remote/tv_controller.dart';
+import '../share/received_files.dart';
 import 'bookmarks.dart';
+import 'passwords.dart';
 import 'private_mode.dart';
 import 'tabs.dart';
 import 'windows_web.dart';
@@ -42,6 +44,7 @@ Future<void> signOut() async {
 Future<void> resetApp() async {
   await clearBrowsingData();
   await PrivateFiles.instance.clear();
+  await (Native.isTv ? ReceivedFiles.instance.clear() : Passwords.instance.wipe());
   await signOut();
   await HomeBackground.instance.forget();
   await Passcode.instance.clear();

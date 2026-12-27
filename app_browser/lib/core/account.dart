@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../browser/bookmarks.dart';
+import '../browser/passwords.dart';
 import 'api.dart';
 import 'home_background.dart';
 import 'native.dart';
@@ -62,6 +63,7 @@ class Account extends ChangeNotifier {
     if (Native.isTv) return;
     unawaited(Bookmarks.instance.sync());
     unawaited(Bookmarks.private.sync());
+    unawaited(Passwords.instance.onLogin());
     unawaited(Settings.instance.sync());
   }
 
@@ -79,6 +81,7 @@ class Account extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    if (!Native.isTv) await Passwords.instance.beforeLogout();
     try {
       await Api.instance.post('auth/logout').timeout(const Duration(seconds: 6));
     } catch (_) {
@@ -87,6 +90,7 @@ class Account extends ChangeNotifier {
     await expire();
     await Bookmarks.instance.clear();
     await Bookmarks.private.clear();
+    if (!Native.isTv) await Passwords.instance.afterLogout();
   }
 
   /// Token bị thu hồi: về trạng thái chưa đăng nhập.

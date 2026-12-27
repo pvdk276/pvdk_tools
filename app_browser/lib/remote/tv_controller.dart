@@ -328,7 +328,10 @@ class TvController extends ChangeNotifier with WidgetsBindingObserver {
     switch (type) {
       case 'open':
         final u = '${m['url']}';
-        if (isWeb(u)) await tab.load(u);
+        if (!isWeb(u)) return;
+        // Đang xem tệp hay danh sách thì đóng lại, không thì trang mở ra bị che.
+        navigatorKey.currentState?.popUntil((r) => r.isFirst);
+        await tab.load(u);
       case 'move':
         moveBy(n('x'), n('y'));
       case 'scroll':
@@ -570,6 +573,8 @@ e.dispatchEvent(new w.Event('input',{bubbles:true}))}return true})''';
       navigatorKey.currentState?.pop(false);
     } else if (cinema) {
       _leaveCinema();
+    } else if (tab.home && (navigatorKey.currentState?.canPop() ?? false)) {
+      navigatorKey.currentState!.pop();
     } else {
       await tab.back();
     }

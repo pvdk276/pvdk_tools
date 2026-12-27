@@ -80,7 +80,8 @@ class PrivateFile {
   final FileStat stat;
 
   String get _ext => name.contains('.') ? name.split('.').last.toLowerCase() : '';
-  bool get isImage => const {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'}.contains(_ext);
+  bool get isImage => const {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'heif'}.contains(_ext);
+  bool get isAudio => const {'mp3', 'm4a', 'aac', 'wav', 'ogg', 'flac'}.contains(_ext);
   bool get isVideo => const {'mp4', 'webm', 'mkv', 'mov', 'm4v', '3gp'}.contains(_ext);
 }
 

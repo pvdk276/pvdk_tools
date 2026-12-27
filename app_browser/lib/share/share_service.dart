@@ -18,6 +18,7 @@ import '../core/urls.dart';
 import '../remote/link.dart';
 import '../remote/pusher.dart';
 import '../widgets/common.dart';
+import 'received_files.dart';
 import 'relay.dart';
 
 /// Máy khác cùng tài khoản đang mở app.
@@ -97,6 +98,9 @@ class ShareService extends ChangeNotifier {
 
   /// Mở màn Gửi tệp khi bắt đầu nhận (điện thoại).
   VoidCallback? onIncoming;
+
+  /// TV: vừa nhận xong các tệp này.
+  void Function(List<String> paths)? onReceived;
 
   /// Kênh này cũng chở tín hiệu tin nhắn mới (xem ChatService), khỏi mở thêm kết nối.
   void Function(String data)? onChat;
@@ -540,7 +544,7 @@ class ShareService extends ChangeNotifier {
   Future<void> _save(Transfer t) async {
     try {
       for (final f in t.files) {
-        f.path = await saveReceived(f.path!, f.name);
+        f.path = await (Native.isTv ? ReceivedFiles.save(f.path!, f.name) : saveReceived(f.path!, f.name));
       }
       if (!t.running) return;
       t._finished = true;
@@ -554,10 +558,8 @@ class ShareService extends ChangeNotifier {
       _end(t, TransferState.done);
       if (!Native.isTv) {
         toast('Đã nhận ${t.files.length} tệp từ ${t.peer.name}');
-      } else if (t.files.length == 1 && await confirmDialog('Đã nhận tệp', t.files.first.name, ok: 'Mở')) {
-        await openReceived(t.files.first.path);
-      } else if (t.files.length > 1) {
-        toast('Đã nhận ${t.files.length} tệp, lưu trong Download');
+      } else {
+        onReceived?.call([for (final f in t.files) f.path!]);
       }
     } catch (_) {
       _signal(t, 'cancel');
@@ -586,6 +588,8 @@ class ShareService extends ChangeNotifier {
     if (!t._opened.isCompleted) t._opened.complete(false);
     if (!t._saved.isCompleted) t._saved.complete();
     unawaited(_cleanUp(t));
+    // TV không có danh sách lượt nhận: phải báo, không thì tiến độ biến mất mà không rõ vì sao.
+    if (Native.isTv && t.incoming && state != TransferState.done) toast('Chưa nhận được tệp: ${message ?? 'đã hủy'}');
     _update();
   }
 

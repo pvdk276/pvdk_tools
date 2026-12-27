@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'browser/bookmarks.dart';
+import 'browser/passwords.dart';
 import 'browser/private_mode.dart';
 import 'browser/tabs.dart';
 import 'browser/windows_web.dart';
@@ -27,6 +28,7 @@ import 'screens/mobile/browser_screen.dart';
 import 'screens/mobile/chat_screen.dart';
 import 'screens/mobile/login_screen.dart';
 import 'screens/mobile/share_screen.dart';
+import 'screens/tv/tv_received.dart';
 import 'screens/tv/tv_shell.dart';
 import 'share/share_service.dart';
 import 'widgets/common.dart';
@@ -45,6 +47,7 @@ Future<void> main(List<String> args) async {
   Bookmarks.instance.load();
   Bookmarks.private.load();
   History.instance.load();
+  Passwords.instance.load();
   Native.onDownload = (name) => toast(name == null ? 'Không tải được tệp này' : 'Đang tải $name');
   if (Native.privateWindow) return _startPrivate();
   await HomeBackground.instance.load();
@@ -60,6 +63,7 @@ Future<void> main(List<String> args) async {
     }
     // TV ít RAM: nhường bộ nhớ cho trang web và video.
     PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20;
+    ShareService.instance.onReceived = (paths) => unawaited(showReceived(paths));
     TvController.instance.start();
   } else {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
@@ -70,6 +74,7 @@ Future<void> main(List<String> args) async {
     RemoteClient.instance.start();
     unawaited(Bookmarks.instance.sync());
     unawaited(Bookmarks.private.sync());
+    unawaited(Passwords.instance.sync());
     unawaited(Settings.instance.sync());
     ShareService.instance.onIncoming = () {
       if (!ShareScreen.visible) {

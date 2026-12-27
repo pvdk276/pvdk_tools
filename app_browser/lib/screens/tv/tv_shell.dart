@@ -20,6 +20,7 @@ import '../../widgets/home_backdrop.dart';
 import '../../widgets/passcode.dart';
 import 'tv_osd.dart';
 import 'tv_pair_screen.dart';
+import 'tv_received.dart';
 
 /// Giao diện TV: khi xem web chỉ có trang web và con trỏ, không thanh công cụ.
 class TvShell extends StatefulWidget {
@@ -265,6 +266,8 @@ class _TvHome extends StatelessWidget {
                 children: [
                   const _Clock(),
                   const Spacer(),
+                  _TvButton(icon: Icons.folder_rounded, label: 'Tệp đã nhận', onTap: () => openReceivedList(context)),
+                  const SizedBox(width: 12),
                   _TvButton(
                     icon: Icons.lock_rounded,
                     label: Passcode.instance.enabled ? 'Khóa' : 'Đặt mã khóa',

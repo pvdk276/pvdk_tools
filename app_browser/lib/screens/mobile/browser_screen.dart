@@ -26,6 +26,7 @@ import 'chat_screen.dart';
 import 'crop_screen.dart';
 import 'family_screen.dart';
 import 'library_screen.dart';
+import 'passwords_screen.dart';
 import 'private_screen.dart';
 import 'remote_screen.dart';
 import 'search_screen.dart';
@@ -418,6 +419,7 @@ void _showMenu(BuildContext context, WebTab tab) {
       (Icons.home_rounded, 'Trang bắt đầu', tab.goHome),
     ],
     (Icons.bookmarks_rounded, 'Yêu thích', () => push(BookmarksScreen(private: tab.private))),
+    if (page || !tab.private) (Icons.key_rounded, 'Mật khẩu', () => pickPassword(context, tab)),
     // Cửa sổ riêng tư chỉ để duyệt web; những việc này làm ở cửa sổ chính.
     if (!Native.privateWindow) ...[
       (Icons.history_rounded, 'Lịch sử', () => push(const LibraryScreen())),

@@ -14,6 +14,7 @@ Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS
   TV chỉ nạp vào RAM; trên máy còn token đăng nhập, khóa điều khiển, mã khóa app và cookie / bộ nhớ đệm của trang web.
 - **Gửi tệp** trực tiếp (WebRTC) giữa các máy cùng tài khoản đang mở app; không nối thẳng được
   (khác mạng) thì tự chuyển qua backend_tools: mã hóa đầu cuối, máy chủ chỉ giữ tạm từng khúc rồi xóa.
+  TV nhận xong thì mở ảnh / video ngay trong app; xem lại ở trang bắt đầu → **Tệp đã nhận** (lưu trong app, không phải Download).
 - Đăng nhập bằng tài khoản backend_tools. TV đăng nhập bằng mã 6 số nhập trên điện thoại.
 - **Gia đình** (chung với Family Finance): chủ TV chia sẻ TV cho gia đình, mọi thành viên điều khiển được. Người mất
   quyền bị cắt khi TV đổi khóa. Điện thoại nhớ TV đã dùng 30 ngày và tự nối lại.
@@ -26,6 +27,10 @@ Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS
   `browser/private-bookmarks`, TV không tải. iOS chưa có vì plugin WebView không cho tách kho dữ liệu.
   Windows, macOS mở **cửa sổ riêng tư** riêng (`main` nhận `--private`), dữ liệu mất khi đóng hết các cửa sổ đó; cửa sổ
   này chỉ giữ cài đặt trong RAM, trừ vài mục dùng chung với cửa sổ chính (`lib/core/store.dart`).
+- **Mật khẩu**: hỏi lưu sau khi đăng nhập một trang, tự điền khi mở lại đúng trang đó (`lib/browser/password_filler.dart`).
+  Trên máy mã hóa AES-GCM, khóa nằm trong Keystore / Keychain / DPAPI. Đồng bộ là tùy chọn, mã hóa đầu cuối bằng một *mật
+  khẩu đồng bộ* riêng (Argon2id): máy chủ không đọc được và không lấy lại giúp được. Tab riêng tư chỉ điền khi người dùng
+  chọn, không hỏi lưu. TV không dùng. Chưa điền được form nằm trong khung nhúng từ trang khác.
 - **Xem phim trên TV**: phim bắt đầu phát thì tự phóng toàn màn hình; điện thoại có thanh tua, tốc độ, phụ đề. Chạy được
   cả với trình phát nhúng từ trang khác (`lib/remote/tv_media_script.dart`). YouTube mở được bằng app riêng để xem 4K.
 - **Chặn quảng cáo** 4 mức (tắt, nhẹ, vừa, mạnh), Android, Windows, macOS; TV mặc định Vừa, điện thoại mặc định Tắt. Danh sách máy chủ
@@ -38,7 +43,7 @@ Trình duyệt cho **Android TV, điện thoại Android, iOS, Windows và macOS
 1. `.env`: `PUSHER_APP_KEY`, `PUSHER_APP_SECRET`, `PUSHER_APP_CLUSTER`.
 2. dashboard.pusher.com → App Settings → bật **Enable client events** (bắt buộc).
 3. nginx: `client_max_body_size` từ `1m` trở lên (mặc định đã đủ); cron `php artisan schedule:run` để dọn lượt gửi dở dang.
-4. `php artisan migrate`; nếu có cache cấu hình thì `php artisan config:cache`.
+4. `php artisan migrate` (chạy lại mỗi khi cập nhật); nếu có cache cấu hình thì `php artisan config:cache`.
 
 Tin nhắn cần thêm `PUSHER_APP_ID` và cron `php artisan schedule:run` (xóa tin quá 6 tháng).
 

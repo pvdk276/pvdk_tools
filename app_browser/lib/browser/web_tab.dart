@@ -14,6 +14,7 @@ import '../remote/tv_media_script.dart';
 import '../widgets/common.dart';
 import 'bookmarks.dart';
 import 'mac_web.dart';
+import 'password_filler.dart';
 import 'private_mode.dart';
 import 'windows_web.dart';
 
@@ -60,6 +61,9 @@ class WebTab extends ChangeNotifier {
 
   /// Trang muốn mở cửa sổ mới (Windows, macOS).
   static void Function(String url, bool private)? onNewTab;
+
+  /// Lưu và tự điền mật khẩu.
+  late final passwords = PasswordFiller(this);
 
   /// TV: ô nhập đang được chọn trên trang (JSON), null khi rời ô.
   void Function(String json)? onInput;
@@ -125,6 +129,7 @@ class WebTab extends ChangeNotifier {
           reading = false;
           _lastY = 0;
           onStarted?.call();
+          passwords.onStarted();
           _setUrl(u);
         },
         onProgress: (p) {
@@ -137,6 +142,7 @@ class WebTab extends ChangeNotifier {
           loading = false;
           _setUrl(u);
           onLoaded?.call();
+          passwords.attach();
         },
         onUrlChange: (u) {
           if (u.url != null) _setUrl(u.url!);
@@ -161,6 +167,9 @@ class WebTab extends ChangeNotifier {
     if (!Platform.isMacOS) await c.setOnScrollPositionChange(_onScroll);
     if (onInput != null) {
       await c.addJavaScriptChannel('KPInput', onMessageReceived: (m) => onInput?.call(m.message));
+    }
+    if (PasswordFiller.enabled) {
+      await c.addJavaScriptChannel(PasswordFiller.channel, onMessageReceived: (m) => passwords.onMessage(m.message));
     }
     if (p is AndroidWebViewController) {
       await p.setMediaPlaybackRequiresUserGesture(!Native.isTv);
@@ -343,6 +352,8 @@ d=g.getImageData(0,0,1,1).data;return d[0]*65536+d[1]*256+d[2]
 
   Future<void> _refreshInfo() async {
     _sampleColor();
+    // Trang tải chậm: theo dõi form ngay, không đợi tải xong.
+    passwords.attach();
     final c = _controller;
     if (c == null || _disposed) return;
     title = await c.getTitle() ?? '';
@@ -450,6 +461,7 @@ d=g.getImageData(0,0,1,1).data;return d[0]*65536+d[1]*256+d[2]
     _disposed = true;
     _refresh?.cancel();
     _colorTimer?.cancel();
+    passwords.dispose();
     if (immersive) unawaited(WindowsWeb.fullscreen(false));
     if (_controller?.platform case final WindowsWebController p) {
       unawaited(p.close());

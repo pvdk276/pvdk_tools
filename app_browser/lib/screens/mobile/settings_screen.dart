@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../browser/browsing_data.dart';
+import '../../browser/passwords.dart';
 import '../../core/account.dart';
 import '../../core/api.dart';
 import '../../core/native.dart';
@@ -11,6 +12,7 @@ import '../../widgets/ad_level_tile.dart';
 import '../../widgets/passcode.dart';
 import 'family_screen.dart';
 import 'login_screen.dart';
+import 'passwords_screen.dart';
 import 'remote_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -58,7 +60,9 @@ class SettingsScreen extends StatelessWidget {
                     onTap: () async {
                       if (!await confirmDialog(
                         'Đăng xuất?',
-                        'Trang yêu thích vẫn còn trong tài khoản. Lịch sử và tab trên máy này được giữ lại.',
+                        'Trang yêu thích vẫn còn trong tài khoản. Lịch sử và tab trên máy này được giữ lại.'
+                            '${Passwords.instance.syncing ? '\n\nMật khẩu đã đồng bộ sẽ được gỡ khỏi máy này, vẫn còn trong tài khoản.' : ''}'
+                            '${Passwords.instance.unsent ? ' Có thay đổi chưa gửi được, nếu mất mạng sẽ bị mất.' : ''}',
                         ok: 'Đăng xuất',
                       )) {
                         return;
@@ -133,6 +137,13 @@ class SettingsScreen extends StatelessWidget {
             Section(
               title: 'Quyền riêng tư',
               children: [
+                ListTile(
+                  leading: const Icon(Icons.key_rounded),
+                  title: const Text('Mật khẩu'),
+                  subtitle: const Text('Đã lưu, tự động điền, đồng bộ'),
+                  trailing: chevron,
+                  onTap: () => openPasswords(context),
+                ),
                 if (Native.hasAdBlock)
                   StatefulBuilder(
                     builder: (context, setState) => AdLevelTile(

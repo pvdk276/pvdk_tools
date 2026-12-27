@@ -112,8 +112,8 @@ class _LockScreenState extends State<_LockScreen> {
                           const SizedBox(height: 8),
                           const Text(
                             'Mã sẽ được gỡ, đồng thời máy này đăng xuất và xóa lịch sử, tab, cookie của các trang web, '
-                            'cùng các tệp riêng tư. '
-                            'Trang yêu thích đã đồng bộ vẫn còn trong tài khoản.',
+                            'mật khẩu đã lưu và các tệp riêng tư. '
+                            'Trang yêu thích và mật khẩu đã đồng bộ vẫn còn trong tài khoản.',
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 24),

@@ -5,6 +5,7 @@ use App\Http\Controllers\Browser\BrowserController;
 use App\Http\Controllers\Browser\ChatController;
 use App\Http\Controllers\Browser\FamilyController as BrowserFamilyController;
 use App\Http\Controllers\Browser\HistoryController;
+use App\Http\Controllers\Browser\PasswordController;
 use App\Http\Controllers\Browser\SettingController;
 use App\Http\Controllers\Browser\ShareRelayController;
 use App\Http\Controllers\Finance\AccountController;
@@ -152,6 +153,11 @@ Route::prefix('browser')->middleware('app:browser')->group(function () {
             Route::get('private-bookmarks', [BrowserController::class, 'bookmarks'])->defaults('private', true);
             Route::post('private-bookmarks', [BrowserController::class, 'saveBookmark'])->defaults('private', true);
             Route::delete('private-bookmarks', [BrowserController::class, 'destroyBookmark'])->defaults('private', true);
+            // Mật khẩu đã lưu: mã hóa đầu cuối, máy chủ không đọc được.
+            Route::get('passwords', [PasswordController::class, 'index']);
+            Route::post('passwords', [PasswordController::class, 'sync']);
+            Route::put('passwords/vault', [PasswordController::class, 'saveVault']);
+            Route::delete('passwords/vault', [PasswordController::class, 'destroyVault']);
             // Cài đặt + ảnh nền theo tài khoản: TV nạp từ đây, không lưu trên máy.
             Route::prefix('settings/{scope}')->whereIn('scope', ['tv', 'phone'])->group(function () {
                 Route::get('/', [SettingController::class, 'show']);
