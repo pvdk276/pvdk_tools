@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -463,9 +464,13 @@ void _showMenu(BuildContext context, WebTab tab) {
       : (Icons.settings_rounded, 'Cài đặt', () => push(const SettingsScreen()));
   Widget panel(BuildContext c) => Glass(
     borderRadius: BorderRadius.circular(34),
-    // Máy tính: mờ hơn và đậm hơn. macOS không làm mờ được trang web phía sau nên phải nhờ lớp màu để chữ dễ đọc.
-    blur: Native.isDesktop ? 40 : 22,
-    opacity: Native.isDesktop ? .82 : null,
+    // Máy tính: mờ hơn và đậm hơn. macOS không làm mờ được trang web phía sau nên lớp màu phải gần như đặc.
+    blur: Native.isDesktop ? 60 : 22,
+    opacity: Platform.isMacOS
+        ? .98
+        : Native.isDesktop
+        ? .9
+        : null,
     padding: const EdgeInsets.fromLTRB(12, 20, 12, 10),
     // Bên trong lớp kính, để màu khi rê chuột và bấm không bị kính che.
     child: Material(
