@@ -94,7 +94,7 @@ class _Page extends StatelessWidget {
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     final wide = isBigScreen(context);
     final mini = tab.reading && !tab.home && tab.error == null;
-    final miniTop = mini && Native.isDesktop;
+    final miniTop = mini && wide;
     final topBar = miniTop ? miniWideBarHeight : wideBarHeight;
     final wideBar = SafeArea(
       bottom: false,

@@ -29,7 +29,7 @@ final _margin = Native.isDesktop ? 0.0 : 8.0;
 /// Chiều cao [WideBar], chưa tính thanh trạng thái.
 final wideBarHeight = _tabHeight + _toolHeight + _margin * 2;
 
-/// Máy tính, đang cuộn xuống đọc: chỉ còn một hàng, vừa đủ cho các nút cửa sổ.
+/// Đang cuộn xuống đọc: chỉ còn một hàng (máy tính: vừa đủ cho các nút cửa sổ).
 const miniWideBarHeight = windowBarHeight;
 
 /// [WideBar] thu gọn: chỉ còn tên trang web. Bấm vào tên để hiện lại đầy đủ và gõ địa chỉ.
@@ -77,6 +77,21 @@ class MiniWideBar extends StatelessWidget {
         ),
       ),
     );
+    // Máy tính bảng: không có nút cửa sổ, chỉ cần một viên nhỏ ở giữa như trên điện thoại.
+    if (!Native.isDesktop) {
+      return SizedBox(
+        height: miniWideBarHeight,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Glass(
+              borderRadius: BorderRadius.circular(20),
+              child: Material(type: MaterialType.transparency, child: name),
+            ),
+          ),
+        ),
+      );
+    }
     final row = Material(
       type: MaterialType.transparency,
       child: Stack(
