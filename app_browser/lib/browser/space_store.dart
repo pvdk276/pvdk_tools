@@ -20,6 +20,8 @@ class SpaceStore {
       ? 'Hãy cập nhật "Android System WebView" trên CH Play để dùng space'
       : Platform.isWindows
       ? 'Hãy cập nhật Microsoft Edge WebView2 Runtime để dùng space'
+      : Platform.isLinux
+      ? 'Bản Linux chưa có space'
       : 'Space cần ${Platform.isMacOS ? 'macOS 14' : 'iOS 17'} trở lên';
 
   static Future<bool> supported() async {

@@ -14,7 +14,8 @@ class Keys {
   static const numpadEnter = 160, play = 126, pause = 127;
 }
 
-/// Cầu nối tới MainActivity.kt (Android). Windows: vài việc chuyển sang windows_web.dart; macOS: mac_web.dart; iOS không cần.
+/// Cầu nối tới MainActivity.kt (Android). Windows: vài việc chuyển sang windows_web.dart; macOS: mac_web.dart; Linux: linux_web.dart; iOS
+/// không cần.
 class Native {
   Native._();
 
@@ -23,16 +24,16 @@ class Native {
   static bool isTv = false;
 
   /// Chạy trong cửa sổ trên máy tính.
-  static final isDesktop = Platform.isWindows || Platform.isMacOS;
+  static final isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 
   /// Máy tính: đây là cửa sổ riêng tư, mọi tab trong đó đều riêng tư.
   static bool privateWindow = false;
 
-  /// Máy có chế độ riêng tư (iOS chưa có).
-  static final hasPrivate = Platform.isAndroid || isDesktop;
+  /// Máy có chế độ riêng tư (iOS, Linux chưa có).
+  static final hasPrivate = Platform.isAndroid || Platform.isWindows || Platform.isMacOS;
 
-  /// Máy chặn được quảng cáo (iOS chưa có).
-  static final hasAdBlock = Platform.isAndroid || isDesktop;
+  /// Máy chặn được quảng cáo (iOS, Linux chưa có).
+  static final hasAdBlock = hasPrivate;
   static String deviceName = 'Điện thoại';
   static String? initialUrl;
 

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'browser/bookmarks.dart';
+import 'browser/linux_web.dart';
 import 'browser/passwords.dart';
 import 'browser/private_mode.dart';
 import 'browser/spaces.dart';
@@ -36,12 +37,13 @@ import 'widgets/common.dart';
 import 'widgets/passcode.dart';
 import 'widgets/window_frame.dart';
 
-/// Một app cho cả Android TV, điện thoại Android, iOS, Windows và macOS: tự nhận biết TV để đổi giao diện.
+/// Một app cho cả Android TV, điện thoại Android, iOS, Windows, macOS và Linux: tự nhận biết TV để đổi giao diện.
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  Native.privateWindow = Native.isDesktop && args.contains('--private');
+  Native.privateWindow = Native.isDesktop && Native.hasPrivate && args.contains('--private');
   await initStore();
   if (Platform.isWindows) await WindowsWeb.init();
+  if (Platform.isLinux) await LinuxWeb.init();
   await Native.init();
   Account.instance.load();
   Passcode.instance.load();
@@ -92,7 +94,7 @@ Future<void> main(List<String> args) async {
   }
   runApp(const BrowserApp());
   // TV đang mở app thì đã có thông báo nổi; hệ thống Android TV không hiện thông báo của Firebase.
-  // Máy tính: Firebase không có bản Windows, macOS cần chứng chỉ Apple trả phí.
+  // Máy tính: Firebase không có bản Windows, Linux; macOS cần chứng chỉ Apple trả phí.
   if (!Native.isTv && !Native.isDesktop) unawaited(Push.start(_openChat));
 }
 

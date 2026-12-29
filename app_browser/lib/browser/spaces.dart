@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -107,7 +108,7 @@ class Spaces extends ChangeNotifier {
   static const max = 10;
   static const maxName = 40;
 
-  static bool get enabled => !Native.isTv && !Native.privateWindow;
+  static bool get enabled => !Native.isTv && !Native.privateWindow && !Platform.isLinux;
 
   List<Space> items = [];
   Set<String> _deleted = {};

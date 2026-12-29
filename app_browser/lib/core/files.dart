@@ -64,7 +64,9 @@ final canOpenReceived = Platform.isAndroid || Native.isDesktop;
 Future<bool> openReceived(String? uri) async {
   if (uri == null) return false;
   if (Platform.isWindows) return showInExplorer(uri);
-  if (Platform.isMacOS) return File(uri).existsSync() && await launchUrl(Uri.directory(File(uri).parent.path));
+  if (Platform.isMacOS || Platform.isLinux) {
+    return File(uri).existsSync() && await launchUrl(Uri.directory(File(uri).parent.path));
+  }
   return Platform.isAndroid && await Native.openFile(uri);
 }
 

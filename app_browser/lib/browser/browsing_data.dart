@@ -11,6 +11,7 @@ import '../remote/tv_controller.dart';
 import '../share/received_files.dart';
 import 'bookmarks.dart';
 import 'home_widget.dart';
+import 'linux_web.dart';
 import 'passwords.dart';
 import 'private_mode.dart';
 import 'space_store.dart';
@@ -39,6 +40,7 @@ Future<void> _clear() async {
     await SpaceStore.clear(s.id);
   }
   if (Platform.isWindows) return WindowsWeb.clearData();
+  if (Platform.isLinux) return LinuxWeb.clearData();
   await WebViewCookieManager().clearCookies();
   final c = WebViewController();
   await c.clearCache();

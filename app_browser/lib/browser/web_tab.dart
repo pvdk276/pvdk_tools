@@ -13,6 +13,8 @@ import '../core/urls.dart';
 import '../remote/tv_media_script.dart';
 import '../widgets/common.dart';
 import 'bookmarks.dart';
+import 'desktop_web.dart';
+import 'linux_web.dart';
 import 'mac_web.dart';
 import 'password_filler.dart';
 import 'private_mode.dart';
@@ -20,7 +22,7 @@ import 'space_store.dart';
 import 'windows_web.dart';
 
 /// Một tab trình duyệt. Android / Android TV chạy Chromium (Android System WebView);
-/// Windows chạy WebView2 (cũng là Chromium); iOS, macOS chạy WebKit (trên iOS Apple không cho app dùng nhân Chromium).
+/// Windows chạy WebView2 (cũng là Chromium); iOS, macOS, Linux chạy WebKit (trên iOS Apple không cho app dùng nhân Chromium).
 class WebTab extends ChangeNotifier {
   WebTab({String? url, this.title = '', this.desktop = false, this.profile, this.space = '', this.embedded = false})
     : _pendingUrl = url,
@@ -63,10 +65,10 @@ class WebTab extends ChangeNotifier {
   Widget? fullscreen;
   VoidCallback? _exitFullscreen;
 
-  /// Windows: trang tự vẽ toàn màn hình, app chỉ cần ẩn thanh công cụ.
+  /// Windows, Linux: trang tự vẽ toàn màn hình, app chỉ cần ẩn thanh công cụ.
   bool immersive = false;
 
-  /// Trang muốn mở cửa sổ mới (Windows, macOS).
+  /// Trang muốn mở cửa sổ mới (máy tính).
   static void Function(String url, bool private)? onNewTab;
 
   /// Lưu và tự điền mật khẩu.
@@ -106,6 +108,11 @@ class WebTab extends ChangeNotifier {
       unawaited(_setup(c));
       return c;
     }
+    if (Platform.isLinux) {
+      final c = WebViewController.fromPlatform(LinuxWebController());
+      unawaited(_setup(c));
+      return c;
+    }
     // Phải ngay trước khi tạo tab, xem SpaceStore.swift.
     if (space.isNotEmpty && SpaceStore.isWebKit) SpaceStore.prepare(space);
     final c = WebViewController.fromPlatformCreationParams(
@@ -130,6 +137,8 @@ class WebTab extends ChangeNotifier {
     if (private && p is AndroidWebViewController && !await Native.usePrivate(p.webViewIdentifier, profile!)) {
       return _setupFailed();
     }
+    // Linux: chưa tách kho dữ liệu cho tab riêng tư.
+    if (private && p is LinuxWebController) return _setupFailed();
     if (space.isNotEmpty && !await _useSpace(p)) return _setupFailed();
     await c.setJavaScriptMode(JavaScriptMode.unrestricted);
     await c.setNavigationDelegate(
@@ -214,7 +223,7 @@ class WebTab extends ChangeNotifier {
     if (p is AndroidWebViewController) {
       await Native.attachMedia(p.webViewIdentifier, tvMediaScript);
     }
-    if (p is WindowsWebController) {
+    if (p is DesktopWebController) {
       await p.setup(onNewWindow: (u) => isWeb(u) ? onNewTab?.call(u, private) : null, onFullscreen: _onImmersive);
     }
     await _applyUserAgent(c);
@@ -301,7 +310,7 @@ KPScroll.postMessage(y+','+d)},{capture:true,passive:true})})()''';
     immersive = exit != null;
     _exitFullscreen = exit;
     if (embedded) return;
-    unawaited(WindowsWeb.fullscreen(immersive));
+    unawaited(setWindowFullscreen(immersive));
     _notify();
   }
 
@@ -320,8 +329,8 @@ KPScroll.postMessage(y+','+d)},{capture:true,passive:true})})()''';
   }
 
   Future<void> _setUserAgent(WebViewController c) async {
-    // WebView2 đã nhận là trình duyệt Edge trên máy tính.
-    if (Platform.isWindows) return;
+    // WebView2 đã nhận là Edge, WebKitGTK là Safari trên máy tính.
+    if (Platform.isWindows || Platform.isLinux) return;
     if (Platform.isIOS || Platform.isMacOS) {
       // Tên mặc định thiếu phần Safari, một số trang (đăng nhập Google) coi là trình duyệt lạ.
       const mac =
@@ -549,8 +558,8 @@ d=g.getImageData(0,0,1,1).data;return d[0]*65536+d[1]*256+d[2]
     _refresh?.cancel();
     _colorTimer?.cancel();
     passwords.dispose();
-    if (immersive && !embedded) unawaited(WindowsWeb.fullscreen(false));
-    if (_controller?.platform case final WindowsWebController p) {
+    if (immersive && !embedded) unawaited(setWindowFullscreen(false));
+    if (_controller?.platform case final DesktopWebController p) {
       unawaited(p.close());
       super.dispose();
       return;

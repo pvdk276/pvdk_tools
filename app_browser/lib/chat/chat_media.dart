@@ -14,8 +14,8 @@ import 'chat_service.dart';
 
 /// Mở ảnh / video toàn màn hình; tệp khác thì tải về rồi mở bằng app phù hợp.
 Future<void> openChatFile(BuildContext context, ChatMessage m) async {
-  // video_player không có bản Windows: tải về để xem bằng app của máy.
-  if (m.file!.kind == 'file' || (m.file!.kind == 'video' && Platform.isWindows)) {
+  // video_player không có bản Windows, Linux: tải về để xem bằng app của máy.
+  if (m.file!.kind == 'file' || (m.file!.kind == 'video' && (Platform.isWindows || Platform.isLinux))) {
     if (await confirmDialog('Tải tệp?', '${m.file!.name} (${formatSize(m.file!.size)})', ok: 'Tải')) {
       await downloadChatFile(m);
     }

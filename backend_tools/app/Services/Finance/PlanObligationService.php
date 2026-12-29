@@ -9,6 +9,7 @@ use App\Models\Finance\Liability;
 use App\Models\Finance\LiabilityPayment;
 use App\Models\Finance\LiabilitySchedule;
 use App\Models\Finance\RecurringExpense;
+use App\Models\Finance\Transaction;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -52,14 +53,20 @@ class PlanObligationService
                     'type' => 'expense', 'id' => $i['id'], 'name' => $i['name'],
                     'amount' => $i['entered'] ? (float) $i['actual'] : (float) $i['amount'],
                     'entered' => (bool) $i['entered'], 'due_date' => $i['due_date'], 'details' => $i['details'],
+                    // Đã tích → 0; chưa: phần KH chưa chi (cùng cách với chi không bằng thẻ).
+                    'left' => $i['paid'] ? 0.0 : round(max((float) $i['amount'] - (float) $i['confirmed_amount'],
+                        (float) $i['actual'] - (float) $i['confirmed_amount'], 0), 2),
                 ])->values()->all(),
                 ...$plan->map(fn ($i) => [
                     'type' => 'card', 'id' => $i['id'], 'name' => $i['name'], 'amount' => (float) $i['amount'],
-                    'entered' => false, 'due_date' => null, 'details' => $i['details'],
+                    'entered' => false, 'due_date' => null, 'details' => $i['details'], 'left' => (float) $i['amount'],
                 ])->values()->all(),
             ];
             $planTotal = round(array_sum(array_column($planLines, 'amount')), 2);
             $fixedAmount = round((float) $plan->sum('amount'), 2);
+            $planLeft = round(array_sum(array_column($planLines, 'left')), 2);
+            // Đã trả thẻ ngoài tab Thẻ (VD tích chuyển tiền trả thẻ ở màn Giao dịch): trừ vào số cần thanh toán.
+            $direct = $this->directPayments($card, $key, $start, $end);
             $first = true;
             foreach ($this->cyclesDueIn($card, $start, $end) as $close) {
                 $prevClose = $card->previousStatementDate($close);
@@ -89,6 +96,18 @@ class PlanObligationService
                 ];
                 $planned = round(array_sum(array_column($lines, 'amount')), 2);
                 $fixedPart = $first ? $fixedAmount : 0.0;
+                $need = round($spent + $pendingTotal + $fixedPart, 2); // nợ cần trả của kỳ
+                $covered = $payment ? 0.0 : max($direct, (float) ($statement?->paid_amount ?? 0));
+                $owed = round(max(0, $need - $covered), 2);
+                // Chưa thanh toán: nợ thật của kỳ, hoặc phần kế hoạch chưa tích nếu lớn hơn.
+                $left = round(max(0, max($need, $otherSpent + ($first ? $planLeft : 0)) - $covered), 2);
+                $paidOutside = $paidOutside || (! $payment && $covered > 0 && $owed < 0.5);
+                // Các khoản đã tích hết và kỳ này không nợ gì (chi rơi vào kỳ sau): không còn gì để thanh toán.
+                $settled = ! $payment && ! $paidOutside && $owed < 0.5 && $left < 0.5;
+                $paid = $payment !== null || $paidOutside || $settled;
+                if (! $payment) {
+                    $direct = max(0, $direct - $need);
+                }
                 $first = false;
                 $items[] = [
                     'credit_card_id' => $card->id,
@@ -96,8 +115,9 @@ class PlanObligationService
                     'period_start' => $prevClose->addDay()->toDateString(),
                     'statement_date' => $close->toDateString(),
                     'due_date' => $card->dueDateFor($close)->toDateString(),
-                    // Số cần thanh toán thẻ (mặc định khi tích): nợ thật của kỳ + kế hoạch thẻ cố định.
-                    'amount' => round($spent + $pendingTotal + $fixedPart, 2),
+                    // Số cần thanh toán thẻ (mặc định khi tích): nợ thật của kỳ + kế hoạch thẻ cố định − đã trả ngoài kế hoạch.
+                    'amount' => $paid ? $need : $owed,
+                    'left' => $paid ? 0.0 : $left, // phần còn phải thanh toán (dự báo Còn lại)
                     'planned' => $planned,
                     'plan_lines' => $lines,
                     'actual' => $spent, // thực tế = số sao kê (chi tiêu đã quẹt trong kỳ)
@@ -107,20 +127,23 @@ class PlanObligationService
                     'planned_items' => $pending,
                     'estimated' => $statement === null,
                     'statement_id' => $statement?->id,
-                    'paid' => $payment !== null || $paidOutside,
-                    'paid_outside' => $paidOutside,
+                    'paid' => $paid,
+                    'paid_outside' => $paidOutside || $settled,
+                    'settled' => $settled,
                     'payment' => $payment ? ['id' => $payment->id, 'amount' => (float) $payment->amount,
                         'transaction_date' => $payment->payment_date->toDateString()] : null,
                 ];
             }
             // Có kế hoạch nhưng tháng này không có kỳ thanh toán thẻ.
             if ($first && $planLines) {
+                $left = round(max(0, $planLeft - $direct), 2);
                 $day = (int) (($plan->first() ?? $expensePlan->first())['day_of_month'] ?? 1);
                 $items[] = [
                     'credit_card_id' => $card->id,
                     'name' => $card->card_name,
                     'due_date' => $start->setDay(min($day, $start->daysInMonth))->max($start)->min($end)->toDateString(),
                     'amount' => 0.0,
+                    'left' => $left,
                     'planned' => $planTotal,
                     'plan_lines' => $planLines,
                     'actual' => 0.0,
@@ -131,8 +154,9 @@ class PlanObligationService
                     'no_cycle' => true,
                     'estimated' => false,
                     'statement_id' => null,
-                    'paid' => false,
-                    'paid_outside' => false,
+                    'paid' => $left < 0.5,
+                    'paid_outside' => $left < 0.5,
+                    'settled' => $left < 0.5,
                     'payment' => null,
                 ];
             }
@@ -144,6 +168,23 @@ class PlanObligationService
                 'transaction_date' => $p->payment_date->toDateString()]);
 
         return $this->summary('card', $items, $extra);
+    }
+
+    /**
+     * Tổng thanh toán thẻ thật của tháng không ghi từ tab Thẻ. Chuyển tiền cố định vào thẻ tính theo tháng kế hoạch
+     * của khoản đó; còn lại theo ngày thanh toán.
+     */
+    private function directPayments(CreditCard $card, string $key, CarbonImmutable $start, CarbonImmutable $end): float
+    {
+        $linked = fn () => Transaction::where('family_id', $card->family_id)->whereNotNull('credit_card_payment_id')
+            ->whereNotNull('recurring_period')->select('credit_card_payment_id');
+
+        return round((float) CreditCardPayment::where('credit_card_id', $card->id)->where('status', 'confirmed')
+            ->whereNull('recurring_period')
+            ->where(fn ($q) => $q->whereIn('id', $linked()->whereDate('recurring_period', $key))
+                ->orWhere(fn ($q) => $q->whereBetween('payment_date', [$start->toDateString(), $end->toDateString()])
+                    ->whereNotIn('id', $linked())))
+            ->sum('amount'), 2);
     }
 
     /** @var array<string, array> */
@@ -374,6 +415,9 @@ class PlanObligationService
         }
         if ($item['payment']) {
             throw ValidationException::withMessages(['period' => 'Tháng này đã thanh toán thẻ này.']);
+        }
+        if ($item['paid']) {
+            throw ValidationException::withMessages(['period' => 'Kỳ này không còn nợ phải trả (đã trả ở màn Giao dịch).']);
         }
 
         return DB::transaction(function () use ($card, $item, $data, $key) {

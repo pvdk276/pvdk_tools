@@ -2,13 +2,19 @@ import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
 import '../core/urls.dart';
+import 'over_page.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
 
 void toast(String message) => messengerKey.currentState
   ?..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(message), duration: const Duration(seconds: 3)));
+  ..showSnackBar(
+    SnackBar(
+      content: OverPage(margin: 18, child: Text(message)),
+      duration: const Duration(seconds: 3),
+    ),
+  );
 
 /// Hộp thoại đang mở (TV: phím remote phải về giao diện Flutter, lệnh OK / Back từ điện thoại chọn nút).
 final dialogOpen = ValueNotifier(false);
@@ -133,14 +139,17 @@ class PanelFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      clipBehavior: Clip.antiAlias,
       // Không dùng lớp kính mờ: khung lớn, GPU của nhiều TV box yếu.
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(28),
         color: dark ? const Color(0x80101014) : const Color(0xA6FFFFFF),
         border: Border.all(color: Colors.white.withValues(alpha: dark ? .14 : .8)),
       ),
-      child: Material(type: MaterialType.transparency, child: child),
+      // Bo góc bằng ClipRRect: bản Linux chỉ cắt được trang web theo kiểu này.
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(27),
+        child: Material(type: MaterialType.transparency, child: child),
+      ),
     );
   }
 }

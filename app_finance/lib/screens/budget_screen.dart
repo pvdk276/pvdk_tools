@@ -1187,7 +1187,12 @@ class _ObligationTab extends StatelessWidget {
                             '${toNum(i['prepay_fee']) > 0 ? ' (phí ${moneyShort(i['prepay_fee'])})' : ''}',
                         AppColors.income,
                       ),
-                    if (i['paid_outside'] == true) ('Đã trả ngoài kế hoạch', AppColors.income),
+                    if (i['settled'] == true)
+                      ('Đã tích hết, không còn nợ trong tháng', AppColors.income)
+                    else if (i['paid_outside'] == true)
+                      ('Đã trả ngoài kế hoạch', AppColors.income),
+                    if (_card && !paid && toNum(i['left']) > 0)
+                      ('Còn phải trả ${moneyShort(i['left'])}', AppColors.warning),
                     if (_card && paid && i['payment'] != null)
                       ('Đã trả ${moneyShort(i['payment']['amount'])}', AppColors.income),
                   ]),

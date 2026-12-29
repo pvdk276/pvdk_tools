@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,6 +7,7 @@ import '../../browser/bookmarks.dart';
 import '../../browser/web_tab.dart';
 import '../../core/urls.dart';
 import '../../widgets/common.dart';
+import '../../widgets/over_page.dart';
 import 'search_screen.dart';
 
 /// Ô địa chỉ trên màn hình lớn: gõ ngay tại chỗ, gợi ý xổ xuống bên dưới. Mỗi tab một ô (đặt key theo tab).
@@ -47,6 +50,8 @@ class _AddressBarState extends State<AddressBar> {
   @override
   void dispose() {
     if (AddressBar.edit == _start) AddressBar.edit = null;
+    // Không báo ngay: đang gỡ giao diện.
+    if (_editing) scheduleMicrotask(() => pageCovered.value = false);
     _focus.dispose();
     _text.dispose();
     super.dispose();
@@ -68,6 +73,7 @@ class _AddressBarState extends State<AddressBar> {
     setState(() => _editing = true);
     _suggest();
     _portal.show();
+    pageCovered.value = true;
     // Ô nhập chỉ có sau lượt dựng này.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _editing) _focus.requestFocus();
@@ -77,6 +83,7 @@ class _AddressBarState extends State<AddressBar> {
   void _stop() {
     if (!_editing || !mounted) return;
     _portal.hide();
+    pageCovered.value = false;
     setState(() => _editing = false);
     _focus.unfocus();
   }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/native.dart';
 import '../remote/tv_controller.dart';
 import '../widgets/glass.dart';
+import '../widgets/over_page.dart';
 import 'chat_service.dart';
 
 /// Thông báo tin mới, nổi trên mọi màn hình kể cả trang web và video toàn màn hình.
@@ -36,7 +37,11 @@ class ChatBanner extends StatelessWidget {
               child: m == null
                   ? const SizedBox.shrink()
                   // TV: không nhận phím hay chạm để không cản con trỏ đang điều khiển trang web.
-                  : IgnorePointer(key: ValueKey(m.id), ignoring: Native.isTv, child: _card(context)),
+                  : IgnorePointer(
+                      key: ValueKey(m.id),
+                      ignoring: Native.isTv,
+                      child: OverPage(child: _card(context)),
+                    ),
             ),
           ),
         ),

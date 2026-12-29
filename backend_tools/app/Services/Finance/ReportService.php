@@ -1065,7 +1065,7 @@ class ReportService
             ->whereDate('period', RecurringExpense::periodKey($y, $m))->orderBy('id')->get(['id', 'name', 'amount', 'asset_id', 'paid_at']);
         [$fixed, $extra] = $this->savingLeft($family, $y, $m, $fixed, $extra);
         $savingLeft = (float) $fixed->sum('amount') + (float) $extra->sum('amount');
-        $unpaid = fn (array $items) => (float) collect($items)->where('paid', false)->sum(fn ($i) => (float) ($i['planned'] ?? $i['amount']));
+        $unpaid = fn (array $items) => (float) collect($items)->where('paid', false)->sum(fn ($i) => (float) ($i['left'] ?? $i['planned'] ?? $i['amount']));
         $actualNow = $this->memberRemainingActual($family, $y, $m, $memberId)['actual'];
         $row = [
             'mode' => 'forecast',
@@ -1207,7 +1207,7 @@ class ReportService
                     $ra = $this->remainingActual($family, $y, $m);
                     $obligations = app(PlanObligationService::class);
                     $unpaid = fn (array $items) => round((float) collect($items)->where('paid', false)
-                        ->sum(fn ($i) => (float) ($i['planned'] ?? $i['amount'])), 2);
+                        ->sum(fn ($i) => (float) ($i['left'] ?? $i['planned'] ?? $i['amount'])), 2);
                     $forecast = [
                         'mode' => 'forecast',
                         'actual_now' => $ra['actual'],

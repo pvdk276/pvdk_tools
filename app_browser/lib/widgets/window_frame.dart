@@ -54,7 +54,7 @@ Future<void> zoomWindow() async {
   await (await windowManager.isMaximized() ? windowManager.unmaximize() : windowManager.maximize());
 }
 
-/// Bọc cả app trên máy tính: chừa hàng trên cùng cho mọi màn hình, kéo hàng đó để dời cửa sổ, nút cửa sổ của Windows.
+/// Bọc cả app trên máy tính: chừa hàng trên cùng cho mọi màn hình, kéo hàng đó để dời cửa sổ, nút cửa sổ của Windows, Linux.
 /// Trình duyệt ở màn hình lớn tự đặt dải tab vào hàng này (wide_bar.dart).
 class WindowFrame extends StatelessWidget {
   const WindowFrame({super.key, required this.child});
@@ -81,8 +81,8 @@ class WindowFrame extends StatelessWidget {
           page,
           if (!fullscreen) ...[
             const Positioned(left: 0, right: 0, top: 0, height: windowBarHeight, child: _MoveArea()),
-            if (Platform.isWindows) ...[
-              const Positioned(right: 0, top: 0, height: windowBarHeight, child: _Buttons()),
+            if (!Platform.isMacOS) const Positioned(right: 0, top: 0, height: windowBarHeight, child: _Buttons()),
+            if (Platform.isWindows)
               // Bỏ thanh tiêu đề thì Windows không còn mép trên để kéo giãn.
               Positioned(
                 left: 0,
@@ -97,7 +97,6 @@ class WindowFrame extends StatelessWidget {
                   ),
                 ),
               ),
-            ],
           ],
         ],
       );
