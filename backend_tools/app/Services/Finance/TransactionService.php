@@ -55,6 +55,7 @@ class TransactionService
                     if ($pay || $tx->payment_method === 'credit_card') {
                         $this->pay($tx, $deductAccount, $deductRemaining); // chi bằng thẻ: tự động đã thanh toán
                     }
+                    $this->syncCardPayment($tx);
                 }
             }
 
@@ -219,10 +220,18 @@ class TransactionService
             $merged['kind'] = 'expense'; // khoản chi chưa thanh toán không đổi loại
         }
         $normalized = $this->withReportPeriod($tx->family, $this->normalize($tx->family, $merged));
+        $oldItem = $tx->recurring_expense_id;
+        $oldKey = $tx->recurring_period?->toDateString();
+        // Khoản đã tích và trả thẻ tự động: chi sau ngày chốt vẫn thuộc tháng đã tích, trừ khi đổi ngày / khoản cha.
+        if ($normalized['recurring_expense_id'] && (int) $normalized['recurring_expense_id'] === (int) $oldItem
+            && CarbonImmutable::parse($merged['transaction_date'])->isSameDay($tx->transaction_date)
+            && app(CreditCardService::class)->hasRecurringPayment($oldItem, $oldKey)) {
+            $normalized['recurring_period'] = $oldKey;
+        }
         if ($unpaidExpense) {
             $normalized['confirmed_at'] = $tx->confirmed_at;
         }
-        DB::transaction(function () use ($tx, $normalized, $unpaidExpense) {
+        DB::transaction(function () use ($tx, $normalized, $unpaidExpense, $oldItem, $oldKey) {
             $wasCard = $tx->payment_method === 'credit_card';
             $tx->update($normalized);
             if ($unpaidExpense) {
@@ -234,6 +243,8 @@ class TransactionService
                     // Đổi từ thẻ sang tiền/tài khoản: chờ tích "Đã thanh toán" như khoản chi thường.
                     $fresh->update(['paid_at' => null, 'paid_deduct_account' => false, 'paid_remaining_item_id' => null]);
                 }
+                app(CreditCardService::class)->syncRecurring($oldItem, $oldKey);
+                $this->syncCardPayment($fresh);
             }
         });
 
@@ -322,9 +333,18 @@ class TransactionService
             $this->ledger->voidFor($tx);
             $tx->cardEntries()->whereNull('voided_at')->update(['voided_at' => now()]);
             $tx->update(['status' => 'cancelled', 'cancelled_at' => now(), 'cancel_reason' => $reason]);
+            $this->syncCardPayment($tx);
 
             return $tx->fresh();
         });
+    }
+
+    /** Khoản chi cố định đã tích (đã tự trả thẻ): giữ số trả thẻ khớp với các giao dịch thẻ của khoản. */
+    private function syncCardPayment(Transaction $tx): void
+    {
+        if ($tx->kind === 'expense') {
+            app(CreditCardService::class)->syncRecurring($tx->recurring_expense_id, $tx->recurring_period?->toDateString());
+        }
     }
 
     private function post(Transaction $tx): void

@@ -858,7 +858,7 @@ class _ObligationTab extends StatelessWidget {
         final extra = data['extra'];
         final extraItems = List.from(extra['items']);
         final planned = toNum(data['planned_total']);
-        // Thẻ: thực tế = số sao kê (chi tiêu đã quẹt); vay: thực tế = số đã trả.
+        // Thẻ: thực tế = số đã trả (thẻ không có khoản cố định: số sao kê); vay: thực tế = số đã trả.
         final actual = _card ? toNum(data['actual_total']) : toNum(data['paid_total']) + toNum(extra['total']);
         return ListView(
           padding: const EdgeInsets.only(top: 8, bottom: 120),
@@ -869,9 +869,9 @@ class _ObligationTab extends StatelessWidget {
               color: color,
               mode: 'pay',
               hint: _card
-                  ? 'Kế hoạch = chi tiêu của kỳ sao kê đến hạn trong tháng + khoản chi cố định trả bằng thẻ của tháng (VD trả góp) '
-                        '+ kế hoạch thẻ cố định (nút +). Thực tế = số sao kê (chi tiêu đã quẹt). '
-                        'Chi bằng thẻ không trừ Còn lại lúc chi; tích "Đã thanh toán" thẻ mới trừ Còn lại và tài khoản.'
+                  ? 'Kế hoạch = tổng các khoản cố định trả bằng thẻ của tháng (chi tiêu thẻ, trả góp, kế hoạch thẻ ở nút +); '
+                        'thẻ không có khoản cố định thì lấy chi tiêu của kỳ sao kê đến hạn. '
+                        'Tích khoản đó ở màn Thu chi: tự động trả thẻ từ ví tiền mặt và tự tích ở đây.'
                   : 'Kế hoạch = gốc + lãi các kỳ đến hạn trong tháng theo lịch trả nợ + kế hoạch trả vay thêm. '
                         'Tích "Đã thanh toán" ghi trả kỳ vay (lãi, phí tính vào Chi); kế hoạch trả vay thêm ghi một khoản Chi. '
                         'Menu ⋮ của từng kỳ: lập kế hoạch trả trước thêm (xem lịch dự kiến trước khi áp dụng) hoặc xem lịch trả.',
@@ -1080,7 +1080,7 @@ class _ObligationTab extends StatelessWidget {
     final (icon, tag, tagColor) = switch (type) {
       'expense' => (
         Icons.event_repeat_rounded,
-        l['entered'] == true ? 'đã chi' : 'chưa chi',
+        l['entered'] == true ? 'đã trả' : 'chưa trả',
         l['entered'] == true ? AppColors.income : AppColors.warning,
       ),
       'card' => (Icons.credit_card_rounded, 'KH thẻ', cs.primary),
@@ -1139,7 +1139,7 @@ class _ObligationTab extends StatelessWidget {
     final noCycle = i['no_cycle'] == true; // thẻ có kế hoạch nhưng tháng này không có kỳ thanh toán
     final outside = i['paid_outside'] == true || noCycle;
     final overdue = !paid && !noCycle && DateTime.parse(i['due_date']).isBefore(DateUtils.dateOnly(DateTime.now()));
-    // Thẻ: mục con của kế hoạch (chi tiêu kỳ, chi cố định trả bằng thẻ như trả góp, kế hoạch thẻ cố định).
+    // Thẻ: mục con của kế hoạch (chi cố định trả bằng thẻ như chi tiêu thẻ, trả góp; kế hoạch thẻ cố định).
     final lines = _card ? List.from(i['plan_lines'] ?? []) : const [];
     return InkWell(
       onTap: outside ? null : () => _toggle(context, i),
@@ -1188,9 +1188,11 @@ class _ObligationTab extends StatelessWidget {
                         AppColors.income,
                       ),
                     if (i['settled'] == true)
-                      ('Đã tích hết, không còn nợ trong tháng', AppColors.income)
+                      (_card ? 'Đã thanh toán' : 'Đã tích hết, không còn nợ trong tháng', AppColors.income)
                     else if (i['paid_outside'] == true)
                       ('Đã trả ngoài kế hoạch', AppColors.income),
+                    if (_card && toNum(i['other_spent']) > 0)
+                      ('Quẹt ngoài kế hoạch ${moneyShort(i['other_spent'])}', null),
                     if (_card && !paid && toNum(i['left']) > 0)
                       ('Còn phải trả ${moneyShort(i['left'])}', AppColors.warning),
                     if (_card && paid && i['payment'] != null)
@@ -1206,7 +1208,7 @@ class _ObligationTab extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             if (_card)
-              // Thẻ: Thực tế (sao kê) / Kế hoạch.
+              // Thẻ: Thực tế (đã trả) / Kế hoạch.
               Text.rich(
                 TextSpan(
                   children: [

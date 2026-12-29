@@ -431,8 +431,10 @@ Future<void> toggleRecurring(BuildContext context, dynamic r, String kind) async
     final ok = await confirm(
       context,
       'Bỏ đánh dấu đã thanh toán?',
-      'Hoàn lại các giao dịch được thanh toán khi tích mục này (Còn lại, số dư tài khoản). '
-          'Giao dịch con đã tích riêng giữ nguyên; khoản chi vẫn được lưu.',
+      r['payment_method'] == 'credit_card'
+          ? 'Hủy khoản tự động trả thẻ, hoàn lại ví tiền mặt và Còn lại. Khoản chi và nợ thẻ vẫn được lưu.'
+          : 'Hoàn lại các giao dịch được thanh toán khi tích mục này (Còn lại, số dư tài khoản). '
+                'Giao dịch con đã tích riêng giữ nguyên; khoản chi vẫn được lưu.',
       ok: 'Bỏ đánh dấu',
     );
     if (!ok || !context.mounted) return;
@@ -447,7 +449,9 @@ Future<void> toggleRecurring(BuildContext context, dynamic r, String kind) async
     final ok = await confirm(
       context,
       'Hoàn tất "${r['name']}"?',
-      'Các giao dịch đã ghi nhận (${money(r['actual'])}) đều đã thanh toán. Đánh dấu khoản cố định này đã thanh toán.',
+      r['payment_method'] == 'credit_card'
+          ? 'Tự động trả thẻ ${money(r['actual'])} từ ví tiền mặt và đánh dấu khoản này đã thanh toán.'
+          : 'Các giao dịch đã ghi nhận (${money(r['actual'])}) đều đã thanh toán. Đánh dấu khoản cố định này đã thanh toán.',
       ok: 'Đã thanh toán',
     );
     if (!ok || !context.mounted) return;
@@ -468,6 +472,7 @@ Future<void> toggleRecurring(BuildContext context, dynamic r, String kind) async
     category: r['category']?['name'],
     source: card ? (r['credit_card']?['card_name']) : (r['account']?['name']),
     isCard: card,
+    cardAutoPay: true,
     // Chưa có giao dịch: cho chọn chỉ ghi nhận số thực tế (chưa thanh toán).
     recordOption: entered == null,
     fields: (set) => [
@@ -1538,7 +1543,7 @@ class _RecurringFormState extends State<_RecurringForm> {
                     InfoNote(switch (widget.kind) {
                       'income' => 'Số tiền được cộng vào Kế hoạch thu mỗi tháng. Mỗi tháng tích ✓ khi đã nhận để ghi nhận Thực tế.',
                       'card' =>
-                        'Kế hoạch thẻ mỗi tháng (VD trả góp): cộng thêm vào chi tiêu của kỳ sao kê. Thực tế = số sao kê (chi tiêu đã quẹt). '
+                        'Kế hoạch thẻ mỗi tháng (VD trả góp): cộng vào kế hoạch của thẻ. Thực tế = số đã trả thẻ. '
                             'Tích "Đã thanh toán" ở tab Thẻ khi trả thẻ.',
                       'saving' =>
                         'Kế hoạch gửi tích lũy mỗi tháng. Tích ✓ sẽ chuyển tiền từ tài khoản vào tài sản tích lũy.',

@@ -7,6 +7,7 @@ use App\Models\Finance\AssetContribution;
 use App\Models\Finance\Category;
 use App\Models\Finance\Liability;
 use App\Models\Finance\CreditCard;
+use App\Models\Finance\CreditCardPayment;
 use App\Models\Finance\Family;
 use App\Models\Finance\FamilyMember;
 use App\Models\Finance\FinancialAccount;
@@ -642,7 +643,7 @@ class RecurringExpenseService
             return $this->recordActual($family, $item, $eff, $key, $year, $month, $data, $pending);
         }
 
-        return DB::transaction(function () use ($family, $item, $eff, $key, $year, $month, $data, $all, $pending, $deductAccount, $deductRemaining) {
+        return DB::transaction(function () use ($family, $item, $eff, $key, $year, $month, $data, $all, $pending, $deductAccount, $deductRemaining, $card) {
             $paid = [];
             if ($pending->isNotEmpty()) {
                 // Đã có giao dịch (con) ghi nhận: thanh toán các giao dịch còn chờ.
@@ -677,9 +678,51 @@ class RecurringExpenseService
             }
             // Các giao dịch con đều đã thanh toán riêng: chỉ tích mục cha.
             $this->check($item, $key, $paid);
+            if ($card) {
+                $this->keepPeriod($paid, $key);
+                $this->payCardFromCash($family, $item, $eff, $key, $year, $month, $data);
+            }
 
             return end($paid) ?: $all->last();
         });
+    }
+
+    /** Tích tháng nào thì giao dịch thuộc tháng đó, kể cả quẹt thẻ sau ngày chốt (mặc định đẩy sang tháng sau). */
+    private function keepPeriod(array $txs, string $key): void
+    {
+        foreach (array_filter($txs) as $tx) {
+            if ($tx->payment_method === 'credit_card' && $tx->recurring_period?->toDateString() !== $key) {
+                $tx->update(['recurring_period' => $key]);
+            }
+        }
+    }
+
+    /** Tích khoản chi cố định trả bằng thẻ: tự động trả thẻ từ ví tiền mặt đúng số đã chi. */
+    private function payCardFromCash(Family $family, RecurringExpense $item, array $eff, string $key, int $year, int $month, array $data): void
+    {
+        // Đã tích thanh toán thẻ ở Kế hoạch → Thẻ (gồm cả khoản này): không trả lần nữa.
+        $paidInPlan = CreditCardPayment::where('credit_card_id', $eff['credit_card_id'])->whereNull('recurring_expense_id')
+            ->whereDate('recurring_period', $key)->where('status', 'confirmed')->exists();
+        if ($paidInPlan) {
+            return;
+        }
+        [$start, $end] = $family->periodRange($year, $month);
+        $date = CarbonImmutable::parse($data['transaction_date'] ?? $this->dueDate($family, $eff['day_of_month'], $year, $month));
+        app(CreditCardService::class)->payRecurring($item, $key, $this->cashAccount($family, $item->assignee_id)->id,
+            $date->max($start)->min($end)->toDateString());
+    }
+
+    /** Ví tiền mặt đang dùng: ưu tiên ví của người phụ trách, rồi của người đang tích, rồi ví tiền mặt đầu tiên. */
+    private function cashAccount(Family $family, ?int $assigneeId): FinancialAccount
+    {
+        $cash = $family->accounts()->where('type', 'cash')->where('status', 'active')->orderBy('id')->get();
+        $account = ($assigneeId ? $cash->firstWhere('user_id', $assigneeId) : null)
+            ?? $cash->firstWhere('user_id', auth()->id()) ?? $cash->first();
+        if (! $account) {
+            throw ValidationException::withMessages(['financial_account_id' => 'Chưa có ví tiền mặt đang dùng để trả thẻ. Hãy tạo ví loại Tiền mặt.']);
+        }
+
+        return $account;
     }
 
     /**
@@ -842,11 +885,16 @@ class RecurringExpenseService
             return;
         }
         DB::transaction(function () use ($check, $item) {
+            // Chi bằng thẻ: hủy khoản trả thẻ tự động (hoàn tiền mặt); nợ thẻ và khoản chi vẫn giữ.
+            $key = CarbonImmutable::parse($check->period)->toDateString();
+            app(CreditCardService::class)->cancelRecurring($item->id, $key);
             foreach (Transaction::whereIn('id', $check->transaction_ids ?? [])->where('status', 'confirmed')->get() as $tx) {
                 if ($tx->transfer_pair_id) {
                     app(TransferService::class)->cancel($tx); // chuyển tiền: hủy cả hai bên
                 } elseif ($item->kind === 'income') {
                     $this->transactions->unconfirm($tx); // giữ số đã ghi nhận, chỉ bỏ xác nhận
+                } elseif ($tx->payment_method === 'credit_card') {
+                    $this->keepPeriod([$tx], $key); // tích lại không tạo thêm khoản chi
                 } elseif ($tx->paid_at) {
                     $this->transactions->unpay($tx);
                 }

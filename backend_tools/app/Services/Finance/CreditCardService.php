@@ -7,6 +7,8 @@ use App\Models\Finance\CreditCardEntry;
 use App\Models\Finance\CreditCardPayment;
 use App\Models\Finance\CreditCardStatement;
 use App\Models\Finance\FinancialAccount;
+use App\Models\Finance\RecurringExpense;
+use App\Models\Finance\Transaction;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -114,6 +116,63 @@ class CreditCardService
             $this->allocate($card, $payment, $amount, $data['credit_card_statement_id'] ?? null);
 
             return $payment->fresh('allocations');
+        });
+    }
+
+    /** Thanh toán thẻ ghi tự động khi tích khoản chi cố định trả bằng thẻ của tháng $key (chưa hủy). */
+    private function recurringPayments(int $itemId, string $key)
+    {
+        return CreditCardPayment::where('recurring_expense_id', $itemId)->whereDate('recurring_period', $key)
+            ->where('status', 'confirmed')->orderBy('id')->get();
+    }
+
+    public function hasRecurringPayment(?int $itemId, ?string $key): bool
+    {
+        return $itemId && $key && $this->recurringPayments($itemId, $key)->isNotEmpty();
+    }
+
+    /** Số đã quẹt thẻ của khoản chi cố định trong tháng, theo thẻ. */
+    private function recurringCharges(int $itemId, string $key): array
+    {
+        return Transaction::where('recurring_expense_id', $itemId)->whereDate('recurring_period', $key)
+            ->where('kind', 'expense')->where('status', 'confirmed')->where('payment_method', 'credit_card')
+            ->get(['credit_card_id', 'amount'])->groupBy('credit_card_id')
+            ->map(fn ($g) => round((float) $g->sum('amount'), 2))->filter(fn ($v) => $v > 0)->all();
+    }
+
+    /** Trả thẻ từ ví đúng số đã quẹt của khoản chi cố định trong tháng (ví giảm, nợ thẻ giảm, trừ Còn lại). */
+    public function payRecurring(RecurringExpense $item, string $key, int $accountId, string $date): void
+    {
+        foreach ($this->recurringCharges($item->id, $key) as $cardId => $amount) {
+            $this->pay(CreditCard::withTrashed()->findOrFail($cardId), [
+                'financial_account_id' => $accountId,
+                'payment_date' => $date,
+                'amount' => $amount,
+                'note' => 'Tự động trả thẻ: '.$item->name,
+            ])->update(['recurring_expense_id' => $item->id, 'recurring_period' => $key]);
+        }
+    }
+
+    public function cancelRecurring(int $itemId, string $key): void
+    {
+        $this->recurringPayments($itemId, $key)->each(fn ($p) => $this->cancelPayment($p));
+    }
+
+    /** Giao dịch thẻ của khoản đã tích được thêm / sửa / hủy: ghi lại thanh toán thẻ tự động cho khớp số tiền. */
+    public function syncRecurring(?int $itemId, ?string $key): void
+    {
+        if (! $itemId || ! $key || ($payments = $this->recurringPayments($itemId, $key))->isEmpty()) {
+            return;
+        }
+        $paid = $payments->groupBy('credit_card_id')->map(fn ($g) => round((float) $g->sum('amount'), 2))->all();
+        if ($paid == $this->recurringCharges($itemId, $key)) {
+            return;
+        }
+        DB::transaction(function () use ($itemId, $key, $payments) {
+            $first = $payments->first();
+            $payments->each(fn ($p) => $this->cancelPayment($p));
+            $this->payRecurring(RecurringExpense::withTrashed()->findOrFail($itemId), $key,
+                $first->financial_account_id, $first->payment_date->toDateString());
         });
     }
 

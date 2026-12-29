@@ -21,6 +21,7 @@ Future<bool?> askPaid(
   String? amount,
   String? source,
   bool isCard = false,
+  bool cardAutoPay = false,
   bool recordOption = false,
   bool income = false,
   List<Widget> Function(StateSetter set)? fields,
@@ -80,7 +81,9 @@ Future<bool?> askPaid(
                     ),
                   ...?fields?.call(set),
                   const SizedBox(height: 6),
-                  if (isCard)
+                  if (isCard && cardAutoPay)
+                    InfoNote('Tự động trả thẻ${wallet != null ? ' $wallet' : ''} từ ví tiền mặt, trừ vào Còn lại.')
+                  else if (isCard)
                     InfoNote('Đã ghi nợ thẻ${wallet != null ? ' $wallet' : ''}. Trừ Còn lại khi trả sao kê.')
                   else if (canRecord) ...[
                     option(true, Icons.check_circle_rounded, doneLabel, effect(wallet)),
